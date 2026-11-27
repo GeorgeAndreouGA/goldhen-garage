@@ -40,7 +40,7 @@ These were rendered by each app's desktop test build, not captured on a console.
 
 ## Install a PKG
 
-1. Open the app's folder above, click the `.pkg` file, then use **Download raw file**.
+1. Download the app's PKG from [Releases](https://github.com/GeorgeAndreouGA/goldhen-garage/releases). Or open the app's folder above, click the `.pkg` file, then use **Download raw file**.
 2. Copy it to a USB stick (exFAT or FAT32), or send it to the console with GoldHEN's FTP server (port 2121) into `/data/pkg/`.
 3. With GoldHEN running, go to **Settings › Debug Settings › Game › Package Installer** and install it.
 
@@ -53,6 +53,10 @@ Each app's README has a **Build** section. In short:
 - **NetSave, Pad Tester, Ambient Frame, Platter:** [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2. Set `OO_PS4_TOOLCHAIN`, then run `make` inside the app's `source/` folder. On newer Linux distros PkgTool also needs `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and OpenSSL 1.1 on `LD_LIBRARY_PATH`.
 - **Emberly:** `emberly/source/scripts/build-ps4.sh`, which builds inside Docker with the `xfangfang/pacbrew` image.
 - **Lumen:** `lumen/source/build_chat.py`, which needs the OpenOrbis toolchain, clang with the amdgcn target, and Python with NumPy and Pillow.
+
+## Making a release
+
+Releases are made by the **Publish releases** workflow: open the **Actions** tab, pick **Publish releases**, then **Run workflow**. It makes one release per app version listed in [`.github/releases.tsv`](.github/releases.tsv), with that app's PKG attached, and skips versions that already have one. For a new version, add a line with a new tag to that file, then run the workflow again.
 
 ## Layout
 

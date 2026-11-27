@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Creates a GitHub release for each line of .github/releases.tsv that doesn't have one yet.
+# Run by .github/workflows/release.yml; needs GH_TOKEN with contents: write.
+set -euo pipefail
+
+manifest=.github/releases.tsv
+repo_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-${GH_REPO:-}}"
+ref="${GITHUB_SHA:-main}"
+made=0
+skipped=0
+
+while IFS=$'\t' read -r tag name folder pkg summary extra; do
+  [[ -z "${tag// }" || "$tag" == \#* ]] && continue
+
+  if gh release view "$tag" >/dev/null 2>&1; then
+    echo "skip  $tag (already released)"
+    skipped=$((skipped + 1))
+    continue
+  fi
+  if [[ ! -f "$folder/$pkg" ]]; then
+    echo "error: $folder/$pkg not found for $tag" >&2
+    exit 1
+  fi
+
+  notes=$(mktemp)
+  {
+    echo "$summary"
+    echo
+    if [[ -n "${extra:-}" ]]; then echo "$extra"; echo; fi
+    echo "**Install:** copy \`$pkg\` to a USB stick (exFAT or FAT32), or send it to \`/data/pkg/\` with GoldHEN's FTP server (port 2121). Then, with GoldHEN running, open **Settings › Debug Settings › Game › Package Installer** and install it."
+    echo
+    echo "Controls, settings and what's still untested: [$folder/README.md]($repo_url/blob/$ref/$folder/README.md). Source: [$folder/source]($repo_url/tree/$ref/$folder/source)."
+    echo
+    echo "_Not yet tested on a real console._"
+  } > "$notes"
+
+  gh release create "$tag" "$folder/$pkg" --title "$name" --notes-file "$notes" --target "$ref" --latest=false
+  echo "made  $tag"
+  made=$((made + 1))
+done < "$manifest"
+
+echo "Done: $made made, $skipped already released."
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  echo "Publish releases: $made made, $skipped already released." >> "$GITHUB_STEP_SUMMARY"
+fi
