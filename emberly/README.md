@@ -7,7 +7,7 @@ The fork keeps all of Playfin's features: movies, TV, and music with a queue tha
 ![Emberly home screen](screenshots/1-home.jpg)
 *(Rendered by the Linux test build against a fake server, not a console capture.)*
 
-The full source of the fork is in `source/`, with Playfin's own README, changelog and licences. `IV0001-EMBR00001_00-EMBERLYPS4000000.pkg` in this folder is the ready-to-install build.
+The full source of the fork is in `source/`, with Playfin's own README, changelog and licences. `emberly-changes.patch` shows every code change made to Playfin 2.3.1, as three commits. It is text only: changed fonts and images are listed but left out, and the files themselves are in `source/`. `IV0001-EMBR00001_00-EMBERLYPS4000000.pkg` in this folder is the ready-to-install build.
 
 ## What changed for Emby
 

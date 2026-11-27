@@ -1,0 +1,3005 @@
+From 0ba26a8e1c83a8c6195532dea26c7d9e2dba0096 Mon Sep 17 00:00:00 2001
+From: claude <noreply@anthropic.com>
+Date: Fri, 27 Nov 2026 22:26:42 +0000
+Subject: [PATCH 1/3] Port Playfin to Emby 4.x servers
+
+Detect Emby from public info, use its /Users/{id} paths and X-Emby headers,
+carry api_key on stream URLs, skip Quick Connect and media segments, add Emby
+LAN discovery, rebrand the package and turn off Playfin's self-update.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RsfBFzm8G5tHzP82xNeyLV
+---
+ EMBY.md                          |  42 +++++
+ cmake/ps4_pkg.cmake              |   6 +-
+ resources/i18n/en.json           |   4 +-
+ scripts/build-ps4.sh             |   6 +-
+ src/app/app.cpp                  |   3 +-
+ src/app/shell/session.cpp        |   2 +
+ src/app/update.hpp               |   3 +-
+ src/core/boot_trace.cpp          |   6 +-
+ src/jellyfin/client.cpp          |  74 +++++++--
+ src/jellyfin/client.hpp          |  11 +-
+ src/jellyfin/discovery.cpp       |   5 +
+ src/jellyfin/models.cpp          |   5 +-
+ src/jellyfin/models.hpp          |   2 +
+ src/jellyfin/store.cpp           |   2 +
+ src/jellyfin/store.hpp           |   1 +
+ src/platform/ps4/backend_ps4.cpp |   2 +-
+ src/player/session.cpp           |  11 +-
+ tests/unit/emby_client_test.cpp  | 263 +++++++++++++++++++++++++++++++
+ tests/unit/shell_test.cpp        |   4 +-
+ 19 files changed, 417 insertions(+), 35 deletions(-)
+ create mode 100644 EMBY.md
+ create mode 100644 tests/unit/emby_client_test.cpp
+
+diff --git a/EMBY.md b/EMBY.md
+new file mode 100644
+index 0000000..eca006e
+--- /dev/null
++++ b/EMBY.md
+@@ -0,0 +1,42 @@
++# Playfin for Emby (PS4)
++
++This is a fork of [Playfin](https://github.com/LowganDev/PlayfinPS4) 2.3.1, a native GoldHEN client for Jellyfin (GPL-3.0). It has been ported so it also talks to **Emby 4.x** servers. Jellyfin servers still work.
++
++The fork keeps all of Playfin's features: movies, TV, and music with a queue that keeps playing while you browse; search; direct play of H.264, HEVC, VP9 and AV1 up to 1080p, with a server transcode as the fallback; resume and played status; subtitles and audio tracks; and downloads.
++
++## What changed for Emby
++
++- **Server detection.** `/System/Info/Public` without a "Jellyfin" ProductName counts as Emby. Emby 4.0 and later is accepted. Jellyfin still needs 10.10 or later.
++- **User paths.** Emby uses `/Users/{id}/Views`, `/Users/{id}/Items`, `/Users/{id}/Items/Latest`, `/Users/{id}/Items/Resume`, `/Users/{id}/Items/{itemId}`, `/Users/{id}/FavoriteItems/{id}`, `/Users/{id}/PlayedItems/{id}` and `/Users/{id}` (it has no `/Users/Me`).
++- **Auth headers.** Emby requests also carry `X-Emby-Authorization` and `X-Emby-Token`.
++- **Stream URLs.** Direct-play, HLS transcode and external subtitle URLs carry Emby's `api_key`, so HLS segment requests are authorized. Jellyfin URLs are unchanged.
++- **Jellyfin-only features.** Quick Connect and the intro/credits skip segments are turned off on Emby, and the app doesn't call those endpoints there.
++- **LAN discovery.** The app also sends `who is EmbyServer?` on UDP 7359.
++- **Rebranding.** The title is "Playfin for Emby", the title ID is `PFEM00001` and the content ID is `IV0001-PFEM00001_00-PLAYFINEMBY00000`. Data lives in `/data/PlayfinEmby/`. It installs next to the original Playfin without replacing it.
++- **Self-update.** Playfin's update check is turned off, because it would offer Playfin's own packages.
++
++The main files are `src/jellyfin/client.{hpp,cpp}`, `src/jellyfin/models.*`, `src/jellyfin/store.*`, `src/player/session.cpp` and `src/app/shell/session.cpp`. The tests are in `tests/unit/emby_client_test.cpp`.
++
++## Install on the PS4
++
++1. Copy `IV0001-PFEM00001_00-PLAYFINEMBY00000.pkg` to the console, either to a USB drive or by GoldHEN FTP (port 2121) into `/data/pkg/`.
++2. Go to **Settings › Debug Settings › Game › Package Installer** and install it.
++3. Start **Playfin for Emby**, choose to add a server, and enter your proxy address, for example `https://emby.example.com`. Then sign in with your Emby username and password.
++
++## Build it yourself (Linux with Docker)
++
++```sh
++scripts/build-ps4.sh        # needs Docker; output goes to dist/*.pkg
++```
++
++The script uses the `xfangfang/pacbrew` image (OpenOrbis toolchain) and Playfin's prebuilt PS4 libraries from its `deps` release (mpv, FFmpeg, curl, mbedTLS, SDL2…). Those are listed in `scripts/ps4/deps.txt`.
++
++To run the tests on Linux, install the dev packages for SDL2, curl, mpv, FFmpeg, harfbuzz and GLES/EGL, then run:
++
++```sh
++cmake --preset linux-debug && cmake --build --preset linux-debug && ctest --preset linux-debug
++```
++
++## Licence
++
++GPL-3.0-or-later, the same as Playfin. See `LICENSE` and `THIRD_PARTY_LICENSES`.
+diff --git a/cmake/ps4_pkg.cmake b/cmake/ps4_pkg.cmake
+index 58b5b18..cb61ccd 100644
+--- a/cmake/ps4_pkg.cmake
++++ b/cmake/ps4_pkg.cmake
+@@ -4,9 +4,9 @@ function(playfin_add_ps4_pkg target)
+     set(tools "$ENV{OPENORBIS}/bin/linux")
+     set(samples "$ENV{OPENORBIS}/samples/piglet")
+     set(stage "${CMAKE_BINARY_DIR}/pkg")
+-    set(title_id "PLFN00000")
++    set(title_id "PFEM00001")
+     set(auth_info "000000000000000000000000001C004000FF000000000080000000000000000000000000000000000000008000400040000000000000008000000000000000080040FFFF000000F000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+-    set(content_id "IV0001-PLFN00000_00-PLFN000000100000")
++    set(content_id "IV0001-PFEM00001_00-PLAYFINEMBY00000")
+     # param.sfo versions are "XX.YY"
+     set(major "0${PROJECT_VERSION_MAJOR}")
+     set(minor "0${PROJECT_VERSION_MINOR}")
+@@ -62,7 +62,7 @@ function(playfin_add_ps4_pkg target)
+         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" FORMAT --type Utf8 --maxsize 4 --value obs
+         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
+         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" SYSTEM_VER --type Integer --maxsize 4 --value 1020
+-        COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" TITLE --type Utf8 --maxsize 128 --value Playfin
++        COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" TITLE --type Utf8 --maxsize 128 --value "Playfin for Emby"
+         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" TITLE_ID --type Utf8 --maxsize 12 --value "${title_id}"
+         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" VERSION --type Utf8 --maxsize 8 --value "${version}"
+         COMMAND "${tools}/create-gp4" -out pkg.gp4 "--content-id=${content_id}" --files "${files_arg}"
+diff --git a/resources/i18n/en.json b/resources/i18n/en.json
+index df2d821..0d23b2e 100644
+--- a/resources/i18n/en.json
++++ b/resources/i18n/en.json
+@@ -23,8 +23,8 @@
+   "shell.add.connecting": "Connecting…",
+   "shell.error.invalid": "This is not a valid server address.",
+   "shell.error.unreachable": "The server cannot be reached. Check the address and that the server is running.",
+-  "shell.error.not_jellyfin": "This address does not answer like a Jellyfin server.",
+-  "shell.error.too_old": "This server runs {0}. Playfin needs Jellyfin 10.10 or newer: please update the server.",
++  "shell.error.not_jellyfin": "This address does not answer like an Emby or Jellyfin server.",
++  "shell.error.too_old": "This server runs {0}. Playfin needs Emby 4 or Jellyfin 10.10 or newer: please update the server.",
+   "shell.error.tls": "The secure connection failed. If the server certificate changed, add the server again.",
+   "shell.error.timeout": "The server took too long to answer.",
+   "shell.error.generic": "Something went wrong: {0}",
+diff --git a/scripts/build-ps4.sh b/scripts/build-ps4.sh
+index e17d0df..d6d505b 100755
+--- a/scripts/build-ps4.sh
++++ b/scripts/build-ps4.sh
+@@ -1,6 +1,6 @@
+ #!/usr/bin/env bash
+ # Builds the PS4 pkg in the pacbrew Docker image, with the dependency packages of scripts/ps4/deps.txt (from
+-# build-deps/ when present, else the "deps" release). Output: dist/IV0001-PLFN00000_00-PLFN000000100000.pkg
++# build-deps/ when present, else the "deps" release). Output: dist/IV0001-PFEM00001_00-PLAYFINEMBY00000.pkg
+ set -euo pipefail
+ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ IMAGE="xfangfang/pacbrew:250221"
+@@ -22,5 +22,5 @@ python3 "$ROOT/scripts/check-ps4-eboot.py" "$ROOT/build/ps4/playfin" "$ROOT/buil
+ python3 "$ROOT/scripts/check-ps4-licenses.py" "$ROOT/build/ps4/CMakeFiles/playfin.dir/link.txt" \
+     "$ROOT/resources/licenses/manifest.txt"
+ mkdir -p "$ROOT/dist"
+-cp "$ROOT/build/ps4/pkg/IV0001-PLFN00000_00-PLFN000000100000.pkg" "$ROOT/dist/"
+-ls -la "$ROOT/dist/IV0001-PLFN00000_00-PLFN000000100000.pkg"
++cp "$ROOT/build/ps4/pkg/IV0001-PFEM00001_00-PLAYFINEMBY00000.pkg" "$ROOT/dist/"
++ls -la "$ROOT/dist/IV0001-PFEM00001_00-PLAYFINEMBY00000.pkg"
+diff --git a/src/app/app.cpp b/src/app/app.cpp
+index a93358d..11e0f5e 100644
+--- a/src/app/app.cpp
++++ b/src/app/app.cpp
+@@ -356,7 +356,8 @@ int run(const Options& options) {
+         if (testMode) {
+             session.updateUrl.clear();  // script tests never ask GitHub
+         } else if (options.screen != "gallery") {
+-            if (const auto folder = core::packageFolder()) {  // the packages of updates already installed
++            const auto folder = core::packageFolder();  // the packages of updates already installed
++            if (folder && !session.updateUrl.empty()) {
+                 removeOldPackages(*folder, core::version());
+             }
+             session.checkForUpdate();  // the settings tab gets a dot when a newer Playfin is published
+diff --git a/src/app/shell/session.cpp b/src/app/shell/session.cpp
+index 59c23f9..4f03f4a 100644
+--- a/src/app/shell/session.cpp
++++ b/src/app/shell/session.cpp
+@@ -154,6 +154,7 @@ jellyfin::Session AppSession::sessionFor(const std::string& baseUrl) const {
+     for (const auto& server : data_.servers) {
+         if (server.id == serverId_) {
+             session.pin = server.pin;
++            session.emby = server.emby;
+         }
+     }
+     return session;
+@@ -177,6 +178,7 @@ void AppSession::openServer(const jellyfin::Connection& connection, const std::s
+     if (fresh) {
+         server.name = connection.info.name;
+     }
++    server.emby = connection.info.emby;  // the server answered: its kind is known now
+     // A new address for a known server is only remembered after a sign-in there: anyone can answer with a
+     // server's id, and the saved tokens must not follow.
+     const bool knownUrl = std::find(server.urls.begin(), server.urls.end(), connection.baseUrl) != server.urls.end();
+diff --git a/src/app/update.hpp b/src/app/update.hpp
+index 296720c..ad2e7b4 100644
+--- a/src/app/update.hpp
++++ b/src/app/update.hpp
+@@ -11,7 +11,8 @@
+ namespace playfin::app {
+ 
+ // Where Playfin's releases are published (GitHub's API for the latest one).
+-constexpr const char* kLatestReleaseUrl = "https://api.github.com/repos/LowganDev/PlayfinPS4/releases/latest";
++// Empty in the Emby build: it is not published there, so it never offers Playfin's own packages.
++constexpr const char* kLatestReleaseUrl = "";
+ 
+ // The newest published version and its PS4 package.
+ struct Release {
+diff --git a/src/core/boot_trace.cpp b/src/core/boot_trace.cpp
+index 52fb037..f582ec6 100644
+--- a/src/core/boot_trace.cpp
++++ b/src/core/boot_trace.cpp
+@@ -21,9 +21,9 @@ int gFd = -1;
+ 
+ void bootMark(const char* step, long value) {
+     if (gFd < 0) {
+-        sceKernelMkdir("/data/Playfin", 0777);  // the app data folder; fails harmlessly when it exists
+-        chmod("/data/Playfin", 0777);  // see core::makeDirs
+-        gFd = sceKernelOpen("/data/Playfin/boot.txt", O_WRONLY | O_CREAT | O_TRUNC, 0666);
++        sceKernelMkdir("/data/PlayfinEmby", 0777);  // the app data folder; fails harmlessly when it exists
++        chmod("/data/PlayfinEmby", 0777);  // see core::makeDirs
++        gFd = sceKernelOpen("/data/PlayfinEmby/boot.txt", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+         if (gFd < 0) {
+             char text[96];
+             std::snprintf(text, sizeof(text), "playfin boot: cannot open boot.txt (0x%08x)\n", static_cast<unsigned>(gFd));
+diff --git a/src/jellyfin/client.cpp b/src/jellyfin/client.cpp
+index d54a522..3c227f6 100644
+--- a/src/jellyfin/client.cpp
++++ b/src/jellyfin/client.cpp
+@@ -94,6 +94,29 @@ std::string authorizationHeader(const Session& session) {
+     return header;
+ }
+ 
++std::vector<std::pair<std::string, std::string>> authHeaders(const Session& session) {
++    std::vector<std::pair<std::string, std::string>> headers;
++    const std::string value = authorizationHeader(session);
++    headers.emplace_back("Authorization", value);
++    if (session.emby) {
++        headers.emplace_back("X-Emby-Authorization", value);
++        if (!session.token.empty()) {
++            headers.emplace_back("X-Emby-Token", clean(session.token));
++        }
++    }
++    return headers;
++}
++
++std::string withToken(const Session& session, const std::string& url) {
++    if (!session.emby || session.token.empty() || url.empty()) {
++        return url;
++    }
++    if (url.find("api_key=") != std::string::npos) {
++        return url;
++    }
++    return url + (url.find('?') == std::string::npos ? "?" : "&") + "api_key=" + net::urlEncode(session.token);
++}
++
+ std::string defaultDeviceName() {
+ #ifdef PLAYFIN_PS4
+     return "PlayStation 4";
+@@ -126,8 +149,12 @@ core::Result<Connection> connectCandidates(const net::HttpClient& http, const st
+         const auto info = Client(http, session).publicInfo(token);
+         if (info.ok()) {
+             const auto version = parseVersion(info.value().version);
+-            if (!version || !versionAtLeast(*version, 10, 10)) {
+-                return core::makeError(core::ErrorKind::UnsupportedServer, "Jellyfin " + info.value().version);
++            // Emby 4.x (every release since 2019 speaks this API), Jellyfin 10.10 and later
++            const bool supported = version && (info.value().emby ? versionAtLeast(*version, 4, 0)
++                                                                 : versionAtLeast(*version, 10, 10));
++            if (!supported) {
++                return core::makeError(core::ErrorKind::UnsupportedServer,
++                                       std::string(info.value().emby ? "Emby " : "Jellyfin ") + info.value().version);
+             }
+             return Connection{url, info.value()};
+         }
+@@ -150,6 +177,13 @@ void Client::setToken(std::string token, std::string userId) {
+     session_.userId = std::move(userId);
+ }
+ 
++std::string Client::userPath(const char* emby, const char* jellyfin) const {
++    if (session_.emby) {
++        return "/Users/" + net::urlEncode(session_.userId) + emby;
++    }
++    return jellyfin;
++}
++
+ net::Query Client::userQuery() const {
+     net::Query query;
+     query.add("userId", session_.userId);
+@@ -164,7 +198,8 @@ core::Result<net::HttpResponse> Client::request(const char* method, const std::s
+     req.method = method;
+     req.url = session_.baseUrl + pathAndQuery;
+     req.connectTimeoutMs = session_.connectTimeoutMs;
+-    req.headers = {{"Authorization", authorizationHeader(session_)}, {"Accept", "application/json"}};
++    req.headers = authHeaders(session_);
++    req.headers.emplace_back("Accept", "application/json");
+     if (!body.empty()) {
+         req.headers.emplace_back("Content-Type", "application/json");
+     }
+@@ -191,7 +226,7 @@ core::Result<net::HttpResponse> Client::request(const char* method, const std::s
+ core::Result<ServerInfo> Client::publicInfo(const core::CancelToken& token) const {
+     const auto response = request("GET", "/System/Info/Public", {}, token);
+     if (!response.ok() && response.error().kind == core::ErrorKind::NotFound) {
+-        return core::makeError(core::ErrorKind::BadResponse, "not a Jellyfin server", 404);
++        return core::makeError(core::ErrorKind::BadResponse, "not an Emby or Jellyfin server", 404);
+     }
+     return parsed<ServerInfo>(response, parseServerInfo);
+ }
+@@ -207,6 +242,9 @@ core::Result<AuthResult> Client::signIn(const std::string& user, const std::stri
+ }
+ 
+ core::Result<bool> Client::quickConnectEnabled(const core::CancelToken& token) const {
++    if (session_.emby) {  // a Jellyfin feature: Emby signs in with a password only
++        return false;
++    }
+     return parsed<bool>(request("GET", "/QuickConnect/Enabled", {}, token), parseBool);
+ }
+ 
+@@ -226,7 +264,9 @@ core::Result<AuthResult> Client::quickConnectFinish(const std::string& secret, c
+ }
+ 
+ core::Result<UserInfo> Client::currentUser(const core::CancelToken& token) const {
+-    return parsed<UserInfo>(request("GET", "/Users/Me", {}, token), parseUser);
++    // Emby has no /Users/Me
++    const std::string path = session_.emby && !session_.userId.empty() ? userPath("", "") : "/Users/Me";
++    return parsed<UserInfo>(request("GET", path, {}, token), parseUser);
+ }
+ 
+ core::Result<core::Unit> Client::signOut(const core::CancelToken& token) const {
+@@ -234,19 +274,19 @@ core::Result<core::Unit> Client::signOut(const core::CancelToken& token) const {
+ }
+ 
+ core::Result<ItemPage> Client::libraries(const core::CancelToken& token) const {
+-    return parsed<ItemPage>(request("GET", "/UserViews" + userQuery().str(), {}, token), parseItemPage);
++    return parsed<ItemPage>(request("GET", userPath("/Views", "/UserViews") + userQuery().str(), {}, token), parseItemPage);
+ }
+ 
+ core::Result<ItemPage> Client::latest(const std::string& libraryId, int limit, const core::CancelToken& token) const {
+     net::Query query = userQuery();
+     query.add("parentId", libraryId).add("limit", limit).add("fields", kFields).add("enableImageTypes", kImageTypes);
+-    return parsed<ItemPage>(request("GET", "/Items/Latest" + query.str(), {}, token), parseItemPage);
++    return parsed<ItemPage>(request("GET", userPath("/Items/Latest", "/Items/Latest") + query.str(), {}, token), parseItemPage);
+ }
+ 
+ core::Result<ItemPage> Client::resume(int limit, const core::CancelToken& token) const {
+     net::Query query = userQuery();
+     query.add("limit", limit).add("mediaTypes", "Video").add("fields", kFields).add("enableImageTypes", kImageTypes);
+-    return parsed<ItemPage>(request("GET", "/UserItems/Resume" + query.str(), {}, token), parseItemPage);
++    return parsed<ItemPage>(request("GET", userPath("/Items/Resume", "/UserItems/Resume") + query.str(), {}, token), parseItemPage);
+ }
+ 
+ core::Result<ItemPage> Client::nextUp(int limit, const core::CancelToken& token) const {
+@@ -287,13 +327,14 @@ core::Result<ItemPage> Client::items(const ItemQuery& itemQuery, const core::Can
+         .add("recursive", itemQuery.recursive ? "true" : "false")
+         .add("fields", kFields)
+         .add("enableImageTypes", kImageTypes);
+-    return parsed<ItemPage>(request("GET", "/Items" + query.str(), {}, token), parseItemPage);
++    return parsed<ItemPage>(request("GET", userPath("/Items", "/Items") + query.str(), {}, token), parseItemPage);
+ }
+ 
+ core::Result<Item> Client::item(const std::string& id, const core::CancelToken& token) const {
+     net::Query query = userQuery();
+     query.add("fields", std::string(kFields) + ",Chapters,Trickplay");
+-    return parsed<Item>(request("GET", "/Items/" + net::urlEncode(id) + query.str(), {}, token), parseItem);
++    const std::string path = (session_.emby ? userPath("/Items/", "") : std::string("/Items/")) + net::urlEncode(id);
++    return parsed<Item>(request("GET", path + query.str(), {}, token), parseItem);
+ }
+ 
+ core::Result<ItemPage> Client::seasons(const std::string& seriesId, const core::CancelToken& token) const {
+@@ -316,13 +357,15 @@ core::Result<ItemPage> Client::episodes(const std::string& seriesId, const std::
+ 
+ core::Result<core::Unit> Client::setFavorite(const std::string& id, bool favorite,
+                                              const core::CancelToken& token) const {
+-    return unit(request(favorite ? "POST" : "DELETE", "/UserFavoriteItems/" + net::urlEncode(id) + userQuery().str(),
+-                        {}, token));
++    return unit(request(favorite ? "POST" : "DELETE",
++                        userPath("/FavoriteItems/", "/UserFavoriteItems/") + net::urlEncode(id) + userQuery().str(), {},
++                        token));
+ }
+ 
+ core::Result<core::Unit> Client::setPlayed(const std::string& id, bool played, const core::CancelToken& token) const {
+     return unit(
+-        request(played ? "POST" : "DELETE", "/UserPlayedItems/" + net::urlEncode(id) + userQuery().str(), {}, token));
++        request(played ? "POST" : "DELETE",
++                userPath("/PlayedItems/", "/UserPlayedItems/") + net::urlEncode(id) + userQuery().str(), {}, token));
+ }
+ 
+ core::Result<ItemPage> Client::musicGenres(const std::string& libraryId, int startIndex, int limit,
+@@ -438,7 +481,7 @@ core::Result<core::Unit> Client::downloadItem(const std::string& itemId, net::Ht
+     req.url = session_.baseUrl + "/Items/" + net::urlEncode(itemId) + "/Download";
+     req.connectTimeoutMs = session_.connectTimeoutMs;
+     req.timeoutMs = 0;  // a film takes long: the low-speed limit stops a stalled transfer
+-    req.headers = {{"Authorization", authorizationHeader(session_)}};
++    req.headers = authHeaders(session_);
+     if (from > 0) {
+         req.headers.emplace_back("Range", "bytes=" + std::to_string(from) + "-");
+     }
+@@ -506,6 +549,9 @@ core::Result<PlaybackInfo> Client::playbackInfo(const std::string& itemId, const
+ 
+ core::Result<std::vector<MediaSegment>> Client::mediaSegments(const std::string& itemId,
+                                                               const core::CancelToken& token) const {
++    if (session_.emby) {  // a Jellyfin 10.10 feature
++        return std::vector<MediaSegment>{};
++    }
+     net::Query query;
+     query.add("includeSegmentTypes", "Intro").add("includeSegmentTypes", "Outro");
+     const auto response = request("GET", "/MediaSegments/" + net::urlEncode(itemId) + query.str(), {}, token);
+diff --git a/src/jellyfin/client.hpp b/src/jellyfin/client.hpp
+index 1fd035d..767ddbb 100644
+--- a/src/jellyfin/client.hpp
++++ b/src/jellyfin/client.hpp
+@@ -3,6 +3,7 @@
+ #include <cstdint>
+ #include <string>
+ #include <string_view>
++#include <utility>
+ #include <vector>
+ 
+ #include "core/result.hpp"
+@@ -24,6 +25,7 @@ struct Session {
+     std::string deviceName;
+     std::string token;       // empty before sign-in
+     std::string userId;
++    bool emby = false;       // an Emby server: its /Users/{id}/… paths and X-Emby-* headers
+     long connectTimeoutMs = 5000;
+ };
+ 
+@@ -82,6 +84,11 @@ struct Connection {
+ 
+ // MediaBrowser Client="Playfin", Device=…, DeviceId=…, Version=…[, Token=…] (quotes, commas, newlines stripped)
+ std::string authorizationHeader(const Session& session);
++// The headers that carry it: "Authorization" (Jellyfin), or for Emby also "X-Emby-Authorization" and "X-Emby-Token".
++std::vector<std::pair<std::string, std::string>> authHeaders(const Session& session);
++// A stream or file URL of this server that carries the token itself (Emby's api_key, for players that cannot send
++// headers to every request, such as HLS segment fetches). Unchanged for Jellyfin.
++std::string withToken(const Session& session, const std::string& url);
+ std::string defaultDeviceName();
+ 
+ // Tries candidateUrls(address) in order (pin applied to https candidates). Stops at the first Jellyfin reply or at
+@@ -93,7 +100,7 @@ core::Result<Connection> connect(const net::HttpClient& http, std::string_view a
+ core::Result<Connection> connectCandidates(const net::HttpClient& http, const std::vector<std::string>& candidates,
+                                            const std::string& pin, const core::CancelToken& token = {});
+ 
+-// Jellyfin 10.10 endpoints. Blocking: call from worker threads (core::runAsync).
++// Jellyfin 10.10 and Emby 4.x endpoints. Blocking: call from worker threads (core::runAsync).
+ class Client {
+ public:
+     Client(const net::HttpClient& http, Session session);
+@@ -176,6 +183,8 @@ private:
+                                             const std::string& body, const core::CancelToken& token,
+                                             std::size_t maxBodyBytes = kMaxApiReplyBytes) const;
+     net::Query userQuery() const;
++    // Emby: "/Users/{id}" + emby; Jellyfin: jellyfin (paths that differ between the two servers)
++    std::string userPath(const char* emby, const char* jellyfin) const;
+ 
+     const net::HttpClient& http_;
+     Session session_;
+diff --git a/src/jellyfin/discovery.cpp b/src/jellyfin/discovery.cpp
+index e27b724..fa29cc2 100644
+--- a/src/jellyfin/discovery.cpp
++++ b/src/jellyfin/discovery.cpp
+@@ -28,6 +28,7 @@ constexpr std::size_t kMaxReply = 4096;
+ constexpr std::size_t kMaxIdOrName = 128;
+ constexpr std::size_t kMaxAddress = 512;
+ constexpr char kMessage[] = "who is JellyfinServer?";
++constexpr char kEmbyMessage[] = "who is EmbyServer?";  // Emby answers this one on the same port
+ 
+ }  // namespace
+ 
+@@ -74,6 +75,10 @@ std::vector<DiscoveredServer> discover(const DiscoveryConfig& config, const core
+         ::close(fd);
+         return found;
+     }
++    if (::sendto(fd, kEmbyMessage, sizeof(kEmbyMessage) - 1, 0, reinterpret_cast<const sockaddr*>(&target),
++                 sizeof(target)) < 0) {
++        PF_LOG_WARN("discovery: Emby send failed (%d)", errno);
++    }
+     timeval wait{0, 100 * 1000};
+     if (::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait)) != 0) {
+         PF_LOG_WARN("discovery: SO_RCVTIMEO refused (%d)", errno);
+diff --git a/src/jellyfin/models.cpp b/src/jellyfin/models.cpp
+index 41eee7d..56fbf22 100644
+--- a/src/jellyfin/models.cpp
++++ b/src/jellyfin/models.cpp
+@@ -267,9 +267,12 @@ core::Result<ServerInfo> parseServerInfo(std::string_view text) {
+     info.version = json::string(root, "Version");
+     info.localAddress = json::string(root, "LocalAddress");
+     info.startupCompleted = json::boolean(root, "StartupWizardCompleted");
++    info.productName = json::string(root, "ProductName");
+     if (info.id.empty() || !parseVersion(info.version)) {
+-        return badResponse("not a Jellyfin server");
++        return badResponse("not an Emby or Jellyfin server");
+     }
++    // Jellyfin always names itself; Emby (4.x) does not say "Jellyfin"
++    info.emby = info.productName.find("Jellyfin") == std::string::npos;
+     return info;
+ }
+ 
+diff --git a/src/jellyfin/models.hpp b/src/jellyfin/models.hpp
+index 769a57c..a3330a4 100644
+--- a/src/jellyfin/models.hpp
++++ b/src/jellyfin/models.hpp
+@@ -205,7 +205,9 @@ struct ServerInfo {
+     std::string name;
+     std::string version;
+     std::string localAddress;
++    std::string productName;  // "Jellyfin Server"; Emby leaves it out or names itself
+     bool startupCompleted = false;
++    bool emby = false;  // an Emby server (4.x API), else Jellyfin
+ };
+ 
+ struct PublicUser {
+diff --git a/src/jellyfin/store.cpp b/src/jellyfin/store.cpp
+index a336691..de09c25 100644
+--- a/src/jellyfin/store.cpp
++++ b/src/jellyfin/store.cpp
+@@ -58,6 +58,7 @@ bool parseData(std::string_view text, StoreData& data) {
+         server.urls = json::strings(entry, "urls");
+         server.lastUrl = json::string(entry, "lastUrl");
+         server.pin = json::string(entry, "pin");
++        server.emby = json::boolean(entry, "emby");
+         if (yyjson_val* users = json::array(entry, "users")) {
+             yyjson_arr_iter userIter = yyjson_arr_iter_with(users);
+             yyjson_val* userEntry = nullptr;
+@@ -105,6 +106,7 @@ std::string serialize(const StoreData& data) {
+         addString(doc, object, "name", server.name);
+         addString(doc, object, "lastUrl", server.lastUrl);
+         addString(doc, object, "pin", server.pin);
++        yyjson_mut_obj_add_bool(doc, object, "emby", server.emby);
+         yyjson_mut_val* urls = yyjson_mut_obj_add_arr(doc, object, "urls");
+         for (const std::string& url : server.urls) {
+             yyjson_mut_arr_add_strncpy(doc, urls, url.data(), url.size());
+diff --git a/src/jellyfin/store.hpp b/src/jellyfin/store.hpp
+index 4be6de7..ab196da 100644
+--- a/src/jellyfin/store.hpp
++++ b/src/jellyfin/store.hpp
+@@ -19,6 +19,7 @@ struct StoredServer {
+     std::vector<std::string> urls;  // most recent first, at most 5
+     std::string lastUrl;
+     std::string pin;  // "sha256//…" when the user trusted a certificate
++    bool emby = false;  // an Emby server (decides the API paths)
+     std::vector<StoredUser> users;
+ };
+ 
+diff --git a/src/platform/ps4/backend_ps4.cpp b/src/platform/ps4/backend_ps4.cpp
+index 794e715..18570d9 100644
+--- a/src/platform/ps4/backend_ps4.cpp
++++ b/src/platform/ps4/backend_ps4.cpp
+@@ -28,7 +28,7 @@ void postInit() {
+ #endif
+ }
+ 
+-std::string defaultDataDir() { return "/data/Playfin"; }
++std::string defaultDataDir() { return "/data/PlayfinEmby"; }
+ 
+ std::string systemLanguage() {
+     int32_t id = 1;
+diff --git a/src/player/session.cpp b/src/player/session.cpp
+index 8175b90..e39c288 100644
+--- a/src/player/session.cpp
++++ b/src/player/session.cpp
+@@ -57,17 +57,22 @@ core::Result<StreamChoice> chooseStream(const jellyfin::Session& session, const
+     choice.liveStreamId = source.liveStreamId;
+     choice.sourceUrl = directSourceUrl(source);
+     if (source.supportsDirectPlay || forceDirect) {
+-        choice.url = directStreamUrl(session, itemId, source.id, info.playSessionId, kind);
++        choice.url = jellyfin::withToken(session, directStreamUrl(session, itemId, source.id, info.playSessionId, kind));
+     } else if (!source.transcodingUrl.empty() && !absolute(session, source.transcodingUrl).empty()) {
+         choice.transcoding = true;
+-        choice.url = withoutApiKey(absolute(session, source.transcodingUrl));
++        // Emby's HLS playlists need the api_key it put in the URL (segment requests carry no header); Jellyfin's
++        // is dropped, the Authorization header goes with every request
++        choice.url = session.emby ? jellyfin::withToken(session, absolute(session, source.transcodingUrl))
++                                  : withoutApiKey(absolute(session, source.transcodingUrl));
+     } else {
+         return core::makeError(core::ErrorKind::BadResponse, "the server cannot stream this file");
+     }
+     for (const jellyfin::MediaStream& stream : source.streams) {
+         if (stream.type == jellyfin::StreamType::Subtitle && stream.deliveryMethod == "External" &&
+             !absolute(session, stream.deliveryUrl).empty()) {
+-            choice.externalSubtitles.push_back({stream.index, withoutApiKey(absolute(session, stream.deliveryUrl))});
++            const std::string url = absolute(session, stream.deliveryUrl);
++            choice.externalSubtitles.push_back(
++                {stream.index, session.emby ? jellyfin::withToken(session, url) : withoutApiKey(url)});
+         }
+     }
+     return choice;
+diff --git a/tests/unit/emby_client_test.cpp b/tests/unit/emby_client_test.cpp
+new file mode 100644
+index 0000000..016fdf9
+--- /dev/null
++++ b/tests/unit/emby_client_test.cpp
+@@ -0,0 +1,263 @@
++// The Emby side of the client: server detection, the /Users/{id}/… paths, the X-Emby-* headers and stream URLs
++// that carry the token. A small in-process Emby 4.8 that answers only Emby's paths (Jellyfin's are 404 here).
++
++#include <doctest/doctest.h>
++
++#include <mutex>
++#include <string>
++#include <vector>
++
++#include "jellyfin/client.hpp"
++#include "jellyfin/models.hpp"
++#include "player/session.hpp"
++#include "support/fake_server.hpp"
++#include "support/files.hpp"
++
++using namespace playfin;
++using core::ErrorKind;
++using jellyfin::Client;
++using jellyfin::Session;
++
++namespace {
++
++constexpr const char* kItems = R"({"Items":[{"Id":"m-1","Name":"Movie","Type":"Movie","UserData":{"IsFavorite":true}}],
++"TotalRecordCount":1,"StartIndex":0})";
++
++class FakeEmby {
++public:
++    explicit FakeEmby(std::string version = "4.8.10.0") : version_(std::move(version)) {
++        auto& http = server_.http();
++        http.set_logger([this](const httplib::Request& req, const httplib::Response&) {
++            std::lock_guard<std::mutex> lock(mutex_);
++            Seen seen;
++            seen.method = req.method;
++            seen.path = req.path;
++            seen.embyToken = req.get_header_value("X-Emby-Token");
++            seen.embyAuthorization = req.get_header_value("X-Emby-Authorization");
++            seen.query = req.params.size();
++            seen_.push_back(seen);
++        });
++        http.Get("/System/Info/Public", [this](const httplib::Request&, httplib::Response& res) {
++            res.set_content(R"({"LocalAddress":"http://10.0.0.2:8096","ServerName":"Home Emby","Version":")" +
++                                version_ + R"(","Id":"emby-1"})",
++                            "application/json");
++        });
++        http.Post("/Users/AuthenticateByName", [](const httplib::Request& req, httplib::Response& res) {
++            if (req.body.find(R"("Pw":"secret")") == std::string::npos) {
++                res.status = 401;
++                return;
++            }
++            res.set_content(R"({"User":{"Id":"u-1","Name":"george"},"AccessToken":"tok-emby","ServerId":"emby-1"})",
++                            "application/json");
++        });
++        const auto authed = [](const httplib::Request& req, httplib::Response& res) {
++            if (req.get_header_value("X-Emby-Token") != "tok-emby") {
++                res.status = 401;
++                return false;
++            }
++            return true;
++        };
++        http.Get("/Users/u-1", [authed](const httplib::Request& req, httplib::Response& res) {
++            if (authed(req, res)) {
++                res.set_content(R"({"Id":"u-1","Name":"george"})", "application/json");
++            }
++        });
++        http.Get("/Users/u-1/Views", [authed](const httplib::Request& req, httplib::Response& res) {
++            if (authed(req, res)) {
++                res.set_content(
++                    R"({"Items":[{"Id":"lib-music","Name":"Music","Type":"CollectionFolder","CollectionType":"music"}],"TotalRecordCount":1})",
++                    "application/json");
++            }
++        });
++        for (const char* path : {"/Users/u-1/Items", "/Users/u-1/Items/Resume"}) {
++            http.Get(path, [authed](const httplib::Request& req, httplib::Response& res) {
++                if (authed(req, res)) {
++                    res.set_content(kItems, "application/json");
++                }
++            });
++        }
++        http.Get("/Users/u-1/Items/Latest", [authed](const httplib::Request& req, httplib::Response& res) {
++            if (authed(req, res)) {
++                res.set_content(R"([{"Id":"a-1","Name":"Album","Type":"MusicAlbum"}])", "application/json");
++            }
++        });
++        http.Get("/Users/u-1/Items/m-1", [authed](const httplib::Request& req, httplib::Response& res) {
++            if (authed(req, res)) {
++                res.set_content(R"({"Id":"m-1","Name":"Movie","Type":"Movie","UserData":{"IsFavorite":true}})",
++                                "application/json");
++            }
++        });
++        for (const char* path : {"/Users/u-1/FavoriteItems/m-1", "/Users/u-1/PlayedItems/m-1"}) {
++            const auto answer = [authed](const httplib::Request& req, httplib::Response& res) {
++                if (authed(req, res)) {
++                    res.set_content(R"({"IsFavorite":true})", "application/json");
++                }
++            };
++            http.Post(path, answer);
++            http.Delete(path, answer);
++        }
++        server_.start();
++    }
++
++    std::string baseUrl() const { return server_.baseUrl(); }
++
++    struct Seen {
++        std::string method;
++        std::string path;
++        std::string embyToken;
++        std::string embyAuthorization;
++        std::size_t query = 0;
++    };
++    Seen last() const {
++        std::lock_guard<std::mutex> lock(mutex_);
++        return seen_.empty() ? Seen{} : seen_.back();
++    }
++    std::size_t count() const {
++        std::lock_guard<std::mutex> lock(mutex_);
++        return seen_.size();
++    }
++
++private:
++    test::FakeServer server_;
++    std::string version_;
++    mutable std::mutex mutex_;
++    std::vector<Seen> seen_;
++};
++
++net::HttpClient http() { return net::HttpClient(net::HttpConfig{}); }
++
++Session embySession(const std::string& baseUrl) {
++    Session s;
++    s.baseUrl = baseUrl;
++    s.deviceId = "dev-1";
++    s.deviceName = "PlayStation 4";
++    s.emby = true;
++    return s;
++}
++
++}  // namespace
++
++TEST_CASE("Emby: public info without a Jellyfin product name is an Emby server") {
++    const auto emby = jellyfin::parseServerInfo(R"({"ServerName":"E","Version":"4.8.10.0","Id":"e"})");
++    REQUIRE(emby.ok());
++    CHECK(emby.value().emby);
++    const auto jf = jellyfin::parseServerInfo(
++        R"({"ServerName":"J","Version":"10.10.7","Id":"j","ProductName":"Jellyfin Server"})");
++    REQUIRE(jf.ok());
++    CHECK_FALSE(jf.value().emby);
++}
++
++TEST_CASE("Emby: connect accepts Emby 4.x and refuses 3.x") {
++    FakeEmby server;
++    const auto client = http();
++    const auto connection = jellyfin::connect(client, server.baseUrl(), "");
++    REQUIRE(connection.ok());
++    CHECK(connection.value().info.emby);
++    CHECK(connection.value().info.name == "Home Emby");
++
++    FakeEmby old("3.5.3.0");
++    const auto refused = jellyfin::connect(client, old.baseUrl(), "");
++    REQUIRE_FALSE(refused.ok());
++    CHECK(refused.error().kind == ErrorKind::UnsupportedServer);
++    CHECK(refused.error().message == "Emby 3.5.3.0");
++}
++
++TEST_CASE("Emby: sign in, then the user's paths with the X-Emby headers") {
++    FakeEmby server;
++    const auto httpClient = http();
++    Client client(httpClient, embySession(server.baseUrl()));
++    REQUIRE_FALSE(client.signIn("george", "nope").ok());
++    const auto auth = client.signIn("george", "secret");
++    REQUIRE(auth.ok());
++    CHECK(auth.value().token == "tok-emby");
++    CHECK(server.last().embyToken.empty());  // no token before sign-in
++    CHECK(server.last().embyAuthorization.find("MediaBrowser Client=") == 0);
++
++    client.setToken("tok-emby", "u-1");
++    const auto user = client.currentUser();
++    REQUIRE(user.ok());
++    CHECK(user.value().name == "george");
++    CHECK(server.last().path == "/Users/u-1");
++    CHECK(server.last().embyToken == "tok-emby");
++
++    const auto views = client.libraries();
++    REQUIRE(views.ok());
++    CHECK(views.value().items.size() == 1);
++    CHECK(server.last().path == "/Users/u-1/Views");
++
++    jellyfin::ItemQuery query;
++    query.searchTerm = "song";
++    query.includeTypes = {"Audio", "MusicAlbum"};
++    REQUIRE(client.items(query).ok());
++    CHECK(server.last().path == "/Users/u-1/Items");
++
++    REQUIRE(client.latest("lib-music", 10).ok());
++    CHECK(client.latest("lib-music", 10).value().items.size() == 1);
++    CHECK(server.last().path == "/Users/u-1/Items/Latest");
++
++    REQUIRE(client.resume(10).ok());
++    CHECK(server.last().path == "/Users/u-1/Items/Resume");
++
++    const auto movie = client.item("m-1");
++    REQUIRE(movie.ok());
++    CHECK(movie.value().userData.favorite);
++    CHECK(server.last().path == "/Users/u-1/Items/m-1");
++
++    REQUIRE(client.setFavorite("m-1", true).ok());
++    CHECK(server.last().method == "POST");
++    CHECK(server.last().path == "/Users/u-1/FavoriteItems/m-1");
++    REQUIRE(client.setPlayed("m-1", false).ok());
++    CHECK(server.last().method == "DELETE");
++    CHECK(server.last().path == "/Users/u-1/PlayedItems/m-1");
++}
++
++TEST_CASE("Emby: no Quick Connect and no media segments, without asking the server") {
++    FakeEmby server;
++    const auto httpClient = http();
++    Client client(httpClient, embySession(server.baseUrl()));
++    client.setToken("tok-emby", "u-1");
++    const std::size_t before = server.count();
++    REQUIRE(client.quickConnectEnabled().ok());
++    CHECK_FALSE(client.quickConnectEnabled().value());
++    REQUIRE(client.mediaSegments("m-1").ok());
++    CHECK(client.mediaSegments("m-1").value().empty());
++    CHECK(server.count() == before);
++}
++
++TEST_CASE("Emby: stream URLs carry the api_key, Jellyfin's do not") {
++    Session emby = embySession("https://h:8920");
++    emby.token = "tok-demo";
++    const auto direct = jellyfin::parsePlaybackInfo(test::readFixture("jellyfin/playbackinfo_direct.json")).value();
++    const auto choice = player::chooseStream(emby, "e-1", direct);
++    REQUIRE(choice.ok());
++    CHECK(choice.value().url ==
++          "https://h:8920/Videos/e-1/stream?static=true&mediaSourceId=ms-1&playSessionId=ps-direct-1&api_key=tok-demo");
++    REQUIRE(choice.value().externalSubtitles.size() == 1);
++    CHECK(choice.value().externalSubtitles[0].url ==
++          "https://h:8920/Videos/e-1/ms-1/Subtitles/4/0/Stream.srt?api_key=tok-demo");
++
++    const auto transcode =
++        jellyfin::parsePlaybackInfo(test::readFixture("jellyfin/playbackinfo_transcode.json")).value();
++    const auto hls = player::chooseStream(emby, "m-transcode", transcode);
++    REQUIRE(hls.ok());
++    CHECK(hls.value().transcoding);
++    CHECK(hls.value().url.find("api_key=tok-demo") != std::string::npos);
++    CHECK(hls.value().url.find("api_key=", hls.value().url.find("api_key=") + 1) == std::string::npos);  // once
++
++    Session jf = emby;
++    jf.emby = false;
++    CHECK(player::chooseStream(jf, "m-transcode", transcode).value().url.find("api_key") == std::string::npos);
++    CHECK(jellyfin::withToken(jf, "https://h/x") == "https://h/x");
++}
++
++TEST_CASE("Emby: the X-Emby headers go only to Emby servers") {
++    Session s = embySession("http://x");
++    s.token = "t1";
++    const auto headers = jellyfin::authHeaders(s);
++    REQUIRE(headers.size() == 3);
++    CHECK(headers[0].first == "Authorization");
++    CHECK(headers[1].first == "X-Emby-Authorization");
++    CHECK(headers[2] == std::make_pair(std::string("X-Emby-Token"), std::string("t1")));
++    s.emby = false;
++    CHECK(jellyfin::authHeaders(s).size() == 1);
++}
+diff --git a/tests/unit/shell_test.cpp b/tests/unit/shell_test.cpp
+index 871c99c..785648d 100644
+--- a/tests/unit/shell_test.cpp
++++ b/tests/unit/shell_test.cpp
+@@ -49,9 +49,9 @@ TEST_CASE("errors become sentences") {
+     CHECK(app::errorText(core::makeError(ErrorKind::InvalidAddress, "")) == "This is not a valid server address.");
+     CHECK(app::errorText(core::makeError(ErrorKind::Network, "x")).find("cannot be reached") != std::string::npos);
+     CHECK(app::errorText(core::makeError(ErrorKind::UnsupportedServer, "Jellyfin 10.9.11")) ==
+-          "This server runs Jellyfin 10.9.11. Playfin needs Jellyfin 10.10 or newer: please update the server.");
++          "This server runs Jellyfin 10.9.11. Playfin needs Emby 4 or Jellyfin 10.10 or newer: please update the server.");
+     CHECK(app::errorText(core::makeError(ErrorKind::BadResponse, "not a Jellyfin server")) ==
+-          "This address does not answer like a Jellyfin server.");
++          "This address does not answer like an Emby or Jellyfin server.");
+     CHECK(app::errorText(core::makeError(ErrorKind::Unauthorized, "")) == "Wrong user name or password.");
+     CHECK(app::errorText(core::makeError(ErrorKind::Server, "HTTP 500")) == "Something went wrong: HTTP 500");
+ }
+-- 
+2.43.0
+
+
+From 1a6939f10e67a87cde4c82d7e1361a6a96b12be6 Mon Sep 17 00:00:00 2001
+From: claude <noreply@anthropic.com>
+Date: Fri, 27 Nov 2026 22:47:35 +0000
+Subject: [PATCH 2/3] Rename to Emberly; accept addresses pasted from the web
+ app
+
+New title, ids, data folder, icon and in-app name. Server addresses with a
+subdomain, a subpath and any port are covered by tests; a pasted
+.../web/index.html#!/... address is cut back to the server's base.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RsfBFzm8G5tHzP82xNeyLV
+---
+ EMBY.md => README-EMBERLY.md                  |  11 ++--
+ cmake/ps4_pkg.cmake                           |   6 +-
+ resources/i18n/cs.json                        |  18 +++---
+ resources/i18n/de.json                        |  18 +++---
+ resources/i18n/en.json                        |  18 +++---
+ resources/i18n/es.json                        |  18 +++---
+ resources/i18n/fr.json                        |  18 +++---
+ resources/i18n/ja.json                        |  18 +++---
+ resources/i18n/ko.json                        |  18 +++---
+ resources/i18n/pt.json                        |  18 +++---
+ resources/i18n/ru.json                        |  16 ++---
+ resources/i18n/tr.json                        |  18 +++---
+ resources/i18n/uk.json                        |  16 ++---
+ resources/i18n/vi.json                        |  18 +++---
+ resources/i18n/zh-Hans.json                   |  18 +++---
+ resources/i18n/zh-Hant.json                   |  18 +++---
+ resources/ps4/sce_sys/icon0.png               | Bin 92336 -> 35225 bytes
+ resources/ps4/sce_sys/pic1.png                | Bin 250845 -> 84688 bytes
+ scripts/build-ps4.sh                          |   6 +-
+ src/app/shell/chrome.cpp                      |   2 +-
+ src/app/shell/settings_screen.cpp             |   2 +-
+ src/app/shell/usb.hpp                         |   2 +-
+ src/core/boot_trace.cpp                       |   6 +-
+ src/jellyfin/client.cpp                       |   2 +-
+ src/net/url.cpp                               |  19 +++++-
+ src/platform/ps4/backend_ps4.cpp              |   2 +-
+ src/platform/sdl_platform.cpp                 |   2 +-
+ src/player/profile.cpp                        |   2 +-
+ tests/ui/references/media/home.png            | Bin 197076 -> 197280 bytes
+ tests/ui/references/shell/home.png            | Bin 185993 -> 186180 bytes
+ tests/ui/references/shell/licenses.png        | Bin 230643 -> 235088 bytes
+ tests/ui/references/shell/search.png          | Bin 195752 -> 195885 bytes
+ tests/ui/references/shell/search_results.png  | Bin 195160 -> 195385 bytes
+ tests/ui/references/shell/settings.png        | Bin 234484 -> 234957 bytes
+ tests/ui/references/shell/settings_accent.png | Bin 206398 -> 206690 bytes
+ tests/ui/references/themes/settings_abyss.png | Bin 171828 -> 171931 bytes
+ .../ui/references/themes/settings_chroma.png  | Bin 168337 -> 168725 bytes
+ .../references/themes/settings_daylight.png   | Bin 248761 -> 248832 bytes
+ tests/ui/references/themes/settings_mint.png  | Bin 2144509 -> 2143962 bytes
+ tests/ui/references/themes/settings_slate.png | Bin 186868 -> 187056 bytes
+ .../ui/references/themes/settings_violet.png  | Bin 174783 -> 174998 bytes
+ tests/unit/client_test.cpp                    |   2 +-
+ tests/unit/emby_client_test.cpp               |  55 ++++++++++++++----
+ tests/unit/shell_screens_test.cpp             |  14 ++---
+ tests/unit/shell_test.cpp                     |   2 +-
+ tests/unit/url_test.cpp                       |  24 ++++++++
+ tests/unit/usb_test.cpp                       |   2 +-
+ 47 files changed, 242 insertions(+), 167 deletions(-)
+ rename EMBY.md => README-EMBERLY.md (66%)
+
+diff --git a/EMBY.md b/README-EMBERLY.md
+similarity index 66%
+rename from EMBY.md
+rename to README-EMBERLY.md
+index eca006e..fdd81e0 100644
+--- a/EMBY.md
++++ b/README-EMBERLY.md
+@@ -1,6 +1,6 @@
+-# Playfin for Emby (PS4)
++# Emberly (PS4 client for Emby)
+ 
+-This is a fork of [Playfin](https://github.com/LowganDev/PlayfinPS4) 2.3.1, a native GoldHEN client for Jellyfin (GPL-3.0). It has been ported so it also talks to **Emby 4.x** servers. Jellyfin servers still work.
++Emberly is a fork of [Playfin](https://github.com/LowganDev/PlayfinPS4) 2.3.1, a native GoldHEN client for Jellyfin (GPL-3.0). It has been ported so it also talks to **Emby 4.x** servers. Jellyfin servers still work.
+ 
+ The fork keeps all of Playfin's features: movies, TV, and music with a queue that keeps playing while you browse; search; direct play of H.264, HEVC, VP9 and AV1 up to 1080p, with a server transcode as the fallback; resume and played status; subtitles and audio tracks; and downloads.
+ 
+@@ -12,16 +12,17 @@ The fork keeps all of Playfin's features: movies, TV, and music with a queue tha
+ - **Stream URLs.** Direct-play, HLS transcode and external subtitle URLs carry Emby's `api_key`, so HLS segment requests are authorized. Jellyfin URLs are unchanged.
+ - **Jellyfin-only features.** Quick Connect and the intro/credits skip segments are turned off on Emby, and the app doesn't call those endpoints there.
+ - **LAN discovery.** The app also sends `who is EmbyServer?` on UDP 7359.
+-- **Rebranding.** The title is "Playfin for Emby", the title ID is `PFEM00001` and the content ID is `IV0001-PFEM00001_00-PLAYFINEMBY00000`. Data lives in `/data/PlayfinEmby/`. It installs next to the original Playfin without replacing it.
++- **Server address.** Anything with a scheme works: a subdomain (`https://emby.example.com`), a subpath (`https://example.com/emby`), both (`https://media.example.com/apps/emby`), and any port (`https://example.com:8443/emby`, `http://host:8096`). An address pasted from the browser, such as `…/emby/web/index.html#!/home`, is trimmed back to the server's base. If no port is given, the default port is tried first and Emby's 8920/8096 after that.
++- **Name.** The app is called **Emberly**, with its own icon. The title ID is `EMBR00001`, the content ID is `IV0001-EMBR00001_00-EMBERLYPS4000000`, and data lives in `/data/Emberly/`. It installs next to the original Playfin without replacing it.
+ - **Self-update.** Playfin's update check is turned off, because it would offer Playfin's own packages.
+ 
+ The main files are `src/jellyfin/client.{hpp,cpp}`, `src/jellyfin/models.*`, `src/jellyfin/store.*`, `src/player/session.cpp` and `src/app/shell/session.cpp`. The tests are in `tests/unit/emby_client_test.cpp`.
+ 
+ ## Install on the PS4
+ 
+-1. Copy `IV0001-PFEM00001_00-PLAYFINEMBY00000.pkg` to the console, either to a USB drive or by GoldHEN FTP (port 2121) into `/data/pkg/`.
++1. Copy `IV0001-EMBR00001_00-EMBERLYPS4000000.pkg` to the console, either to a USB drive or by GoldHEN FTP (port 2121) into `/data/pkg/`.
+ 2. Go to **Settings › Debug Settings › Game › Package Installer** and install it.
+-3. Start **Playfin for Emby**, choose to add a server, and enter your proxy address, for example `https://emby.example.com`. Then sign in with your Emby username and password.
++3. Start **Emberly**, choose to add a server, and enter your proxy address, for example `https://emby.example.com`. Then sign in with your Emby username and password.
+ 
+ ## Build it yourself (Linux with Docker)
+ 
+diff --git a/cmake/ps4_pkg.cmake b/cmake/ps4_pkg.cmake
+index cb61ccd..bac4b4f 100644
+--- a/cmake/ps4_pkg.cmake
++++ b/cmake/ps4_pkg.cmake
+@@ -4,9 +4,9 @@ function(playfin_add_ps4_pkg target)
+     set(tools "$ENV{OPENORBIS}/bin/linux")
+     set(samples "$ENV{OPENORBIS}/samples/piglet")
+     set(stage "${CMAKE_BINARY_DIR}/pkg")
+-    set(title_id "PFEM00001")
++    set(title_id "EMBR00001")
+     set(auth_info "000000000000000000000000001C004000FF000000000080000000000000000000000000000000000000008000400040000000000000008000000000000000080040FFFF000000F000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+-    set(content_id "IV0001-PFEM00001_00-PLAYFINEMBY00000")
++    set(content_id "IV0001-EMBR00001_00-EMBERLYPS4000000")
+     # param.sfo versions are "XX.YY"
+     set(major "0${PROJECT_VERSION_MAJOR}")
+     set(minor "0${PROJECT_VERSION_MINOR}")
+@@ -62,7 +62,7 @@ function(playfin_add_ps4_pkg target)
+         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" FORMAT --type Utf8 --maxsize 4 --value obs
+         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
+         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" SYSTEM_VER --type Integer --maxsize 4 --value 1020
+-        COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" TITLE --type Utf8 --maxsize 128 --value "Playfin for Emby"
++        COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" TITLE --type Utf8 --maxsize 128 --value Emberly
+         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" TITLE_ID --type Utf8 --maxsize 12 --value "${title_id}"
+         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" VERSION --type Utf8 --maxsize 8 --value "${version}"
+         COMMAND "${tools}/create-gp4" -out pkg.gp4 "--content-id=${content_id}" --files "${files_arg}"
+diff --git a/resources/i18n/cs.json b/resources/i18n/cs.json
+index 869cc8e..aa2798b 100644
+--- a/resources/i18n/cs.json
++++ b/resources/i18n/cs.json
+@@ -24,7 +24,7 @@
+   "shell.error.invalid": "Toto není platná adresa serveru.",
+   "shell.error.unreachable": "Server není dostupný. Zkontrolujte adresu a zda server běží.",
+   "shell.error.not_jellyfin": "Tato adresa neodpovídá jako server Jellyfin.",
+-  "shell.error.too_old": "Tento server používá {0}. Playfin vyžaduje Jellyfin 10.10 nebo novější: aktualizujte prosím server.",
++  "shell.error.too_old": "Tento server používá {0}. Emberly vyžaduje Jellyfin 10.10 nebo novější: aktualizujte prosím server.",
+   "shell.error.tls": "Zabezpečené připojení selhalo. Pokud se certifikát serveru změnil, přidejte server znovu.",
+   "shell.error.timeout": "Server odpovídal příliš dlouho.",
+   "shell.error.generic": "Něco se pokazilo: {0}",
+@@ -132,7 +132,7 @@
+   "settings.licenses.missing": "V této instalaci chybí soubor s licencemi.",
+   "settings.licenses.notices": "Upozornění na autorská práva",
+   "settings.licenses.themes": "Motivy",
+-  "settings.licenses.themes_intro": "Motivy Playfinu přebírají barvy a vzhled těchto motivů Jellyfinu, s poděkováním jejich autorům. Jejich kód se nepoužívá.",
++  "settings.licenses.themes_intro": "Motivy Emberlyu přebírají barvy a vzhled těchto motivů Jellyfinu, s poděkováním jejich autorům. Jejich kód se nepoužívá.",
+   "shell.tab.home": "Domů",
+   "shell.tab.search": "Hledat",
+   "shell.tab.downloads": "Stažené",
+@@ -185,7 +185,7 @@
+   "livetv.recorded_title": "Nahrané",
+   "livetv.nothing": "Zatím žádné nahrávky.",
+   "livetv.home_row": "Právě v televizi",
+-  "settings.licenses.intro": "Playfin je svobodný software pod licencí GNU GPL v3. Používá níže uvedené komponenty, každou pod vlastní licencí.",
++  "settings.licenses.intro": "Emberly je svobodný software pod licencí GNU GPL v3. Používá níže uvedené komponenty, každou pod vlastní licencí.",
+   "player.play_now": "Přehrát hned",
+   "player.ends_at": "Skončí v {0}",
+   "player.volume": "Hlasitost",
+@@ -211,19 +211,19 @@
+   "settings.update": "Aktualizace",
+   "settings.update.check": "Zkontrolovat",
+   "settings.update.checking": "Kontroluje se…",
+-  "settings.update.latest": "Playfin je aktuální",
++  "settings.update.latest": "Emberly je aktuální",
+   "settings.update.available": "K dispozici verze {0}",
+-  "settings.update.title": "Playfin {0}",
+-  "settings.update.explain": "Balíček ({0} MB) se stáhne do /data/pkg a ověří. Pak ho nainstalujte přes GoldHEN › Debug Settings › Package Installer a znovu spusťte Playfin.",
++  "settings.update.title": "Emberly {0}",
++  "settings.update.explain": "Balíček ({0} MB) se stáhne do /data/pkg a ověří. Pak ho nainstalujte přes GoldHEN › Debug Settings › Package Installer a znovu spusťte Emberly.",
+   "settings.update.download": "Stáhnout",
+   "settings.update.progress": "Stahuje se… {0} %",
+   "settings.update.ready": "Připraveno k instalaci",
+-  "settings.update.install": "{0} je v /data/pkg. Nainstalujte ho přes GoldHEN › Debug Settings › Package Installer a znovu spusťte Playfin. Servery a nastavení zůstanou.",
++  "settings.update.install": "{0} je v /data/pkg. Nainstalujte ho přes GoldHEN › Debug Settings › Package Installer a znovu spusťte Emberly. Servery a nastavení zůstanou.",
+   "settings.update.failed": "Stahování se nedokončilo. Zkuste to později.",
+   "settings.update.unreachable": "GitHub neodpovídá. Zkontrolujte internetové připojení konzole a zkuste to znovu.",
+-  "settings.update.banner": "Je k dispozici Playfin {0}",
++  "settings.update.banner": "Je k dispozici Emberly {0}",
+   "settings.update.banner_text": "Stáhněte ji zde a poté ji nainstalujte z GoldHEN.",
+-  "settings.update.banner_ready": "Zavřete Playfin a poté ji nainstalujte z GoldHEN › Debug Settings › Package Installer.",
++  "settings.update.banner_ready": "Zavřete Emberly a poté ji nainstalujte z GoldHEN › Debug Settings › Package Installer.",
+   "settings.library_order": "Pořadí knihoven",
+   "settings.library_order.hint": "Vyberte knihovnu, posuňte ji pomocí ↑ a ↓ a dalším výběrem ji položte. Domů se řídí tímto pořadím.",
+   "shell.search.people": "Lidé",
+diff --git a/resources/i18n/de.json b/resources/i18n/de.json
+index 8d534b4..348acc9 100644
+--- a/resources/i18n/de.json
++++ b/resources/i18n/de.json
+@@ -24,7 +24,7 @@
+   "shell.error.invalid": "Dies ist keine gültige Serveradresse.",
+   "shell.error.unreachable": "Der Server ist nicht erreichbar. Prüfen Sie die Adresse und ob der Server läuft.",
+   "shell.error.not_jellyfin": "Diese Adresse antwortet nicht wie ein Jellyfin-Server.",
+-  "shell.error.too_old": "Dieser Server verwendet {0}. Playfin benötigt Jellyfin 10.10 oder neuer: Bitte aktualisieren Sie den Server.",
++  "shell.error.too_old": "Dieser Server verwendet {0}. Emberly benötigt Jellyfin 10.10 oder neuer: Bitte aktualisieren Sie den Server.",
+   "shell.error.tls": "Die sichere Verbindung ist fehlgeschlagen. Wenn sich das Serverzertifikat geändert hat, fügen Sie den Server erneut hinzu.",
+   "shell.error.timeout": "Der Server hat zu lange nicht geantwortet.",
+   "shell.error.generic": "Ein Fehler ist aufgetreten: {0}",
+@@ -131,7 +131,7 @@
+   "settings.licenses.missing": "Die Lizenzdatei fehlt in dieser Installation.",
+   "settings.licenses.notices": "Urheberrechtshinweise",
+   "settings.licenses.themes": "Designs",
+-  "settings.licenses.themes_intro": "Die Designs von Playfin übernehmen Farben und Aussehen dieser Jellyfin-Themes, mit Dank an ihre Autoren. Ihr Code wird nicht verwendet.",
++  "settings.licenses.themes_intro": "Die Designs von Emberly übernehmen Farben und Aussehen dieser Jellyfin-Themes, mit Dank an ihre Autoren. Ihr Code wird nicht verwendet.",
+   "shell.tab.home": "Startseite",
+   "shell.tab.search": "Suche",
+   "shell.tab.downloads": "Downloads",
+@@ -183,7 +183,7 @@
+   "livetv.recorded_title": "Aufgenommen",
+   "livetv.nothing": "Noch keine Aufnahmen.",
+   "livetv.home_row": "Jetzt im TV",
+-  "settings.licenses.intro": "Playfin ist freie Software unter der GNU GPL v3. Es verwendet die folgenden Komponenten, jede unter ihrer eigenen Lizenz.",
++  "settings.licenses.intro": "Emberly ist freie Software unter der GNU GPL v3. Es verwendet die folgenden Komponenten, jede unter ihrer eigenen Lizenz.",
+   "player.play_now": "Jetzt abspielen",
+   "player.ends_at": "Endet um {0}",
+   "player.volume": "Lautstärke",
+@@ -209,19 +209,19 @@
+   "settings.update": "Softwareupdate",
+   "settings.update.check": "Jetzt prüfen",
+   "settings.update.checking": "Wird geprüft…",
+-  "settings.update.latest": "Playfin ist aktuell",
++  "settings.update.latest": "Emberly ist aktuell",
+   "settings.update.available": "Version {0} verfügbar",
+-  "settings.update.title": "Playfin {0}",
+-  "settings.update.explain": "Das Paket ({0} MB) wird nach /data/pkg geladen und geprüft. Installieren Sie es dann über GoldHEN › Debug Settings › Package Installer und starten Sie Playfin neu.",
++  "settings.update.title": "Emberly {0}",
++  "settings.update.explain": "Das Paket ({0} MB) wird nach /data/pkg geladen und geprüft. Installieren Sie es dann über GoldHEN › Debug Settings › Package Installer und starten Sie Emberly neu.",
+   "settings.update.download": "Herunterladen",
+   "settings.update.progress": "Wird geladen… {0} %",
+   "settings.update.ready": "Bereit zur Installation",
+-  "settings.update.install": "{0} liegt in /data/pkg. Installieren Sie es über GoldHEN › Debug Settings › Package Installer und starten Sie Playfin neu. Ihre Server und Einstellungen bleiben erhalten.",
++  "settings.update.install": "{0} liegt in /data/pkg. Installieren Sie es über GoldHEN › Debug Settings › Package Installer und starten Sie Emberly neu. Ihre Server und Einstellungen bleiben erhalten.",
+   "settings.update.failed": "Der Download wurde nicht abgeschlossen. Versuchen Sie es später erneut.",
+   "settings.update.unreachable": "GitHub antwortet nicht. Prüfen Sie die Internetverbindung der Konsole und versuchen Sie es erneut.",
+-  "settings.update.banner": "Playfin {0} ist verfügbar",
++  "settings.update.banner": "Emberly {0} ist verfügbar",
+   "settings.update.banner_text": "Hier herunterladen und dann über GoldHEN installieren.",
+-  "settings.update.banner_ready": "Schließen Sie Playfin und installieren Sie es über GoldHEN › Debug Settings › Package Installer.",
++  "settings.update.banner_ready": "Schließen Sie Emberly und installieren Sie es über GoldHEN › Debug Settings › Package Installer.",
+   "settings.library_order": "Reihenfolge der Mediatheken",
+   "settings.library_order.hint": "Wählen Sie eine Mediathek, verschieben Sie sie mit ↑ und ↓ und wählen Sie sie erneut, um sie abzulegen. Die Startseite folgt dieser Reihenfolge.",
+   "shell.search.people": "Personen",
+diff --git a/resources/i18n/en.json b/resources/i18n/en.json
+index 0d23b2e..f908c5e 100644
+--- a/resources/i18n/en.json
++++ b/resources/i18n/en.json
+@@ -24,7 +24,7 @@
+   "shell.error.invalid": "This is not a valid server address.",
+   "shell.error.unreachable": "The server cannot be reached. Check the address and that the server is running.",
+   "shell.error.not_jellyfin": "This address does not answer like an Emby or Jellyfin server.",
+-  "shell.error.too_old": "This server runs {0}. Playfin needs Emby 4 or Jellyfin 10.10 or newer: please update the server.",
++  "shell.error.too_old": "This server runs {0}. Emberly needs Emby 4 or Jellyfin 10.10 or newer: please update the server.",
+   "shell.error.tls": "The secure connection failed. If the server certificate changed, add the server again.",
+   "shell.error.timeout": "The server took too long to answer.",
+   "shell.error.generic": "Something went wrong: {0}",
+@@ -131,7 +131,7 @@
+   "settings.licenses.missing": "The licences file is missing from this installation.",
+   "settings.licenses.notices": "Copyright notices",
+   "settings.licenses.themes": "Themes",
+-  "settings.licenses.themes_intro": "Playfin's themes take their colours and look from these Jellyfin themes, with thanks to their authors. None of their code is used.",
++  "settings.licenses.themes_intro": "Emberly's themes take their colours and look from these Jellyfin themes, with thanks to their authors. None of their code is used.",
+   "shell.tab.home": "Home",
+   "shell.tab.search": "Search",
+   "shell.tab.downloads": "Downloads",
+@@ -183,7 +183,7 @@
+   "livetv.recorded_title": "Recorded",
+   "livetv.nothing": "No recordings yet.",
+   "livetv.home_row": "On TV now",
+-  "settings.licenses.intro": "Playfin is free software under the GNU GPL v3. It is built with the components below, each under its own licence.",
++  "settings.licenses.intro": "Emberly is free software under the GNU GPL v3, based on Playfin by LowganDev. It is built with the components below, each under its own licence.",
+   "player.play_now": "Play now",
+   "player.ends_at": "Ends at {0}",
+   "player.volume": "Volume",
+@@ -209,19 +209,19 @@
+   "settings.update": "Software update",
+   "settings.update.check": "Check now",
+   "settings.update.checking": "Checking…",
+-  "settings.update.latest": "Playfin is up to date",
++  "settings.update.latest": "Emberly is up to date",
+   "settings.update.available": "Version {0} available",
+-  "settings.update.title": "Playfin {0}",
+-  "settings.update.explain": "The package ({0} MB) will be downloaded to /data/pkg and checked. Then install it from GoldHEN › Debug Settings › Package Installer and start Playfin again.",
++  "settings.update.title": "Emberly {0}",
++  "settings.update.explain": "The package ({0} MB) will be downloaded to /data/pkg and checked. Then install it from GoldHEN › Debug Settings › Package Installer and start Emberly again.",
+   "settings.update.download": "Download",
+   "settings.update.progress": "Downloading… {0}%",
+   "settings.update.ready": "Ready to install",
+-  "settings.update.install": "{0} is in /data/pkg. Install it from GoldHEN › Debug Settings › Package Installer, then start Playfin again. Your servers and settings are kept.",
++  "settings.update.install": "{0} is in /data/pkg. Install it from GoldHEN › Debug Settings › Package Installer, then start Emberly again. Your servers and settings are kept.",
+   "settings.update.failed": "The download did not complete. Try again later.",
+   "settings.update.unreachable": "GitHub did not answer. Check the console's Internet connection, then try again.",
+-  "settings.update.banner": "Playfin {0} is available",
++  "settings.update.banner": "Emberly {0} is available",
+   "settings.update.banner_text": "Download it here, then install it from GoldHEN.",
+-  "settings.update.banner_ready": "Close Playfin, then install it from GoldHEN › Debug Settings › Package Installer.",
++  "settings.update.banner_ready": "Close Emberly, then install it from GoldHEN › Debug Settings › Package Installer.",
+   "settings.library_order": "Order of the libraries",
+   "settings.library_order.hint": "Select a library, move it with ↑ and ↓, then select it again to put it down. Home follows this order.",
+   "shell.search.people": "People",
+diff --git a/resources/i18n/es.json b/resources/i18n/es.json
+index 05f75c4..1d7fa24 100644
+--- a/resources/i18n/es.json
++++ b/resources/i18n/es.json
+@@ -24,7 +24,7 @@
+   "shell.error.invalid": "Esta no es una dirección de servidor válida.",
+   "shell.error.unreachable": "No se puede contactar con el servidor. Compruebe la dirección y que el servidor esté en marcha.",
+   "shell.error.not_jellyfin": "Esta dirección no responde como un servidor Jellyfin.",
+-  "shell.error.too_old": "Este servidor usa {0}. Playfin necesita Jellyfin 10.10 o posterior: actualice el servidor.",
++  "shell.error.too_old": "Este servidor usa {0}. Emberly necesita Jellyfin 10.10 o posterior: actualice el servidor.",
+   "shell.error.tls": "La conexión segura ha fallado. Si el certificado del servidor ha cambiado, vuelva a añadir el servidor.",
+   "shell.error.timeout": "El servidor tardó demasiado en responder.",
+   "shell.error.generic": "Algo ha fallado: {0}",
+@@ -131,7 +131,7 @@
+   "settings.licenses.missing": "Falta el archivo de licencias en esta instalación.",
+   "settings.licenses.notices": "Avisos de copyright",
+   "settings.licenses.themes": "Temas",
+-  "settings.licenses.themes_intro": "Los temas de Playfin toman los colores y el aspecto de estos temas de Jellyfin, con agradecimiento a sus autores. No se usa nada de su código.",
++  "settings.licenses.themes_intro": "Los temas de Emberly toman los colores y el aspecto de estos temas de Jellyfin, con agradecimiento a sus autores. No se usa nada de su código.",
+   "shell.tab.home": "Inicio",
+   "shell.tab.search": "Buscar",
+   "shell.tab.downloads": "Descargas",
+@@ -183,7 +183,7 @@
+   "livetv.recorded_title": "Grabadas",
+   "livetv.nothing": "Aún no hay grabaciones.",
+   "livetv.home_row": "Ahora en la tele",
+-  "settings.licenses.intro": "Playfin es software libre bajo la GNU GPL v3. Se construye con los componentes siguientes, cada uno con su propia licencia.",
++  "settings.licenses.intro": "Emberly es software libre bajo la GNU GPL v3. Se construye con los componentes siguientes, cada uno con su propia licencia.",
+   "player.play_now": "Reproducir ahora",
+   "player.ends_at": "Termina a las {0}",
+   "player.volume": "Volumen",
+@@ -209,19 +209,19 @@
+   "settings.update": "Actualización",
+   "settings.update.check": "Buscar",
+   "settings.update.checking": "Buscando…",
+-  "settings.update.latest": "Playfin está al día",
++  "settings.update.latest": "Emberly está al día",
+   "settings.update.available": "Versión {0} disponible",
+-  "settings.update.title": "Playfin {0}",
+-  "settings.update.explain": "El paquete ({0} MB) se descargará en /data/pkg y se comprobará. Después, instálelo desde GoldHEN › Debug Settings › Package Installer y vuelva a abrir Playfin.",
++  "settings.update.title": "Emberly {0}",
++  "settings.update.explain": "El paquete ({0} MB) se descargará en /data/pkg y se comprobará. Después, instálelo desde GoldHEN › Debug Settings › Package Installer y vuelva a abrir Emberly.",
+   "settings.update.download": "Descargar",
+   "settings.update.progress": "Descargando… {0} %",
+   "settings.update.ready": "Lista para instalar",
+-  "settings.update.install": "{0} está en /data/pkg. Instálelo desde GoldHEN › Debug Settings › Package Installer y vuelva a abrir Playfin. Sus servidores y ajustes se conservan.",
++  "settings.update.install": "{0} está en /data/pkg. Instálelo desde GoldHEN › Debug Settings › Package Installer y vuelva a abrir Emberly. Sus servidores y ajustes se conservan.",
+   "settings.update.failed": "La descarga no se completó. Inténtelo más tarde.",
+   "settings.update.unreachable": "GitHub no responde. Compruebe la conexión a Internet de la consola y vuelva a intentarlo.",
+-  "settings.update.banner": "Playfin {0} está disponible",
++  "settings.update.banner": "Emberly {0} está disponible",
+   "settings.update.banner_text": "Descárgala aquí y luego instálala desde GoldHEN.",
+-  "settings.update.banner_ready": "Cierra Playfin y luego instálala desde GoldHEN › Debug Settings › Package Installer.",
++  "settings.update.banner_ready": "Cierra Emberly y luego instálala desde GoldHEN › Debug Settings › Package Installer.",
+   "settings.library_order": "Orden de las bibliotecas",
+   "settings.library_order.hint": "Seleccione una biblioteca, muévala con ↑ y ↓ y vuelva a seleccionarla para soltarla. El inicio sigue este orden.",
+   "shell.search.people": "Personas",
+diff --git a/resources/i18n/fr.json b/resources/i18n/fr.json
+index ffb1be9..587e993 100644
+--- a/resources/i18n/fr.json
++++ b/resources/i18n/fr.json
+@@ -24,7 +24,7 @@
+   "shell.error.invalid": "Cette adresse de serveur n'est pas valide.",
+   "shell.error.unreachable": "Impossible de joindre le serveur. Vérifiez l'adresse et que le serveur est démarré.",
+   "shell.error.not_jellyfin": "Cette adresse ne répond pas comme un serveur Jellyfin.",
+-  "shell.error.too_old": "Ce serveur utilise {0}. Playfin nécessite Jellyfin 10.10 ou plus récent : mettez à jour le serveur.",
++  "shell.error.too_old": "Ce serveur utilise {0}. Emberly nécessite Jellyfin 10.10 ou plus récent : mettez à jour le serveur.",
+   "shell.error.tls": "La connexion sécurisée a échoué. Si le certificat du serveur a changé, ajoutez à nouveau le serveur.",
+   "shell.error.timeout": "Le serveur a mis trop de temps à répondre.",
+   "shell.error.generic": "Une erreur est survenue : {0}",
+@@ -131,7 +131,7 @@
+   "settings.licenses.missing": "Le fichier des licences manque dans cette installation.",
+   "settings.licenses.notices": "Mentions de droits d'auteur",
+   "settings.licenses.themes": "Thèmes",
+-  "settings.licenses.themes_intro": "Les thèmes de Playfin reprennent les couleurs et l'allure de ces thèmes Jellyfin, avec nos remerciements à leurs auteurs. Aucune ligne de leur code n'est utilisée.",
++  "settings.licenses.themes_intro": "Les thèmes de Emberly reprennent les couleurs et l'allure de ces thèmes Jellyfin, avec nos remerciements à leurs auteurs. Aucune ligne de leur code n'est utilisée.",
+   "shell.tab.home": "Accueil",
+   "shell.tab.search": "Recherche",
+   "shell.tab.downloads": "Téléchargements",
+@@ -183,7 +183,7 @@
+   "livetv.recorded_title": "Enregistrés",
+   "livetv.nothing": "Aucun enregistrement pour l'instant.",
+   "livetv.home_row": "À la télévision",
+-  "settings.licenses.intro": "Playfin est un logiciel libre sous licence GNU GPL v3. Il est construit avec les composants ci-dessous, chacun sous sa propre licence.",
++  "settings.licenses.intro": "Emberly est un logiciel libre sous licence GNU GPL v3. Il est construit avec les composants ci-dessous, chacun sous sa propre licence.",
+   "player.play_now": "Lire maintenant",
+   "player.ends_at": "Se termine à {0}",
+   "player.volume": "Volume",
+@@ -209,19 +209,19 @@
+   "settings.update": "Mise à jour",
+   "settings.update.check": "Rechercher",
+   "settings.update.checking": "Recherche…",
+-  "settings.update.latest": "Playfin est à jour",
++  "settings.update.latest": "Emberly est à jour",
+   "settings.update.available": "Version {0} disponible",
+-  "settings.update.title": "Playfin {0}",
+-  "settings.update.explain": "Le paquet ({0} Mo) sera téléchargé dans /data/pkg et vérifié. Installez-le ensuite depuis GoldHEN › Debug Settings › Package Installer, puis relancez Playfin.",
++  "settings.update.title": "Emberly {0}",
++  "settings.update.explain": "Le paquet ({0} Mo) sera téléchargé dans /data/pkg et vérifié. Installez-le ensuite depuis GoldHEN › Debug Settings › Package Installer, puis relancez Emberly.",
+   "settings.update.download": "Télécharger",
+   "settings.update.progress": "Téléchargement… {0} %",
+   "settings.update.ready": "Prête à installer",
+-  "settings.update.install": "{0} est dans /data/pkg. Installez-le depuis GoldHEN › Debug Settings › Package Installer, puis relancez Playfin. Vos serveurs et vos réglages sont gardés.",
++  "settings.update.install": "{0} est dans /data/pkg. Installez-le depuis GoldHEN › Debug Settings › Package Installer, puis relancez Emberly. Vos serveurs et vos réglages sont gardés.",
+   "settings.update.failed": "Le téléchargement n'a pas abouti. Réessayez plus tard.",
+   "settings.update.unreachable": "GitHub ne répond pas. Vérifiez la connexion Internet de la console, puis réessayez.",
+-  "settings.update.banner": "Playfin {0} est disponible",
++  "settings.update.banner": "Emberly {0} est disponible",
+   "settings.update.banner_text": "Téléchargez-la ici, puis installez-la depuis GoldHEN.",
+-  "settings.update.banner_ready": "Fermez Playfin, puis installez-la depuis GoldHEN › Debug Settings › Package Installer.",
++  "settings.update.banner_ready": "Fermez Emberly, puis installez-la depuis GoldHEN › Debug Settings › Package Installer.",
+   "settings.library_order": "Ordre des médiathèques",
+   "settings.library_order.hint": "Sélectionnez une médiathèque, déplacez-la avec ↑ et ↓, puis sélectionnez-la de nouveau pour la poser. L'accueil suit cet ordre.",
+   "shell.search.people": "Personnes",
+diff --git a/resources/i18n/ja.json b/resources/i18n/ja.json
+index 5267b8a..db0e8a4 100644
+--- a/resources/i18n/ja.json
++++ b/resources/i18n/ja.json
+@@ -24,7 +24,7 @@
+   "shell.error.invalid": "有効なサーバーアドレスではありません。",
+   "shell.error.unreachable": "サーバーに接続できません。アドレスとサーバーが起動していることを確認してください。",
+   "shell.error.not_jellyfin": "このアドレスは Jellyfin サーバーとして応答しません。",
+-  "shell.error.too_old": "このサーバーは {0} です。Playfin には Jellyfin 10.10 以降が必要です。サーバーを更新してください。",
++  "shell.error.too_old": "このサーバーは {0} です。Emberly には Jellyfin 10.10 以降が必要です。サーバーを更新してください。",
+   "shell.error.tls": "安全な接続に失敗しました。サーバーの証明書が変わった場合は、サーバーを追加し直してください。",
+   "shell.error.timeout": "サーバーの応答に時間がかかりすぎました。",
+   "shell.error.generic": "エラーが発生しました: {0}",
+@@ -131,7 +131,7 @@
+   "settings.licenses.missing": "このインストールにはライセンスファイルがありません。",
+   "settings.licenses.notices": "著作権表示",
+   "settings.licenses.themes": "テーマ",
+-  "settings.licenses.themes_intro": "Playfin のテーマは、これらの Jellyfin テーマの色と雰囲気を取り入れています。作者の皆さんに感謝します。コードは使用していません。",
++  "settings.licenses.themes_intro": "Emberly のテーマは、これらの Jellyfin テーマの色と雰囲気を取り入れています。作者の皆さんに感謝します。コードは使用していません。",
+   "shell.tab.home": "ホーム",
+   "shell.tab.search": "検索",
+   "shell.tab.downloads": "ダウンロード",
+@@ -183,7 +183,7 @@
+   "livetv.recorded_title": "録画済み",
+   "livetv.nothing": "録画はまだありません。",
+   "livetv.home_row": "今テレビで",
+-  "settings.licenses.intro": "Playfin は GNU GPL v3 のフリーソフトウェアです。以下のコンポーネントを使用しており、それぞれに独自のライセンスがあります。",
++  "settings.licenses.intro": "Emberly は GNU GPL v3 のフリーソフトウェアです。以下のコンポーネントを使用しており、それぞれに独自のライセンスがあります。",
+   "player.play_now": "今すぐ再生",
+   "player.ends_at": "{0} に終了",
+   "player.volume": "音量",
+@@ -209,19 +209,19 @@
+   "settings.update": "ソフトウェア更新",
+   "settings.update.check": "確認する",
+   "settings.update.checking": "確認中…",
+-  "settings.update.latest": "Playfin は最新です",
++  "settings.update.latest": "Emberly は最新です",
+   "settings.update.available": "バージョン {0} があります",
+-  "settings.update.title": "Playfin {0}",
+-  "settings.update.explain": "パッケージ（{0} MB）を /data/pkg にダウンロードして確認します。その後 GoldHEN › Debug Settings › Package Installer からインストールし、Playfin を再起動してください。",
++  "settings.update.title": "Emberly {0}",
++  "settings.update.explain": "パッケージ（{0} MB）を /data/pkg にダウンロードして確認します。その後 GoldHEN › Debug Settings › Package Installer からインストールし、Emberly を再起動してください。",
+   "settings.update.download": "ダウンロード",
+   "settings.update.progress": "ダウンロード中… {0}%",
+   "settings.update.ready": "インストール準備完了",
+-  "settings.update.install": "{0} は /data/pkg にあります。GoldHEN › Debug Settings › Package Installer からインストールし、Playfin を再起動してください。サーバーと設定はそのまま残ります。",
++  "settings.update.install": "{0} は /data/pkg にあります。GoldHEN › Debug Settings › Package Installer からインストールし、Emberly を再起動してください。サーバーと設定はそのまま残ります。",
+   "settings.update.failed": "ダウンロードが完了しませんでした。後でもう一度お試しください。",
+   "settings.update.unreachable": "GitHub から応答がありません。本体のインターネット接続を確認してから、もう一度お試しください。",
+-  "settings.update.banner": "Playfin {0} を利用できます",
++  "settings.update.banner": "Emberly {0} を利用できます",
+   "settings.update.banner_text": "ここでダウンロードし、GoldHEN からインストールしてください。",
+-  "settings.update.banner_ready": "Playfin を閉じてから、GoldHEN › Debug Settings › Package Installer でインストールしてください。",
++  "settings.update.banner_ready": "Emberly を閉じてから、GoldHEN › Debug Settings › Package Installer でインストールしてください。",
+   "settings.library_order": "ライブラリの順序",
+   "settings.library_order.hint": "ライブラリを選択し、↑ と ↓ で移動して、もう一度選択すると置けます。ホームはこの順序になります。",
+   "shell.search.people": "人物",
+diff --git a/resources/i18n/ko.json b/resources/i18n/ko.json
+index 936cf94..84c61b0 100644
+--- a/resources/i18n/ko.json
++++ b/resources/i18n/ko.json
+@@ -24,7 +24,7 @@
+   "shell.error.invalid": "올바른 서버 주소가 아닙니다.",
+   "shell.error.unreachable": "서버에 연결할 수 없습니다. 주소와 서버 실행 여부를 확인하세요.",
+   "shell.error.not_jellyfin": "이 주소는 Jellyfin 서버로 응답하지 않습니다.",
+-  "shell.error.too_old": "이 서버는 {0}을(를) 사용합니다. Playfin에는 Jellyfin 10.10 이상이 필요합니다. 서버를 업데이트하세요.",
++  "shell.error.too_old": "이 서버는 {0}을(를) 사용합니다. Emberly에는 Jellyfin 10.10 이상이 필요합니다. 서버를 업데이트하세요.",
+   "shell.error.tls": "보안 연결에 실패했습니다. 서버 인증서가 바뀌었다면 서버를 다시 추가하세요.",
+   "shell.error.timeout": "서버 응답이 너무 오래 걸렸습니다.",
+   "shell.error.generic": "문제가 발생했습니다: {0}",
+@@ -131,7 +131,7 @@
+   "settings.licenses.missing": "이 설치에는 라이선스 파일이 없습니다.",
+   "settings.licenses.notices": "저작권 고지",
+   "settings.licenses.themes": "테마",
+-  "settings.licenses.themes_intro": "Playfin 테마는 이 Jellyfin 테마들의 색상과 분위기를 따릅니다. 제작자분들께 감사드립니다. 코드는 사용하지 않습니다.",
++  "settings.licenses.themes_intro": "Emberly 테마는 이 Jellyfin 테마들의 색상과 분위기를 따릅니다. 제작자분들께 감사드립니다. 코드는 사용하지 않습니다.",
+   "shell.tab.home": "홈",
+   "shell.tab.search": "검색",
+   "shell.tab.downloads": "다운로드",
+@@ -183,7 +183,7 @@
+   "livetv.recorded_title": "녹화됨",
+   "livetv.nothing": "아직 녹화가 없습니다.",
+   "livetv.home_row": "지금 TV에서",
+-  "settings.licenses.intro": "Playfin은 GNU GPL v3에 따른 자유 소프트웨어입니다. 아래 구성 요소로 만들어졌으며 각각 고유한 라이선스를 따릅니다.",
++  "settings.licenses.intro": "Emberly은 GNU GPL v3에 따른 자유 소프트웨어입니다. 아래 구성 요소로 만들어졌으며 각각 고유한 라이선스를 따릅니다.",
+   "player.play_now": "지금 재생",
+   "player.ends_at": "{0}에 종료",
+   "player.volume": "볼륨",
+@@ -209,19 +209,19 @@
+   "settings.update": "소프트웨어 업데이트",
+   "settings.update.check": "지금 확인",
+   "settings.update.checking": "확인 중…",
+-  "settings.update.latest": "Playfin이 최신 버전입니다",
++  "settings.update.latest": "Emberly이 최신 버전입니다",
+   "settings.update.available": "{0} 버전 사용 가능",
+-  "settings.update.title": "Playfin {0}",
+-  "settings.update.explain": "패키지({0}MB)를 /data/pkg에 내려받아 확인합니다. 그런 다음 GoldHEN › Debug Settings › Package Installer에서 설치하고 Playfin을 다시 시작하세요.",
++  "settings.update.title": "Emberly {0}",
++  "settings.update.explain": "패키지({0}MB)를 /data/pkg에 내려받아 확인합니다. 그런 다음 GoldHEN › Debug Settings › Package Installer에서 설치하고 Emberly을 다시 시작하세요.",
+   "settings.update.download": "다운로드",
+   "settings.update.progress": "다운로드 중… {0}%",
+   "settings.update.ready": "설치 준비 완료",
+-  "settings.update.install": "{0}이(가) /data/pkg에 있습니다. GoldHEN › Debug Settings › Package Installer에서 설치한 뒤 Playfin을 다시 시작하세요. 서버와 설정은 유지됩니다.",
++  "settings.update.install": "{0}이(가) /data/pkg에 있습니다. GoldHEN › Debug Settings › Package Installer에서 설치한 뒤 Emberly을 다시 시작하세요. 서버와 설정은 유지됩니다.",
+   "settings.update.failed": "다운로드를 완료하지 못했습니다. 나중에 다시 시도하세요.",
+   "settings.update.unreachable": "GitHub가 응답하지 않습니다. 콘솔의 인터넷 연결을 확인한 뒤 다시 시도하세요.",
+-  "settings.update.banner": "Playfin {0} 사용 가능",
++  "settings.update.banner": "Emberly {0} 사용 가능",
+   "settings.update.banner_text": "여기에서 다운로드한 다음 GoldHEN에서 설치하세요.",
+-  "settings.update.banner_ready": "Playfin을 닫은 다음 GoldHEN › Debug Settings › Package Installer에서 설치하세요.",
++  "settings.update.banner_ready": "Emberly을 닫은 다음 GoldHEN › Debug Settings › Package Installer에서 설치하세요.",
+   "settings.library_order": "라이브러리 순서",
+   "settings.library_order.hint": "라이브러리를 선택하고 ↑와 ↓로 옮긴 뒤 다시 선택하면 놓입니다. 홈이 이 순서를 따릅니다.",
+   "shell.search.people": "인물",
+diff --git a/resources/i18n/pt.json b/resources/i18n/pt.json
+index fc3558e..b3da080 100644
+--- a/resources/i18n/pt.json
++++ b/resources/i18n/pt.json
+@@ -24,7 +24,7 @@
+   "shell.error.invalid": "Este não é um endereço de servidor válido.",
+   "shell.error.unreachable": "Não é possível acessar o servidor. Verifique o endereço e se o servidor está em execução.",
+   "shell.error.not_jellyfin": "Este endereço não responde como um servidor Jellyfin.",
+-  "shell.error.too_old": "Este servidor usa {0}. O Playfin precisa do Jellyfin 10.10 ou mais recente: atualize o servidor.",
++  "shell.error.too_old": "Este servidor usa {0}. O Emberly precisa do Jellyfin 10.10 ou mais recente: atualize o servidor.",
+   "shell.error.tls": "A conexão segura falhou. Se o certificado do servidor mudou, adicione o servidor novamente.",
+   "shell.error.timeout": "O servidor demorou demais para responder.",
+   "shell.error.generic": "Algo deu errado: {0}",
+@@ -131,7 +131,7 @@
+   "settings.licenses.missing": "O ficheiro de licenças não existe nesta instalação.",
+   "settings.licenses.notices": "Avisos de direitos autorais",
+   "settings.licenses.themes": "Temas",
+-  "settings.licenses.themes_intro": "Os temas do Playfin seguem as cores e o aspeto destes temas do Jellyfin, com agradecimentos aos seus autores. Nenhum do seu código é usado.",
++  "settings.licenses.themes_intro": "Os temas do Emberly seguem as cores e o aspeto destes temas do Jellyfin, com agradecimentos aos seus autores. Nenhum do seu código é usado.",
+   "shell.tab.home": "Início",
+   "shell.tab.search": "Pesquisar",
+   "shell.tab.downloads": "Transferências",
+@@ -183,7 +183,7 @@
+   "livetv.recorded_title": "Gravadas",
+   "livetv.nothing": "Ainda não há gravações.",
+   "livetv.home_row": "Agora na TV",
+-  "settings.licenses.intro": "O Playfin é software livre sob a GNU GPL v3. É construído com os componentes abaixo, cada um com a sua própria licença.",
++  "settings.licenses.intro": "O Emberly é software livre sob a GNU GPL v3. É construído com os componentes abaixo, cada um com a sua própria licença.",
+   "player.play_now": "Reproduzir agora",
+   "player.ends_at": "Termina às {0}",
+   "player.volume": "Volume",
+@@ -209,19 +209,19 @@
+   "settings.update": "Atualização",
+   "settings.update.check": "Verificar",
+   "settings.update.checking": "Verificando…",
+-  "settings.update.latest": "O Playfin está atualizado",
++  "settings.update.latest": "O Emberly está atualizado",
+   "settings.update.available": "Versão {0} disponível",
+-  "settings.update.title": "Playfin {0}",
+-  "settings.update.explain": "O pacote ({0} MB) será baixado em /data/pkg e verificado. Depois, instale-o em GoldHEN › Debug Settings › Package Installer e abra o Playfin de novo.",
++  "settings.update.title": "Emberly {0}",
++  "settings.update.explain": "O pacote ({0} MB) será baixado em /data/pkg e verificado. Depois, instale-o em GoldHEN › Debug Settings › Package Installer e abra o Emberly de novo.",
+   "settings.update.download": "Baixar",
+   "settings.update.progress": "Baixando… {0}%",
+   "settings.update.ready": "Pronta para instalar",
+-  "settings.update.install": "{0} está em /data/pkg. Instale-o em GoldHEN › Debug Settings › Package Installer e abra o Playfin de novo. Seus servidores e ajustes são mantidos.",
++  "settings.update.install": "{0} está em /data/pkg. Instale-o em GoldHEN › Debug Settings › Package Installer e abra o Emberly de novo. Seus servidores e ajustes são mantidos.",
+   "settings.update.failed": "O download não foi concluído. Tente mais tarde.",
+   "settings.update.unreachable": "O GitHub não responde. Verifique a ligação à Internet da consola e tente novamente.",
+-  "settings.update.banner": "O Playfin {0} está disponível",
++  "settings.update.banner": "O Emberly {0} está disponível",
+   "settings.update.banner_text": "Transfira-a aqui e depois instale-a a partir do GoldHEN.",
+-  "settings.update.banner_ready": "Feche o Playfin e depois instale-a a partir do GoldHEN › Debug Settings › Package Installer.",
++  "settings.update.banner_ready": "Feche o Emberly e depois instale-a a partir do GoldHEN › Debug Settings › Package Installer.",
+   "settings.library_order": "Ordem das bibliotecas",
+   "settings.library_order.hint": "Selecione uma biblioteca, mova-a com ↑ e ↓ e selecione-a de novo para soltá-la. O início segue esta ordem.",
+   "shell.search.people": "Pessoas",
+diff --git a/resources/i18n/ru.json b/resources/i18n/ru.json
+index 74b5ede..ccda0b8 100644
+--- a/resources/i18n/ru.json
++++ b/resources/i18n/ru.json
+@@ -24,7 +24,7 @@
+   "shell.error.invalid": "Это неверный адрес сервера.",
+   "shell.error.unreachable": "Не удаётся связаться с сервером. Проверьте адрес и что сервер запущен.",
+   "shell.error.not_jellyfin": "По этому адресу отвечает не сервер Jellyfin.",
+-  "shell.error.too_old": "На этом сервере установлен {0}. Для Playfin нужен Jellyfin 10.10 или новее: обновите сервер.",
++  "shell.error.too_old": "На этом сервере установлен {0}. Для Emberly нужен Jellyfin 10.10 или новее: обновите сервер.",
+   "shell.error.tls": "Не удалось установить защищённое соединение. Если сертификат сервера изменился, добавьте сервер заново.",
+   "shell.error.timeout": "Сервер слишком долго не отвечал.",
+   "shell.error.generic": "Произошла ошибка: {0}",
+@@ -133,7 +133,7 @@
+   "settings.licenses.missing": "В этой установке нет файла лицензий.",
+   "settings.licenses.notices": "Уведомления об авторских правах",
+   "settings.licenses.themes": "Темы",
+-  "settings.licenses.themes_intro": "Темы Playfin повторяют цвета и облик этих тем Jellyfin — спасибо их авторам. Их код не используется.",
++  "settings.licenses.themes_intro": "Темы Emberly повторяют цвета и облик этих тем Jellyfin — спасибо их авторам. Их код не используется.",
+   "shell.tab.home": "Главная",
+   "shell.tab.search": "Поиск",
+   "shell.tab.downloads": "Загрузки",
+@@ -187,7 +187,7 @@
+   "livetv.recorded_title": "Записанные",
+   "livetv.nothing": "Записей пока нет.",
+   "livetv.home_row": "Сейчас по ТВ",
+-  "settings.licenses.intro": "Playfin — свободная программа под лицензией GNU GPL v3. Она использует перечисленные ниже компоненты, каждый под своей лицензией.",
++  "settings.licenses.intro": "Emberly — свободная программа под лицензией GNU GPL v3. Она использует перечисленные ниже компоненты, каждый под своей лицензией.",
+   "player.play_now": "Смотреть сейчас",
+   "player.ends_at": "Закончится в {0}",
+   "player.volume": "Громкость",
+@@ -215,17 +215,17 @@
+   "settings.update.checking": "Проверка…",
+   "settings.update.latest": "Установлена последняя версия",
+   "settings.update.available": "Доступна версия {0}",
+-  "settings.update.title": "Playfin {0}",
+-  "settings.update.explain": "Пакет ({0} МБ) будет загружен в /data/pkg и проверен. Затем установите его через GoldHEN › Debug Settings › Package Installer и снова запустите Playfin.",
++  "settings.update.title": "Emberly {0}",
++  "settings.update.explain": "Пакет ({0} МБ) будет загружен в /data/pkg и проверен. Затем установите его через GoldHEN › Debug Settings › Package Installer и снова запустите Emberly.",
+   "settings.update.download": "Загрузить",
+   "settings.update.progress": "Загрузка… {0} %",
+   "settings.update.ready": "Готово к установке",
+-  "settings.update.install": "{0} находится в /data/pkg. Установите его через GoldHEN › Debug Settings › Package Installer и снова запустите Playfin. Серверы и настройки сохранятся.",
++  "settings.update.install": "{0} находится в /data/pkg. Установите его через GoldHEN › Debug Settings › Package Installer и снова запустите Emberly. Серверы и настройки сохранятся.",
+   "settings.update.failed": "Загрузка не завершилась. Попробуйте позже.",
+   "settings.update.unreachable": "GitHub не отвечает. Проверьте подключение консоли к Интернету и повторите попытку.",
+-  "settings.update.banner": "Доступен Playfin {0}",
++  "settings.update.banner": "Доступен Emberly {0}",
+   "settings.update.banner_text": "Скачайте его здесь, затем установите через GoldHEN.",
+-  "settings.update.banner_ready": "Закройте Playfin, затем установите его через GoldHEN › Debug Settings › Package Installer.",
++  "settings.update.banner_ready": "Закройте Emberly, затем установите его через GoldHEN › Debug Settings › Package Installer.",
+   "settings.library_order": "Порядок медиатек",
+   "settings.library_order.hint": "Выберите медиатеку, перемещайте её с помощью ↑ и ↓, затем выберите её снова, чтобы оставить. Главная следует этому порядку.",
+   "shell.search.people": "Люди",
+diff --git a/resources/i18n/tr.json b/resources/i18n/tr.json
+index 287b649..2816d7f 100644
+--- a/resources/i18n/tr.json
++++ b/resources/i18n/tr.json
+@@ -24,7 +24,7 @@
+   "shell.error.invalid": "Bu geçerli bir sunucu adresi değil.",
+   "shell.error.unreachable": "Sunucuya ulaşılamıyor. Adresi ve sunucunun çalıştığını kontrol edin.",
+   "shell.error.not_jellyfin": "Bu adres bir Jellyfin sunucusu gibi yanıt vermiyor.",
+-  "shell.error.too_old": "Bu sunucu {0} kullanıyor. Playfin, Jellyfin 10.10 veya daha yenisini gerektirir: lütfen sunucuyu güncelleyin.",
++  "shell.error.too_old": "Bu sunucu {0} kullanıyor. Emberly, Jellyfin 10.10 veya daha yenisini gerektirir: lütfen sunucuyu güncelleyin.",
+   "shell.error.tls": "Güvenli bağlantı başarısız oldu. Sunucu sertifikası değiştiyse sunucuyu yeniden ekleyin.",
+   "shell.error.timeout": "Sunucu çok geç yanıt verdi.",
+   "shell.error.generic": "Bir sorun oluştu: {0}",
+@@ -131,7 +131,7 @@
+   "settings.licenses.missing": "Bu kurulumda lisans dosyası eksik.",
+   "settings.licenses.notices": "Telif hakkı bildirimleri",
+   "settings.licenses.themes": "Temalar",
+-  "settings.licenses.themes_intro": "Playfin temaları renklerini ve görünümlerini bu Jellyfin temalarından alır; yazarlarına teşekkürler. Kodlarından hiçbiri kullanılmaz.",
++  "settings.licenses.themes_intro": "Emberly temaları renklerini ve görünümlerini bu Jellyfin temalarından alır; yazarlarına teşekkürler. Kodlarından hiçbiri kullanılmaz.",
+   "shell.tab.home": "Ana sayfa",
+   "shell.tab.search": "Ara",
+   "shell.tab.downloads": "İndirilenler",
+@@ -183,7 +183,7 @@
+   "livetv.recorded_title": "Kaydedilenler",
+   "livetv.nothing": "Henüz kayıt yok.",
+   "livetv.home_row": "Şimdi TV'de",
+-  "settings.licenses.intro": "Playfin, GNU GPL v3 altında özgür bir yazılımdır. Her biri kendi lisansına sahip aşağıdaki bileşenlerle oluşturulmuştur.",
++  "settings.licenses.intro": "Emberly, GNU GPL v3 altında özgür bir yazılımdır. Her biri kendi lisansına sahip aşağıdaki bileşenlerle oluşturulmuştur.",
+   "player.play_now": "Şimdi oynat",
+   "player.ends_at": "{0} itibarıyla biter",
+   "player.volume": "Ses düzeyi",
+@@ -209,19 +209,19 @@
+   "settings.update": "Yazılım güncellemesi",
+   "settings.update.check": "Şimdi denetle",
+   "settings.update.checking": "Denetleniyor…",
+-  "settings.update.latest": "Playfin güncel",
++  "settings.update.latest": "Emberly güncel",
+   "settings.update.available": "{0} sürümü mevcut",
+-  "settings.update.title": "Playfin {0}",
+-  "settings.update.explain": "Paket ({0} MB) /data/pkg klasörüne indirilip denetlenecek. Ardından GoldHEN › Debug Settings › Package Installer üzerinden kurun ve Playfin'i yeniden başlatın.",
++  "settings.update.title": "Emberly {0}",
++  "settings.update.explain": "Paket ({0} MB) /data/pkg klasörüne indirilip denetlenecek. Ardından GoldHEN › Debug Settings › Package Installer üzerinden kurun ve Emberly'i yeniden başlatın.",
+   "settings.update.download": "İndir",
+   "settings.update.progress": "İndiriliyor… %{0}",
+   "settings.update.ready": "Kuruluma hazır",
+-  "settings.update.install": "{0} /data/pkg içinde. GoldHEN › Debug Settings › Package Installer üzerinden kurun, ardından Playfin'i yeniden başlatın. Sunucularınız ve ayarlarınız korunur.",
++  "settings.update.install": "{0} /data/pkg içinde. GoldHEN › Debug Settings › Package Installer üzerinden kurun, ardından Emberly'i yeniden başlatın. Sunucularınız ve ayarlarınız korunur.",
+   "settings.update.failed": "İndirme tamamlanamadı. Daha sonra yeniden deneyin.",
+   "settings.update.unreachable": "GitHub yanıt vermiyor. Konsolun İnternet bağlantısını kontrol edip yeniden deneyin.",
+-  "settings.update.banner": "Playfin {0} kullanılabilir",
++  "settings.update.banner": "Emberly {0} kullanılabilir",
+   "settings.update.banner_text": "Buradan indirin, ardından GoldHEN üzerinden yükleyin.",
+-  "settings.update.banner_ready": "Playfin'i kapatın, ardından GoldHEN › Debug Settings › Package Installer üzerinden yükleyin.",
++  "settings.update.banner_ready": "Emberly'i kapatın, ardından GoldHEN › Debug Settings › Package Installer üzerinden yükleyin.",
+   "settings.library_order": "Kitaplıkların sırası",
+   "settings.library_order.hint": "Bir kitaplık seçin, ↑ ve ↓ ile taşıyın, bırakmak için yeniden seçin. Ana sayfa bu sırayı izler.",
+   "shell.search.people": "Kişiler",
+diff --git a/resources/i18n/uk.json b/resources/i18n/uk.json
+index 966299c..f21d8ba 100644
+--- a/resources/i18n/uk.json
++++ b/resources/i18n/uk.json
+@@ -24,7 +24,7 @@
+   "shell.error.invalid": "Це неправильна адреса сервера.",
+   "shell.error.unreachable": "Не вдається зв'язатися із сервером. Перевірте адресу та чи запущено сервер.",
+   "shell.error.not_jellyfin": "За цією адресою відповідає не сервер Jellyfin.",
+-  "shell.error.too_old": "На цьому сервері встановлено {0}. Для Playfin потрібен Jellyfin 10.10 або новіший: оновіть сервер.",
++  "shell.error.too_old": "На цьому сервері встановлено {0}. Для Emberly потрібен Jellyfin 10.10 або новіший: оновіть сервер.",
+   "shell.error.tls": "Не вдалося встановити захищене з'єднання. Якщо сертифікат сервера змінився, додайте сервер знову.",
+   "shell.error.timeout": "Сервер надто довго не відповідав.",
+   "shell.error.generic": "Сталася помилка: {0}",
+@@ -133,7 +133,7 @@
+   "settings.licenses.missing": "У цьому встановленні немає файлу ліцензій.",
+   "settings.licenses.notices": "Повідомлення про авторські права",
+   "settings.licenses.themes": "Теми",
+-  "settings.licenses.themes_intro": "Теми Playfin повторюють кольори й вигляд цих тем Jellyfin — дякуємо їхнім авторам. Їхній код не використовується.",
++  "settings.licenses.themes_intro": "Теми Emberly повторюють кольори й вигляд цих тем Jellyfin — дякуємо їхнім авторам. Їхній код не використовується.",
+   "shell.tab.home": "Головна",
+   "shell.tab.search": "Пошук",
+   "shell.tab.downloads": "Завантаження",
+@@ -187,7 +187,7 @@
+   "livetv.recorded_title": "Записані",
+   "livetv.nothing": "Записів поки немає.",
+   "livetv.home_row": "Зараз на ТБ",
+-  "settings.licenses.intro": "Playfin — вільна програма за ліцензією GNU GPL v3. Вона використовує наведені нижче компоненти, кожен за власною ліцензією.",
++  "settings.licenses.intro": "Emberly — вільна програма за ліцензією GNU GPL v3. Вона використовує наведені нижче компоненти, кожен за власною ліцензією.",
+   "player.play_now": "Дивитися зараз",
+   "player.ends_at": "Закінчиться о {0}",
+   "player.volume": "Гучність",
+@@ -215,17 +215,17 @@
+   "settings.update.checking": "Перевірка…",
+   "settings.update.latest": "Встановлено останню версію",
+   "settings.update.available": "Доступна версія {0}",
+-  "settings.update.title": "Playfin {0}",
+-  "settings.update.explain": "Пакет ({0} МБ) буде завантажено в /data/pkg і перевірено. Потім встановіть його через GoldHEN › Debug Settings › Package Installer і знову запустіть Playfin.",
++  "settings.update.title": "Emberly {0}",
++  "settings.update.explain": "Пакет ({0} МБ) буде завантажено в /data/pkg і перевірено. Потім встановіть його через GoldHEN › Debug Settings › Package Installer і знову запустіть Emberly.",
+   "settings.update.download": "Завантажити",
+   "settings.update.progress": "Завантаження… {0} %",
+   "settings.update.ready": "Готово до встановлення",
+-  "settings.update.install": "{0} у /data/pkg. Встановіть його через GoldHEN › Debug Settings › Package Installer і знову запустіть Playfin. Сервери та налаштування збережуться.",
++  "settings.update.install": "{0} у /data/pkg. Встановіть його через GoldHEN › Debug Settings › Package Installer і знову запустіть Emberly. Сервери та налаштування збережуться.",
+   "settings.update.failed": "Завантаження не завершилося. Спробуйте пізніше.",
+   "settings.update.unreachable": "GitHub не відповідає. Перевірте підключення консолі до Інтернету та спробуйте ще раз.",
+-  "settings.update.banner": "Доступний Playfin {0}",
++  "settings.update.banner": "Доступний Emberly {0}",
+   "settings.update.banner_text": "Завантажте його тут, потім встановіть через GoldHEN.",
+-  "settings.update.banner_ready": "Закрийте Playfin, потім встановіть його через GoldHEN › Debug Settings › Package Installer.",
++  "settings.update.banner_ready": "Закрийте Emberly, потім встановіть його через GoldHEN › Debug Settings › Package Installer.",
+   "settings.library_order": "Порядок медіатек",
+   "settings.library_order.hint": "Виберіть медіатеку, переміщуйте її за допомогою ↑ і ↓, потім виберіть її знову, щоб залишити. Головна дотримується цього порядку.",
+   "shell.search.people": "Люди",
+diff --git a/resources/i18n/vi.json b/resources/i18n/vi.json
+index 1169630..bce2f2d 100644
+--- a/resources/i18n/vi.json
++++ b/resources/i18n/vi.json
+@@ -24,7 +24,7 @@
+   "shell.error.invalid": "Đây không phải là địa chỉ máy chủ hợp lệ.",
+   "shell.error.unreachable": "Không thể kết nối tới máy chủ. Hãy kiểm tra địa chỉ và máy chủ đang chạy.",
+   "shell.error.not_jellyfin": "Địa chỉ này không phản hồi như một máy chủ Jellyfin.",
+-  "shell.error.too_old": "Máy chủ này dùng {0}. Playfin cần Jellyfin 10.10 trở lên: vui lòng cập nhật máy chủ.",
++  "shell.error.too_old": "Máy chủ này dùng {0}. Emberly cần Jellyfin 10.10 trở lên: vui lòng cập nhật máy chủ.",
+   "shell.error.tls": "Kết nối bảo mật không thành công. Nếu chứng chỉ của máy chủ đã thay đổi, hãy thêm lại máy chủ.",
+   "shell.error.timeout": "Máy chủ phản hồi quá lâu.",
+   "shell.error.generic": "Đã xảy ra lỗi: {0}",
+@@ -131,7 +131,7 @@
+   "settings.licenses.missing": "Bản cài đặt này thiếu tệp giấy phép.",
+   "settings.licenses.notices": "Thông báo bản quyền",
+   "settings.licenses.themes": "Chủ đề",
+-  "settings.licenses.themes_intro": "Các chủ đề của Playfin lấy màu sắc và phong cách từ những chủ đề Jellyfin này, xin cảm ơn các tác giả. Không dùng mã nguồn nào của họ.",
++  "settings.licenses.themes_intro": "Các chủ đề của Emberly lấy màu sắc và phong cách từ những chủ đề Jellyfin này, xin cảm ơn các tác giả. Không dùng mã nguồn nào của họ.",
+   "shell.tab.home": "Trang chủ",
+   "shell.tab.search": "Tìm kiếm",
+   "shell.tab.downloads": "Tải xuống",
+@@ -183,7 +183,7 @@
+   "livetv.recorded_title": "Đã ghi",
+   "livetv.nothing": "Chưa có bản ghi nào.",
+   "livetv.home_row": "Đang chiếu trên TV",
+-  "settings.licenses.intro": "Playfin là phần mềm tự do theo giấy phép GNU GPL v3. Ứng dụng được xây dựng từ các thành phần dưới đây, mỗi thành phần có giấy phép riêng.",
++  "settings.licenses.intro": "Emberly là phần mềm tự do theo giấy phép GNU GPL v3. Ứng dụng được xây dựng từ các thành phần dưới đây, mỗi thành phần có giấy phép riêng.",
+   "player.play_now": "Phát ngay",
+   "player.ends_at": "Kết thúc lúc {0}",
+   "player.volume": "Âm lượng",
+@@ -209,19 +209,19 @@
+   "settings.update": "Cập nhật phần mềm",
+   "settings.update.check": "Kiểm tra",
+   "settings.update.checking": "Đang kiểm tra…",
+-  "settings.update.latest": "Playfin đã là bản mới nhất",
++  "settings.update.latest": "Emberly đã là bản mới nhất",
+   "settings.update.available": "Có phiên bản {0}",
+-  "settings.update.title": "Playfin {0}",
+-  "settings.update.explain": "Gói ({0} MB) sẽ được tải vào /data/pkg và kiểm tra. Sau đó cài đặt từ GoldHEN › Debug Settings › Package Installer rồi mở lại Playfin.",
++  "settings.update.title": "Emberly {0}",
++  "settings.update.explain": "Gói ({0} MB) sẽ được tải vào /data/pkg và kiểm tra. Sau đó cài đặt từ GoldHEN › Debug Settings › Package Installer rồi mở lại Emberly.",
+   "settings.update.download": "Tải xuống",
+   "settings.update.progress": "Đang tải… {0}%",
+   "settings.update.ready": "Sẵn sàng cài đặt",
+-  "settings.update.install": "{0} nằm trong /data/pkg. Cài đặt từ GoldHEN › Debug Settings › Package Installer rồi mở lại Playfin. Máy chủ và cài đặt của bạn được giữ nguyên.",
++  "settings.update.install": "{0} nằm trong /data/pkg. Cài đặt từ GoldHEN › Debug Settings › Package Installer rồi mở lại Emberly. Máy chủ và cài đặt của bạn được giữ nguyên.",
+   "settings.update.failed": "Tải xuống chưa hoàn tất. Hãy thử lại sau.",
+   "settings.update.unreachable": "GitHub không phản hồi. Hãy kiểm tra kết nối Internet của máy rồi thử lại.",
+-  "settings.update.banner": "Đã có Playfin {0}",
++  "settings.update.banner": "Đã có Emberly {0}",
+   "settings.update.banner_text": "Tải xuống tại đây, sau đó cài đặt từ GoldHEN.",
+-  "settings.update.banner_ready": "Đóng Playfin, sau đó cài đặt từ GoldHEN › Debug Settings › Package Installer.",
++  "settings.update.banner_ready": "Đóng Emberly, sau đó cài đặt từ GoldHEN › Debug Settings › Package Installer.",
+   "settings.library_order": "Thứ tự thư viện",
+   "settings.library_order.hint": "Chọn một thư viện, di chuyển bằng ↑ và ↓, rồi chọn lại để đặt xuống. Trang chủ theo thứ tự này.",
+   "shell.search.people": "Người",
+diff --git a/resources/i18n/zh-Hans.json b/resources/i18n/zh-Hans.json
+index 60460da..95272be 100644
+--- a/resources/i18n/zh-Hans.json
++++ b/resources/i18n/zh-Hans.json
+@@ -24,7 +24,7 @@
+   "shell.error.invalid": "这不是有效的服务器地址。",
+   "shell.error.unreachable": "无法连接到服务器。请检查地址以及服务器是否正在运行。",
+   "shell.error.not_jellyfin": "此地址的响应不像 Jellyfin 服务器。",
+-  "shell.error.too_old": "此服务器运行的是 {0}。Playfin 需要 Jellyfin 10.10 或更高版本：请更新服务器。",
++  "shell.error.too_old": "此服务器运行的是 {0}。Emberly 需要 Jellyfin 10.10 或更高版本：请更新服务器。",
+   "shell.error.tls": "安全连接失败。如果服务器证书已更改，请重新添加服务器。",
+   "shell.error.timeout": "服务器响应时间过长。",
+   "shell.error.generic": "出现问题：{0}",
+@@ -131,7 +131,7 @@
+   "settings.licenses.missing": "此安装缺少许可文件。",
+   "settings.licenses.notices": "版权声明",
+   "settings.licenses.themes": "主题",
+-  "settings.licenses.themes_intro": "Playfin 的主题借鉴了这些 Jellyfin 主题的配色和风格，感谢各位作者。未使用其任何代码。",
++  "settings.licenses.themes_intro": "Emberly 的主题借鉴了这些 Jellyfin 主题的配色和风格，感谢各位作者。未使用其任何代码。",
+   "shell.tab.home": "首页",
+   "shell.tab.search": "搜索",
+   "shell.tab.downloads": "下载",
+@@ -183,7 +183,7 @@
+   "livetv.recorded_title": "已录制",
+   "livetv.nothing": "还没有录制。",
+   "livetv.home_row": "电视正在播出",
+-  "settings.licenses.intro": "Playfin 是基于 GNU GPL v3 的自由软件，使用了以下组件，每个组件都有各自的许可。",
++  "settings.licenses.intro": "Emberly 是基于 GNU GPL v3 的自由软件，使用了以下组件，每个组件都有各自的许可。",
+   "player.play_now": "立即播放",
+   "player.ends_at": "{0} 结束",
+   "player.volume": "音量",
+@@ -209,19 +209,19 @@
+   "settings.update": "软件更新",
+   "settings.update.check": "立即检查",
+   "settings.update.checking": "正在检查…",
+-  "settings.update.latest": "Playfin 已是最新版本",
++  "settings.update.latest": "Emberly 已是最新版本",
+   "settings.update.available": "有 {0} 版可用",
+-  "settings.update.title": "Playfin {0}",
+-  "settings.update.explain": "安装包（{0} MB）将下载到 /data/pkg 并校验。之后请在 GoldHEN › Debug Settings › Package Installer 中安装，然后重新启动 Playfin。",
++  "settings.update.title": "Emberly {0}",
++  "settings.update.explain": "安装包（{0} MB）将下载到 /data/pkg 并校验。之后请在 GoldHEN › Debug Settings › Package Installer 中安装，然后重新启动 Emberly。",
+   "settings.update.download": "下载",
+   "settings.update.progress": "正在下载… {0}%",
+   "settings.update.ready": "可以安装",
+-  "settings.update.install": "{0} 已在 /data/pkg 中。请在 GoldHEN › Debug Settings › Package Installer 中安装，然后重新启动 Playfin。服务器和设置会保留。",
++  "settings.update.install": "{0} 已在 /data/pkg 中。请在 GoldHEN › Debug Settings › Package Installer 中安装，然后重新启动 Emberly。服务器和设置会保留。",
+   "settings.update.failed": "下载未完成，请稍后重试。",
+   "settings.update.unreachable": "GitHub 没有响应。请检查主机的互联网连接，然后重试。",
+-  "settings.update.banner": "Playfin {0} 现已推出",
++  "settings.update.banner": "Emberly {0} 现已推出",
+   "settings.update.banner_text": "在此下载，然后通过 GoldHEN 安装。",
+-  "settings.update.banner_ready": "关闭 Playfin，然后通过 GoldHEN › Debug Settings › Package Installer 安装。",
++  "settings.update.banner_ready": "关闭 Emberly，然后通过 GoldHEN › Debug Settings › Package Installer 安装。",
+   "settings.library_order": "媒体库顺序",
+   "settings.library_order.hint": "选择一个媒体库，用 ↑ 和 ↓ 移动，再次选择即可放下。主页按此顺序显示。",
+   "shell.search.people": "人物",
+diff --git a/resources/i18n/zh-Hant.json b/resources/i18n/zh-Hant.json
+index d6c84aa..7fad6bc 100644
+--- a/resources/i18n/zh-Hant.json
++++ b/resources/i18n/zh-Hant.json
+@@ -24,7 +24,7 @@
+   "shell.error.invalid": "這不是有效的伺服器位址。",
+   "shell.error.unreachable": "無法連線到伺服器。請檢查位址以及伺服器是否正在執行。",
+   "shell.error.not_jellyfin": "此位址的回應不像 Jellyfin 伺服器。",
+-  "shell.error.too_old": "此伺服器執行的是 {0}。Playfin 需要 Jellyfin 10.10 或更新版本：請更新伺服器。",
++  "shell.error.too_old": "此伺服器執行的是 {0}。Emberly 需要 Jellyfin 10.10 或更新版本：請更新伺服器。",
+   "shell.error.tls": "安全連線失敗。如果伺服器憑證已變更，請重新新增伺服器。",
+   "shell.error.timeout": "伺服器回應時間過長。",
+   "shell.error.generic": "發生問題：{0}",
+@@ -131,7 +131,7 @@
+   "settings.licenses.missing": "此安裝缺少授權檔案。",
+   "settings.licenses.notices": "版權聲明",
+   "settings.licenses.themes": "主題",
+-  "settings.licenses.themes_intro": "Playfin 的主題借鑑了這些 Jellyfin 主題的配色與風格，感謝各位作者。未使用其任何程式碼。",
++  "settings.licenses.themes_intro": "Emberly 的主題借鑑了這些 Jellyfin 主題的配色與風格，感謝各位作者。未使用其任何程式碼。",
+   "shell.tab.home": "首頁",
+   "shell.tab.search": "搜尋",
+   "shell.tab.downloads": "下載",
+@@ -183,7 +183,7 @@
+   "livetv.recorded_title": "已錄影",
+   "livetv.nothing": "還沒有錄影。",
+   "livetv.home_row": "電視正在播出",
+-  "settings.licenses.intro": "Playfin 是採用 GNU GPL v3 的自由軟體，使用了以下元件，每個元件都有各自的授權。",
++  "settings.licenses.intro": "Emberly 是採用 GNU GPL v3 的自由軟體，使用了以下元件，每個元件都有各自的授權。",
+   "player.play_now": "立即播放",
+   "player.ends_at": "{0} 結束",
+   "player.volume": "音量",
+@@ -209,19 +209,19 @@
+   "settings.update": "軟體更新",
+   "settings.update.check": "立即檢查",
+   "settings.update.checking": "正在檢查…",
+-  "settings.update.latest": "Playfin 已是最新版本",
++  "settings.update.latest": "Emberly 已是最新版本",
+   "settings.update.available": "有 {0} 版可用",
+-  "settings.update.title": "Playfin {0}",
+-  "settings.update.explain": "安裝包（{0} MB）將下載到 /data/pkg 並驗證。之後請在 GoldHEN › Debug Settings › Package Installer 中安裝，然後重新啟動 Playfin。",
++  "settings.update.title": "Emberly {0}",
++  "settings.update.explain": "安裝包（{0} MB）將下載到 /data/pkg 並驗證。之後請在 GoldHEN › Debug Settings › Package Installer 中安裝，然後重新啟動 Emberly。",
+   "settings.update.download": "下載",
+   "settings.update.progress": "正在下載… {0}%",
+   "settings.update.ready": "可以安裝",
+-  "settings.update.install": "{0} 已在 /data/pkg 中。請在 GoldHEN › Debug Settings › Package Installer 中安裝，然後重新啟動 Playfin。伺服器和設定會保留。",
++  "settings.update.install": "{0} 已在 /data/pkg 中。請在 GoldHEN › Debug Settings › Package Installer 中安裝，然後重新啟動 Emberly。伺服器和設定會保留。",
+   "settings.update.failed": "下載未完成，請稍後重試。",
+   "settings.update.unreachable": "GitHub 沒有回應。請檢查主機的網際網路連線，然後再試一次。",
+-  "settings.update.banner": "Playfin {0} 現已推出",
++  "settings.update.banner": "Emberly {0} 現已推出",
+   "settings.update.banner_text": "在此下載，然後透過 GoldHEN 安裝。",
+-  "settings.update.banner_ready": "關閉 Playfin，然後透過 GoldHEN › Debug Settings › Package Installer 安裝。",
++  "settings.update.banner_ready": "關閉 Emberly，然後透過 GoldHEN › Debug Settings › Package Installer 安裝。",
+   "settings.library_order": "媒體庫順序",
+   "settings.library_order.hint": "選取一個媒體庫，用 ↑ 和 ↓ 移動，再次選取即可放下。首頁依此順序顯示。",
+   "shell.search.people": "人物",
+diff --git a/resources/ps4/sce_sys/icon0.png b/resources/ps4/sce_sys/icon0.png
+index 1cf29e062d44a3dbe4914b53dcbbd8f88d82bb3b..13118202fcfe3d92a534a3061f9ae3492c0d209b 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/resources/ps4/sce_sys/pic1.png b/resources/ps4/sce_sys/pic1.png
+index 0aee794d8db94bc31e99f804b78e28d5d4dc7a0a..23fcb8e69c9353792887f9123fd98a68398b4fd5 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/scripts/build-ps4.sh b/scripts/build-ps4.sh
+index d6d505b..3efcf8c 100755
+--- a/scripts/build-ps4.sh
++++ b/scripts/build-ps4.sh
+@@ -1,6 +1,6 @@
+ #!/usr/bin/env bash
+ # Builds the PS4 pkg in the pacbrew Docker image, with the dependency packages of scripts/ps4/deps.txt (from
+-# build-deps/ when present, else the "deps" release). Output: dist/IV0001-PFEM00001_00-PLAYFINEMBY00000.pkg
++# build-deps/ when present, else the "deps" release). Output: dist/IV0001-EMBR00001_00-EMBERLYPS4000000.pkg
+ set -euo pipefail
+ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ IMAGE="xfangfang/pacbrew:250221"
+@@ -22,5 +22,5 @@ python3 "$ROOT/scripts/check-ps4-eboot.py" "$ROOT/build/ps4/playfin" "$ROOT/buil
+ python3 "$ROOT/scripts/check-ps4-licenses.py" "$ROOT/build/ps4/CMakeFiles/playfin.dir/link.txt" \
+     "$ROOT/resources/licenses/manifest.txt"
+ mkdir -p "$ROOT/dist"
+-cp "$ROOT/build/ps4/pkg/IV0001-PFEM00001_00-PLAYFINEMBY00000.pkg" "$ROOT/dist/"
+-ls -la "$ROOT/dist/IV0001-PFEM00001_00-PLAYFINEMBY00000.pkg"
++cp "$ROOT/build/ps4/pkg/IV0001-EMBR00001_00-EMBERLYPS4000000.pkg" "$ROOT/dist/"
++ls -la "$ROOT/dist/IV0001-EMBR00001_00-EMBERLYPS4000000.pkg"
+diff --git a/src/app/shell/chrome.cpp b/src/app/shell/chrome.cpp
+index 3f85998..f830b94 100644
+--- a/src/app/shell/chrome.cpp
++++ b/src/app/shell/chrome.cpp
+@@ -85,7 +85,7 @@ std::string initialOf(const std::string& name) {
+ std::unique_ptr<ui::View> makeLogo() {
+     auto logo = std::make_unique<ui::Box>(ui::Axis::Row);
+     const ui::FontStyle style{ui::theme().fontLogo, ui::FontWeight::Bold};
+-    logo->add<ui::Label>("Playfin", style);
++    logo->add<ui::Label>("Emberly", style);
+     logo->add<AccentLabel>(".", style);
+     return logo;
+ }
+diff --git a/src/app/shell/settings_screen.cpp b/src/app/shell/settings_screen.cpp
+index e63a6ff..dc6229a 100644
+--- a/src/app/shell/settings_screen.cpp
++++ b/src/app/shell/settings_screen.cpp
+@@ -611,7 +611,7 @@ public:
+         intro->width = ui::SizeSpec::fixed(1100);
+         intro->maxLines = 0;
+         AppSession* shared = &session_;
+-        LicenseEntry playfin{"Playfin", core::version(), "GPL-3.0-or-later", {"GPL-3.0.txt"}, {}};
++        LicenseEntry playfin{"Emberly (based on Playfin)", core::version(), "GPL-3.0-or-later", {"GPL-3.0.txt"}, {}};
+         std::vector<LicenseEntry> entries{playfin};
+         std::string manifest;
+         if (core::readSmallFile(session_.licensesDir + "/manifest.txt", kMaxLicensesBytes, manifest) ==
+diff --git a/src/app/shell/usb.hpp b/src/app/shell/usb.hpp
+index 5145d2b..05c76af 100644
+--- a/src/app/shell/usb.hpp
++++ b/src/app/shell/usb.hpp
+@@ -16,7 +16,7 @@ namespace playfin::app {
+ // writes only in a "Playfin" folder at its root (downloads); every path is checked before it is used.
+ 
+ constexpr const char* kConsoleFtp = "ftp://127.0.0.1:2121";
+-constexpr const char* kUsbFolder = "Playfin";  // where downloads go on a drive
++constexpr const char* kUsbFolder = "Emberly";  // where downloads go on a drive
+ 
+ // "/mnt/usbN" (N 0 to 7), or a path inside one, valid for the FTP client
+ bool isUsbPath(const std::string& path);
+diff --git a/src/core/boot_trace.cpp b/src/core/boot_trace.cpp
+index f582ec6..805f61e 100644
+--- a/src/core/boot_trace.cpp
++++ b/src/core/boot_trace.cpp
+@@ -21,9 +21,9 @@ int gFd = -1;
+ 
+ void bootMark(const char* step, long value) {
+     if (gFd < 0) {
+-        sceKernelMkdir("/data/PlayfinEmby", 0777);  // the app data folder; fails harmlessly when it exists
+-        chmod("/data/PlayfinEmby", 0777);  // see core::makeDirs
+-        gFd = sceKernelOpen("/data/PlayfinEmby/boot.txt", O_WRONLY | O_CREAT | O_TRUNC, 0666);
++        sceKernelMkdir("/data/Emberly", 0777);  // the app data folder; fails harmlessly when it exists
++        chmod("/data/Emberly", 0777);  // see core::makeDirs
++        gFd = sceKernelOpen("/data/Emberly/boot.txt", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+         if (gFd < 0) {
+             char text[96];
+             std::snprintf(text, sizeof(text), "playfin boot: cannot open boot.txt (0x%08x)\n", static_cast<unsigned>(gFd));
+diff --git a/src/jellyfin/client.cpp b/src/jellyfin/client.cpp
+index 3c227f6..5a21c83 100644
+--- a/src/jellyfin/client.cpp
++++ b/src/jellyfin/client.cpp
+@@ -86,7 +86,7 @@ const char* imageTypeName(ImageType type) {
+ }
+ 
+ std::string authorizationHeader(const Session& session) {
+-    std::string header = "MediaBrowser Client=\"Playfin\", Device=\"" + clean(session.deviceName) + "\", DeviceId=\"" +
++    std::string header = "MediaBrowser Client=\"Emberly\", Device=\"" + clean(session.deviceName) + "\", DeviceId=\"" +
+                          clean(session.deviceId) + "\", Version=\"" + core::version() + "\"";
+     if (!session.token.empty()) {
+         header += ", Token=\"" + clean(session.token) + "\"";
+diff --git a/src/net/url.cpp b/src/net/url.cpp
+index ef5feab..7aec5cc 100644
+--- a/src/net/url.cpp
++++ b/src/net/url.cpp
+@@ -119,8 +119,25 @@ std::string origin(const Url& url) {
+     return out;
+ }
+ 
++// An address copied from the browser: the web app's page ("…/web/index.html#!/home") is cut back to the server's
++// base (the part before "/web"), so a subpath of a reverse proxy is kept.
++std::string_view serverBase(std::string_view input) {
++    const std::size_t hash = input.find('#');
++    if (hash != std::string_view::npos) {
++        input = input.substr(0, hash);
++    }
++    for (std::string_view tail : {std::string_view("/web/index.html"), std::string_view("/web/"),
++                                  std::string_view("/web")}) {
++        if (input.size() > tail.size() && input.substr(input.size() - tail.size()) == tail) {
++            input = input.substr(0, input.size() - tail.size());
++            break;
++        }
++    }
++    return input;
++}
++
+ std::vector<std::string> candidateUrls(std::string_view input) {
+-    input = core::trimmed(input);
++    input = serverBase(core::trimmed(input));
+     std::vector<std::string> list;
+     if (input.empty()) {
+         return list;
+diff --git a/src/platform/ps4/backend_ps4.cpp b/src/platform/ps4/backend_ps4.cpp
+index 18570d9..62bb5a4 100644
+--- a/src/platform/ps4/backend_ps4.cpp
++++ b/src/platform/ps4/backend_ps4.cpp
+@@ -28,7 +28,7 @@ void postInit() {
+ #endif
+ }
+ 
+-std::string defaultDataDir() { return "/data/PlayfinEmby"; }
++std::string defaultDataDir() { return "/data/Emberly"; }
+ 
+ std::string systemLanguage() {
+     int32_t id = 1;
+diff --git a/src/platform/sdl_platform.cpp b/src/platform/sdl_platform.cpp
+index addefb9..de3587a 100644
+--- a/src/platform/sdl_platform.cpp
++++ b/src/platform/sdl_platform.cpp
+@@ -80,7 +80,7 @@ bool init(const Config& config) {
+     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+     const Uint32 flags = SDL_WINDOW_OPENGL | (config.hidden ? SDL_WINDOW_HIDDEN : 0u);
+-    gWindow = SDL_CreateWindow("Playfin", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, config.width,
++    gWindow = SDL_CreateWindow("Emberly", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, config.width,
+                                config.height, flags);
+     if (gWindow == nullptr) {
+         PF_LOG_ERROR("SDL_CreateWindow failed: %s", SDL_GetError());
+diff --git a/src/player/profile.cpp b/src/player/profile.cpp
+index b3e006f..6391ebb 100644
+--- a/src/player/profile.cpp
++++ b/src/player/profile.cpp
+@@ -21,7 +21,7 @@ void condition(jellyfin::json::Writer& w, const char* property, const char* comp
+ std::string deviceProfileJson(const DirectPlayLimits& limits) {
+     jellyfin::json::Writer w;
+     w.object();
+-    w.key("Name").value("Playfin");
++    w.key("Name").value("Emberly");
+     w.key("MaxStreamingBitrate").value(limits.maxBitrate);
+     w.key("MaxStaticBitrate").value(limits.maxBitrate);
+     w.key("MusicStreamingTranscodingBitrate").value(static_cast<std::int64_t>(320000));
+diff --git a/tests/ui/references/media/home.png b/tests/ui/references/media/home.png
+index 10725f0fc2a56d2154538d29bdfc62906c523bf5..d4ca37a08b21f0f46c604e4ea4137ec5bb45e551 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/home.png b/tests/ui/references/shell/home.png
+index 5feb8f8de43e362cd2f04211b3cfedb5ac2324fe..601d63943dded40048faab8dc7e975248f66c98a 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/licenses.png b/tests/ui/references/shell/licenses.png
+index adfa66ff429c99a068134b24040a2dcaea316246..d27f39671f5da4fe8524306736bfa67415bdf896 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/search.png b/tests/ui/references/shell/search.png
+index e56325ae4771c90a9515ac25ee3069939fdce4b7..8bad2b9d80a6040fb82311c81632a14ea18633f0 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/search_results.png b/tests/ui/references/shell/search_results.png
+index 634737b6d70065d5a341c7f08115de09a8013399..558d95d87c933d7960715536c34092f4d045e2b9 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/settings.png b/tests/ui/references/shell/settings.png
+index 297d36a5f94292076e92d97f280b967e4d7e3351..3de535b16bd5cbe9c3d424e3d036bdf6c14d58be 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/settings_accent.png b/tests/ui/references/shell/settings_accent.png
+index f0845a03f0f8f71be46df9cdbbeacf810264c516..924a3c65513b5d317107a7933aac4cf7428d92de 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/settings_abyss.png b/tests/ui/references/themes/settings_abyss.png
+index e2617981b132f45d6da43920a7fd7511f5b86772..07f5feef1c6b5f3eced5e8d12a799c0d819f210f 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/settings_chroma.png b/tests/ui/references/themes/settings_chroma.png
+index 2eba4c02f66f4781113b5d90ee74c3d50105c236..37e14a73c5c6a2ce0bad04be09d788fcd1126e50 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/settings_daylight.png b/tests/ui/references/themes/settings_daylight.png
+index c090ead8cd318a59a492787cb0d023e39b2c2e65..6251b09667a018831e910972c80d8bf5ed2ef72a 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/settings_mint.png b/tests/ui/references/themes/settings_mint.png
+index 499811880a8f5273369d4ea5f0cc7b73e48c036f..9964e98f66e63f8373f77d4a34bc0e310b941a75 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/settings_slate.png b/tests/ui/references/themes/settings_slate.png
+index d0f90839d2ba129d309bf231fc011c0fbe3027d8..c05509d83d41f2cbc9fc4f70f9f73f80e5589b25 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/settings_violet.png b/tests/ui/references/themes/settings_violet.png
+index c85554ed362e1cca07f67aee62d7c93f92942e9e..f77ba3d4f07fd87a978d2fb6c9690d0381dd9f1c 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/unit/client_test.cpp b/tests/unit/client_test.cpp
+index 681c1e9..aedbd67 100644
+--- a/tests/unit/client_test.cpp
++++ b/tests/unit/client_test.cpp
+@@ -38,7 +38,7 @@ TEST_CASE("authorization header") {
+     Session s = session("http://x");
+     s.deviceName = "PlayStation 4";
+     s.deviceId = "d1";
+-    const std::string base = "MediaBrowser Client=\"Playfin\", Device=\"PlayStation 4\", DeviceId=\"d1\", Version=\"" +
++    const std::string base = "MediaBrowser Client=\"Emberly\", Device=\"PlayStation 4\", DeviceId=\"d1\", Version=\"" +
+                              std::string(core::version()) + "\"";
+     CHECK(jellyfin::authorizationHeader(s) == base);
+     s.token = "t\"x,y\n";
+diff --git a/tests/unit/emby_client_test.cpp b/tests/unit/emby_client_test.cpp
+index 016fdf9..444d627 100644
+--- a/tests/unit/emby_client_test.cpp
++++ b/tests/unit/emby_client_test.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include <doctest/doctest.h>
+ 
++#include <algorithm>
+ #include <mutex>
+ #include <string>
+ #include <vector>
+@@ -25,24 +26,27 @@ constexpr const char* kItems = R"({"Items":[{"Id":"m-1","Name":"Movie","Type":"M
+ 
+ class FakeEmby {
+ public:
+-    explicit FakeEmby(std::string version = "4.8.10.0") : version_(std::move(version)) {
++    // `prefix`: the subpath a reverse proxy serves it under ("/emby"), empty at the root
++    explicit FakeEmby(std::string version = "4.8.10.0", std::string prefix = {})
++        : version_(std::move(version)), prefix_(std::move(prefix)) {
++        const std::string& at = prefix_;
+         auto& http = server_.http();
+         http.set_logger([this](const httplib::Request& req, const httplib::Response&) {
+             std::lock_guard<std::mutex> lock(mutex_);
+             Seen seen;
+             seen.method = req.method;
+-            seen.path = req.path;
++            seen.path = req.path.substr(std::min(req.path.size(), prefix_.size()));
+             seen.embyToken = req.get_header_value("X-Emby-Token");
+             seen.embyAuthorization = req.get_header_value("X-Emby-Authorization");
+             seen.query = req.params.size();
+             seen_.push_back(seen);
+         });
+-        http.Get("/System/Info/Public", [this](const httplib::Request&, httplib::Response& res) {
++        http.Get(at + "/System/Info/Public", [this](const httplib::Request&, httplib::Response& res) {
+             res.set_content(R"({"LocalAddress":"http://10.0.0.2:8096","ServerName":"Home Emby","Version":")" +
+                                 version_ + R"(","Id":"emby-1"})",
+                             "application/json");
+         });
+-        http.Post("/Users/AuthenticateByName", [](const httplib::Request& req, httplib::Response& res) {
++        http.Post(at + "/Users/AuthenticateByName", [](const httplib::Request& req, httplib::Response& res) {
+             if (req.body.find(R"("Pw":"secret")") == std::string::npos) {
+                 res.status = 401;
+                 return;
+@@ -57,12 +61,12 @@ public:
+             }
+             return true;
+         };
+-        http.Get("/Users/u-1", [authed](const httplib::Request& req, httplib::Response& res) {
++        http.Get(at + "/Users/u-1", [authed](const httplib::Request& req, httplib::Response& res) {
+             if (authed(req, res)) {
+                 res.set_content(R"({"Id":"u-1","Name":"george"})", "application/json");
+             }
+         });
+-        http.Get("/Users/u-1/Views", [authed](const httplib::Request& req, httplib::Response& res) {
++        http.Get(at + "/Users/u-1/Views", [authed](const httplib::Request& req, httplib::Response& res) {
+             if (authed(req, res)) {
+                 res.set_content(
+                     R"({"Items":[{"Id":"lib-music","Name":"Music","Type":"CollectionFolder","CollectionType":"music"}],"TotalRecordCount":1})",
+@@ -70,18 +74,18 @@ public:
+             }
+         });
+         for (const char* path : {"/Users/u-1/Items", "/Users/u-1/Items/Resume"}) {
+-            http.Get(path, [authed](const httplib::Request& req, httplib::Response& res) {
++            http.Get(at + path, [authed](const httplib::Request& req, httplib::Response& res) {
+                 if (authed(req, res)) {
+                     res.set_content(kItems, "application/json");
+                 }
+             });
+         }
+-        http.Get("/Users/u-1/Items/Latest", [authed](const httplib::Request& req, httplib::Response& res) {
++        http.Get(at + "/Users/u-1/Items/Latest", [authed](const httplib::Request& req, httplib::Response& res) {
+             if (authed(req, res)) {
+                 res.set_content(R"([{"Id":"a-1","Name":"Album","Type":"MusicAlbum"}])", "application/json");
+             }
+         });
+-        http.Get("/Users/u-1/Items/m-1", [authed](const httplib::Request& req, httplib::Response& res) {
++        http.Get(at + "/Users/u-1/Items/m-1", [authed](const httplib::Request& req, httplib::Response& res) {
+             if (authed(req, res)) {
+                 res.set_content(R"({"Id":"m-1","Name":"Movie","Type":"Movie","UserData":{"IsFavorite":true}})",
+                                 "application/json");
+@@ -93,8 +97,8 @@ public:
+                     res.set_content(R"({"IsFavorite":true})", "application/json");
+                 }
+             };
+-            http.Post(path, answer);
+-            http.Delete(path, answer);
++            http.Post(at + path, answer);
++            http.Delete(at + path, answer);
+         }
+         server_.start();
+     }
+@@ -120,6 +124,7 @@ public:
+ private:
+     test::FakeServer server_;
+     std::string version_;
++    std::string prefix_;
+     mutable std::mutex mutex_;
+     std::vector<Seen> seen_;
+ };
+@@ -261,3 +266,31 @@ TEST_CASE("Emby: the X-Emby headers go only to Emby servers") {
+     s.emby = false;
+     CHECK(jellyfin::authHeaders(s).size() == 1);
+ }
++
++TEST_CASE("Emby: behind a reverse proxy on a subpath and a port of its own") {
++    FakeEmby server("4.8.10.0", "/media/emby");  // the fake listens on a free port, never 443
++    const auto httpClient = http();
++    const std::string address = server.baseUrl() + "/media/emby";
++    const auto connection = jellyfin::connect(httpClient, address, "");
++    REQUIRE(connection.ok());
++    CHECK(connection.value().baseUrl == address);
++    CHECK(connection.value().info.emby);
++    // pasted from the browser
++    const auto pasted = jellyfin::connect(httpClient, address + "/web/index.html#!/home", "");
++    REQUIRE(pasted.ok());
++    CHECK(pasted.value().baseUrl == address);
++    // the root of that host is not the server
++    CHECK_FALSE(jellyfin::connect(httpClient, server.baseUrl(), "").ok());
++
++    Client client(httpClient, embySession(connection.value().baseUrl));
++    const auto auth = client.signIn("george", "secret");
++    REQUIRE(auth.ok());
++    client.setToken(auth.value().token, auth.value().user.id);
++    REQUIRE(client.libraries().ok());
++    CHECK(server.last().path == "/Users/u-1/Views");
++    Session s = client.session();
++    const auto direct = jellyfin::parsePlaybackInfo(test::readFixture("jellyfin/playbackinfo_direct.json")).value();
++    const auto choice = player::chooseStream(s, "e-1", direct);
++    REQUIRE(choice.ok());
++    CHECK(choice.value().url.rfind(address + "/Videos/e-1/stream?", 0) == 0);
++}
+diff --git a/tests/unit/shell_screens_test.cpp b/tests/unit/shell_screens_test.cpp
+index d66cbf6..8f2c238 100644
+--- a/tests/unit/shell_screens_test.cpp
++++ b/tests/unit/shell_screens_test.cpp
+@@ -662,7 +662,7 @@ TEST_CASE("the home screen shows the logo and who is watching") {
+     shell.session.useStoredUser(user);
+     shell.application->push(app::makeHome(shell.session));
+     shell.frames(10);
+-    CHECK(shows(*shell.application, "Playfin"));
++    CHECK(shows(*shell.application, "Emberly"));
+     CHECK(shows(*shell.application, "Test Server · demo"));
+     CHECK(shows(*shell.application, "D"));  // the avatar's initial
+ }
+@@ -2245,7 +2245,7 @@ TEST_CASE("software update: a banner at the top of the settings, focused first,
+     s.shell.session.checkForUpdate();
+     s.shell.application->replace(app::makeSettings(s.shell.session));
+     s.shell.frames(5);
+-    CHECK(shows(*s.shell.application, "Playfin 9.0.0 is available"));
++    CHECK(shows(*s.shell.application, "Emberly 9.0.0 is available"));
+     const ui::View* focused = s.shell.application->focus().focused();
+     REQUIRE(focused != nullptr);
+     CHECK(focused->name == "update banner");
+@@ -2311,7 +2311,7 @@ TEST_CASE("software update: nothing newer, the settings say Playfin is up to dat
+     pressAnywhere(s.shell, "Software update");
+     s.shell.frames(3);
+     CHECK_FALSE(s.shell.session.update.has_value());
+-    CHECK(shows(*s.shell.application, "Playfin is up to date"));
++    CHECK(shows(*s.shell.application, "Emberly is up to date"));
+ }
+ 
+ TEST_CASE("software update: GitHub out of reach, pressing the row says so") {
+@@ -2912,14 +2912,14 @@ TEST_CASE("downloads: to a USB drive's Playfin folder, played from there, delete
+     REQUIRE(entry != nullptr);
+     REQUIRE(entry->state == app::Downloads::State::Done);
+     CHECK(entry->drive == "/mnt/usb0");
+-    const std::string onDrive = drive.root.path + "/mnt/usb0/Playfin/" + entry->file;
++    const std::string onDrive = drive.root.path + "/mnt/usb0/Emberly/" + entry->file;
+     REQUIRE(std::filesystem::exists(onDrive));
+     CHECK(std::filesystem::file_size(onDrive) == std::filesystem::file_size(test::fixturePath("media/clip.mp4")));
+     CHECK_FALSE(std::filesystem::exists(onDrive + ".part"));
+     CHECK_FALSE(std::filesystem::exists(p.shell.dir.path + "/downloads/" + entry->file));  // not on the console
+     const auto file = p.shell.session.downloads().localFile("m-1");
+     REQUIRE(file.has_value());
+-    CHECK(*file == "pfusb:///mnt/usb0/Playfin/" + entry->file);
++    CHECK(*file == "pfusb:///mnt/usb0/Emberly/" + entry->file);
+     p.shell.application->push(app::makeDownloads(p.shell.session));
+     p.frames(5);
+     CHECK(showsSomewhere(*p.shell.application, "USB drive"));  // where it is, and where the next ones go
+@@ -3695,7 +3695,7 @@ TEST_CASE("downloads: paused on a USB drive, it goes on there and the file on th
+     REQUIRE(waitFor(p, [&] { return entry->received > 256 * 1024; }));
+     downloads.pause("m-resume");
+     REQUIRE(waitFor(p, [&] { return downloads.runningId().empty(); }));
+-    const std::string part = drive.root.path + "/mnt/usb0/Playfin/m-resume.mkv.part";
++    const std::string part = drive.root.path + "/mnt/usb0/Emberly/m-resume.mkv.part";
+     REQUIRE(std::filesystem::exists(part));
+     const auto kept = static_cast<std::int64_t>(std::filesystem::file_size(part));
+     CHECK(kept > 0);
+@@ -3708,7 +3708,7 @@ TEST_CASE("downloads: paused on a USB drive, it goes on there and the file on th
+         }
+     }
+     CHECK(range == "bytes=" + std::to_string(kept) + "-");
+-    const std::string film = readAll(drive.root.path + "/mnt/usb0/Playfin/m-resume.mkv");
++    const std::string film = readAll(drive.root.path + "/mnt/usb0/Emberly/m-resume.mkv");
+     REQUIRE(film.size() == 4u * 1024u * 1024u);
+     bool same = true;
+     for (std::size_t i = 0; i < film.size() && same; ++i) {
+diff --git a/tests/unit/shell_test.cpp b/tests/unit/shell_test.cpp
+index 785648d..a86568a 100644
+--- a/tests/unit/shell_test.cpp
++++ b/tests/unit/shell_test.cpp
+@@ -49,7 +49,7 @@ TEST_CASE("errors become sentences") {
+     CHECK(app::errorText(core::makeError(ErrorKind::InvalidAddress, "")) == "This is not a valid server address.");
+     CHECK(app::errorText(core::makeError(ErrorKind::Network, "x")).find("cannot be reached") != std::string::npos);
+     CHECK(app::errorText(core::makeError(ErrorKind::UnsupportedServer, "Jellyfin 10.9.11")) ==
+-          "This server runs Jellyfin 10.9.11. Playfin needs Emby 4 or Jellyfin 10.10 or newer: please update the server.");
++          "This server runs Jellyfin 10.9.11. Emberly needs Emby 4 or Jellyfin 10.10 or newer: please update the server.");
+     CHECK(app::errorText(core::makeError(ErrorKind::BadResponse, "not a Jellyfin server")) ==
+           "This address does not answer like an Emby or Jellyfin server.");
+     CHECK(app::errorText(core::makeError(ErrorKind::Unauthorized, "")) == "Wrong user name or password.");
+diff --git a/tests/unit/url_test.cpp b/tests/unit/url_test.cpp
+index bbe1b2e..ba380ae 100644
+--- a/tests/unit/url_test.cpp
++++ b/tests/unit/url_test.cpp
+@@ -45,6 +45,30 @@ TEST_CASE("candidateUrls without a scheme tries https first, then http") {
+     CHECK(candidateUrls("NAS.local:8096/") == Strings{"https://nas.local:8096", "http://nas.local:8096"});
+ }
+ 
++TEST_CASE("candidateUrls: subdomains, subpaths and any port, with or without a scheme") {
++    CHECK(candidateUrls("https://emby.example.com") ==
++          Strings{"https://emby.example.com", "https://emby.example.com:8920"});
++    CHECK(candidateUrls("https://example.com/emby") ==
++          Strings{"https://example.com/emby", "https://example.com:8920/emby"});
++    CHECK(candidateUrls("https://media.home.example.com/apps/emby/") ==
++          Strings{"https://media.home.example.com/apps/emby", "https://media.home.example.com:8920/apps/emby"});
++    CHECK(candidateUrls("https://emby.example.com:8443") == Strings{"https://emby.example.com:8443"});
++    CHECK(candidateUrls("https://example.com:8443/emby") == Strings{"https://example.com:8443/emby"});
++    CHECK(candidateUrls("http://example.com:8080/media/emby") == Strings{"http://example.com:8080/media/emby"});
++    CHECK(candidateUrls("emby.example.com:8443/emby") ==
++          Strings{"https://emby.example.com:8443/emby", "http://emby.example.com:8443/emby"});
++    CHECK(candidateUrls("sub.example.com/emby") ==
++          Strings{"https://sub.example.com/emby", "https://sub.example.com:8920/emby", "http://sub.example.com/emby",
++                  "http://sub.example.com:8096/emby"});
++}
++
++TEST_CASE("candidateUrls: an address copied from the web app keeps only the server's base") {
++    CHECK(candidateUrls("https://example.com:8443/emby/web/index.html#!/home") ==
++          Strings{"https://example.com:8443/emby"});
++    CHECK(candidateUrls("https://emby.example.com/web/") ==
++          Strings{"https://emby.example.com", "https://emby.example.com:8920"});
++}
++
+ TEST_CASE("candidateUrls rejects hostile input") {
+     for (const char* bad : {"", "   ", "user@host", "host name", "ftp://x", "http://x:99999", "a\nb", "x?y"}) {
+         INFO(bad);
+diff --git a/tests/unit/usb_test.cpp b/tests/unit/usb_test.cpp
+index 6a4b69c..3633b3f 100644
+--- a/tests/unit/usb_test.cpp
++++ b/tests/unit/usb_test.cpp
+@@ -16,7 +16,7 @@ TEST_CASE("USB paths: only /mnt/usb0 to /mnt/usb7, and writes only in a drive's
+     CHECK(app::usbDriveOf("/data/Playfin").empty());
+     CHECK(app::isUsbPath("/mnt/usb0/Films/a b.mkv"));
+     CHECK_FALSE(app::isUsbPath("/mnt/usb0/../../system"));
+-    CHECK(app::usbWritablePath("/mnt/usb0", "m-1.mkv") == "/mnt/usb0/Playfin/m-1.mkv");
++    CHECK(app::usbWritablePath("/mnt/usb0", "m-1.mkv") == "/mnt/usb0/Emberly/m-1.mkv");
+     CHECK(app::usbWritablePath("/mnt/usb0", "../x").empty());
+     CHECK(app::usbWritablePath("/mnt/usb0", "..").empty());
+     CHECK(app::usbWritablePath("/mnt/usb0/Films", "x.mkv").empty());  // a drive, nothing deeper
+-- 
+2.43.0
+
+
+From d23cab02a804dc58d5c1fffb66c6d63112a40e69 Mon Sep 17 00:00:00 2001
+From: claude <noreply@anthropic.com>
+Date: Fri, 27 Nov 2026 23:17:51 +0000
+Subject: [PATCH 3/3] Ember: Emberly's own look
+
+A warm default theme with film grain, an ember accent with dark text, a light
+focus frame and Commissioner (Greek and Cyrillic). Home leads with a spotlight
+of the focused item and Continue watching. UI references updated.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RsfBFzm8G5tHzP82xNeyLV
+---
+ README-EMBERLY.md                             |  10 ++
+ THIRD_PARTY_LICENSES                          |   4 +
+ resources/fonts/Commissioner-Bold.ttf         | Bin 0 -> 179896 bytes
+ resources/fonts/Commissioner-Regular.ttf      | Bin 0 -> 178860 bytes
+ resources/fonts/Commissioner-SemiBold.ttf     | Bin 0 -> 179356 bytes
+ resources/licenses/OFL-Commissioner.txt       |  93 ++++++++++++++++++
+ resources/licenses/manifest.txt               |   1 +
+ scripts/showcase/showcase.script              |   5 +-
+ src/app/settings.hpp                          |   2 +-
+ src/app/shell/browse_screens.cpp              |  87 ++++++++++++++--
+ src/app/shell/chrome.cpp                      |   5 +-
+ src/ui/theme.cpp                              |  32 +++++-
+ tests/ui/references/gallery/back_home.png     | Bin 197343 -> 2252232 bytes
+ tests/ui/references/gallery/controls.png      | Bin 199863 -> 2254159 bytes
+ tests/ui/references/gallery/dialog.png        | Bin 190641 -> 1767685 bytes
+ tests/ui/references/gallery/grid.png          | Bin 157912 -> 1453252 bytes
+ tests/ui/references/gallery/grid_moved.png    | Bin 158517 -> 1452314 bytes
+ tests/ui/references/gallery/home.png          | Bin 174213 -> 1890256 bytes
+ tests/ui/references/gallery/posters_right.png | Bin 175602 -> 1893744 bytes
+ tests/ui/references/gallery/thumbnails.png    | Bin 200870 -> 2254426 bytes
+ tests/ui/references/gallery/typed.png         | Bin 194090 -> 2249449 bytes
+ tests/ui/references/gallery/typing.png        | Bin 173180 -> 1790595 bytes
+ tests/ui/references/media/album.png           | Bin 208482 -> 2712054 bytes
+ tests/ui/references/media/home.png            | Bin 197280 -> 2161185 bytes
+ tests/ui/references/media/home_music.png      | Bin 170425 -> 1741006 bytes
+ tests/ui/references/media/live_player.png     | Bin 187357 -> 185655 bytes
+ tests/ui/references/media/livetv_guide.png    | Bin 223729 -> 2834863 bytes
+ tests/ui/references/media/livetv_now.png      | Bin 183612 -> 1868829 bytes
+ tests/ui/references/media/livetv_program.png  | Bin 194712 -> 2163735 bytes
+ .../ui/references/media/livetv_recordings.png | Bin 166823 -> 2736744 bytes
+ tests/ui/references/media/music_library.png   | Bin 187505 -> 2170449 bytes
+ tests/ui/references/media/now_playing.png     | Bin 187551 -> 2496109 bytes
+ tests/ui/references/shell/add_server.png      | Bin 152307 -> 2831601 bytes
+ tests/ui/references/shell/certificate.png     | Bin 194938 -> 2028341 bytes
+ tests/ui/references/shell/details.png         | Bin 109507 -> 109889 bytes
+ tests/ui/references/shell/details_series.png  | Bin 125696 -> 197701 bytes
+ tests/ui/references/shell/home.png            | Bin 186180 -> 2706257 bytes
+ tests/ui/references/shell/home_libraries.png  | Bin 162626 -> 2258011 bytes
+ tests/ui/references/shell/library.png         | Bin 163798 -> 109889 bytes
+ tests/ui/references/shell/licenses.png        | Bin 235088 -> 1975863 bytes
+ tests/ui/references/shell/menu.png            | Bin 151043 -> 139917 bytes
+ tests/ui/references/shell/player_bar.png      | Bin 199783 -> 197701 bytes
+ tests/ui/references/shell/player_hold.png     | Bin 199758 -> 197084 bytes
+ tests/ui/references/shell/player_tracks.png   | Bin 181612 -> 168043 bytes
+ tests/ui/references/shell/search.png          | Bin 195885 -> 2649224 bytes
+ tests/ui/references/shell/search_results.png  | Bin 195385 -> 1715378 bytes
+ tests/ui/references/shell/servers.png         | Bin 140708 -> 2887583 bytes
+ tests/ui/references/shell/settings.png        | Bin 234957 -> 2091556 bytes
+ tests/ui/references/shell/settings_accent.png | Bin 206690 -> 1572223 bytes
+ tests/ui/references/shell/sign_in.png         | Bin 150306 -> 2842020 bytes
+ tests/ui/references/shell/users.png           | Bin 168081 -> 2805482 bytes
+ tests/ui/references/themes/home_abyss.png     | Bin 118900 -> 123849 bytes
+ tests/ui/references/themes/home_chroma.png    | Bin 125114 -> 136568 bytes
+ tests/ui/references/themes/home_daylight.png  | Bin 176620 -> 203969 bytes
+ tests/ui/references/themes/home_mint.png      | Bin 2247458 -> 117558 bytes
+ tests/ui/references/themes/home_slate.png     | Bin 137912 -> 155351 bytes
+ tests/ui/references/themes/home_violet.png    | Bin 205447 -> 2246234 bytes
+ tests/ui/references/themes/settings_abyss.png | Bin 171931 -> 169363 bytes
+ .../ui/references/themes/settings_chroma.png  | Bin 168725 -> 187491 bytes
+ .../references/themes/settings_daylight.png   | Bin 248832 -> 175413 bytes
+ tests/ui/references/themes/settings_mint.png  | Bin 2143962 -> 171808 bytes
+ tests/ui/references/themes/settings_slate.png | Bin 187056 -> 235361 bytes
+ .../ui/references/themes/settings_violet.png  | Bin 174998 -> 2144002 bytes
+ tests/unit/settings_test.cpp                  |  10 +-
+ tests/unit/shell_screens_test.cpp             |   6 +-
+ tests/unit/theme_test.cpp                     |  24 ++++-
+ 66 files changed, 250 insertions(+), 29 deletions(-)
+ create mode 100644 resources/fonts/Commissioner-Bold.ttf
+ create mode 100644 resources/fonts/Commissioner-Regular.ttf
+ create mode 100644 resources/fonts/Commissioner-SemiBold.ttf
+ create mode 100644 resources/licenses/OFL-Commissioner.txt
+
+diff --git a/README-EMBERLY.md b/README-EMBERLY.md
+index fdd81e0..7735f86 100644
+--- a/README-EMBERLY.md
++++ b/README-EMBERLY.md
+@@ -18,6 +18,16 @@ The fork keeps all of Playfin's features: movies, TV, and music with a queue tha
+ 
+ The main files are `src/jellyfin/client.{hpp,cpp}`, `src/jellyfin/models.*`, `src/jellyfin/store.*`, `src/player/session.cpp` and `src/app/shell/session.cpp`. The tests are in `tests/unit/emby_client_test.cpp`.
+ 
++## Look
++
++Emberly has its own default theme, **Ember**:
++- warm charcoal with film grain and an ember-orange accent (dark text on it)
++- Commissioner typeface (with Greek and Cyrillic) and a lowercase "emberly" wordmark
++- the focused item's backdrop behind the screen, with a light frame on the focused card in place of a glow
++- on Home, a spotlight with the focused item's title, details and story, and Continue watching first
++
++Playfin's other themes are still in Settings › Theme.
++
+ ## Install on the PS4
+ 
+ 1. Copy `IV0001-EMBR00001_00-EMBERLYPS4000000.pkg` to the console, either to a USB drive or by GoldHEN FTP (port 2121) into `/data/pkg/`.
+diff --git a/THIRD_PARTY_LICENSES b/THIRD_PARTY_LICENSES
+index 6533976..bbcfc31 100644
+--- a/THIRD_PARTY_LICENSES
++++ b/THIRD_PARTY_LICENSES
+@@ -69,6 +69,10 @@ OpenOrbis PS4 Toolchain (files in the package) — GPL-3.0 (GPL-3.0.txt).
+   sce_module/libSceFios2.prx as provided by the toolchain samples. scripts/ps4/link.x is the toolchain's linker
+   script with changes by the Playfin authors.
+ 
++Commissioner (Emberly's font) — SIL Open Font License 1.1 (OFL-Commissioner.txt)
++  Copyright 2019 The Commissioner Project Authors. https://github.com/kosbarts/Commissioner
++  Static instances (Regular, SemiBold, Bold) made from the variable font with fontTools (FLAR 25).
++
+ Sora — SIL Open Font License 1.1 (OFL-Sora.txt)
+   Copyright 2019 The Sora Project Authors. https://github.com/sora-xor/sora-font
+   Static instances (Regular, SemiBold, Bold) made from the variable font with scripts/make-fonts.py.
+diff --git a/resources/fonts/Commissioner-Bold.ttf b/resources/fonts/Commissioner-Bold.ttf
+new file mode 100644
+index 0000000000000000000000000000000000000000..30982be5c0a9392ed96fab3b80b1ccb72ffb2db4
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/resources/fonts/Commissioner-Regular.ttf b/resources/fonts/Commissioner-Regular.ttf
+new file mode 100644
+index 0000000000000000000000000000000000000000..cddc16c2251d6b5f689d3779e7d47e8bbb53032f
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/resources/fonts/Commissioner-SemiBold.ttf b/resources/fonts/Commissioner-SemiBold.ttf
+new file mode 100644
+index 0000000000000000000000000000000000000000..aa944a6073cbe1063ca53c9964710e525d54236f
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/resources/licenses/OFL-Commissioner.txt b/resources/licenses/OFL-Commissioner.txt
+new file mode 100644
+index 0000000..cddb71b
+--- /dev/null
++++ b/resources/licenses/OFL-Commissioner.txt
+@@ -0,0 +1,93 @@
++Copyright 2019 The Commissioner Project Authors (https://github.com/kosbarts/Commissioner)
++
++This Font Software is licensed under the SIL Open Font License, Version 1.1.
++This license is copied below, and is also available with a FAQ at:
++https://openfontlicense.org
++
++
++-----------------------------------------------------------
++SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
++-----------------------------------------------------------
++
++PREAMBLE
++The goals of the Open Font License (OFL) are to stimulate worldwide
++development of collaborative font projects, to support the font creation
++efforts of academic and linguistic communities, and to provide a free and
++open framework in which fonts may be shared and improved in partnership
++with others.
++
++The OFL allows the licensed fonts to be used, studied, modified and
++redistributed freely as long as they are not sold by themselves. The
++fonts, including any derivative works, can be bundled, embedded, 
++redistributed and/or sold with any software provided that any reserved
++names are not used by derivative works. The fonts and derivatives,
++however, cannot be released under any other type of license. The
++requirement for fonts to remain under this license does not apply
++to any document created using the fonts or their derivatives.
++
++DEFINITIONS
++"Font Software" refers to the set of files released by the Copyright
++Holder(s) under this license and clearly marked as such. This may
++include source files, build scripts and documentation.
++
++"Reserved Font Name" refers to any names specified as such after the
++copyright statement(s).
++
++"Original Version" refers to the collection of Font Software components as
++distributed by the Copyright Holder(s).
++
++"Modified Version" refers to any derivative made by adding to, deleting,
++or substituting -- in part or in whole -- any of the components of the
++Original Version, by changing formats or by porting the Font Software to a
++new environment.
++
++"Author" refers to any designer, engineer, programmer, technical
++writer or other person who contributed to the Font Software.
++
++PERMISSION & CONDITIONS
++Permission is hereby granted, free of charge, to any person obtaining
++a copy of the Font Software, to use, study, copy, merge, embed, modify,
++redistribute, and sell modified and unmodified copies of the Font
++Software, subject to the following conditions:
++
++1) Neither the Font Software nor any of its individual components,
++in Original or Modified Versions, may be sold by itself.
++
++2) Original or Modified Versions of the Font Software may be bundled,
++redistributed and/or sold with any software, provided that each copy
++contains the above copyright notice and this license. These can be
++included either as stand-alone text files, human-readable headers or
++in the appropriate machine-readable metadata fields within text or
++binary files as long as those fields can be easily viewed by the user.
++
++3) No Modified Version of the Font Software may use the Reserved Font
++Name(s) unless explicit written permission is granted by the corresponding
++Copyright Holder. This restriction only applies to the primary font name as
++presented to the users.
++
++4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
++Software shall not be used to promote, endorse or advertise any
++Modified Version, except to acknowledge the contribution(s) of the
++Copyright Holder(s) and the Author(s) or with their explicit written
++permission.
++
++5) The Font Software, modified or unmodified, in part or in whole,
++must be distributed entirely under this license, and must not be
++distributed under any other license. The requirement for fonts to
++remain under this license does not apply to any document created
++using the Font Software.
++
++TERMINATION
++This license becomes null and void if any of the above conditions are
++not met.
++
++DISCLAIMER
++THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
++EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
++MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
++OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
++COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
++INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
++DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
++OTHER DEALINGS IN THE FONT SOFTWARE.
+diff --git a/resources/licenses/manifest.txt b/resources/licenses/manifest.txt
+index 8b4fbd1..51f0218 100644
+--- a/resources/licenses/manifest.txt
++++ b/resources/licenses/manifest.txt
+@@ -20,6 +20,7 @@ musl (PacBrew PS4 port)|1.5|MIT|musl.txt|c
+ LLVM libc++ and compiler-rt|12|Apache-2.0 WITH LLVM-exception|llvm.txt|c++,clang_rt.builtins-x86_64
+ OpenOrbis PS4 Toolchain (files in the package)|0.5|GPL-3.0|GPL-3.0.txt|
+ Sora|google/fonts (variable font, static instances)|OFL-1.1|OFL-Sora.txt|
++Commissioner|google/fonts (variable font, static instances: FLAR 25, wght 400/600/720)|OFL-1.1|OFL-Commissioner.txt|
+ Inter|google/fonts 6075c54 (variable font, static instances)|OFL-1.1|OFL-Inter.txt|
+ Plus Jakarta Sans|google/fonts 6075c54 (variable font, static instances)|OFL-1.1|OFL-PlusJakartaSans.txt|
+ Figtree|google/fonts 6075c54 (variable font, static instances)|OFL-1.1|OFL-Figtree.txt|
+diff --git a/scripts/showcase/showcase.script b/scripts/showcase/showcase.script
+index 74c845e..1e7f0c7 100644
+--- a/scripts/showcase/showcase.script
++++ b/scripts/showcase/showcase.script
+@@ -1,4 +1,4 @@
+-# README screenshots (scripts/readme-shots.sh): sign in, then Home, details, the player, a library, a quick look,
++# README screenshots (Emberly: Home starts on Continue watching, the libraries under it) (scripts/readme-shots.sh): sign in, then Home, details, the player, a library, a quick look,
+ # search
+ wait 20
+ press Confirm
+@@ -25,7 +25,6 @@ press Confirm
+ wait 60
+ wait 30
+ screenshot home
+-press Down
+ press Confirm
+ wait 60
+ screenshot details
+@@ -36,7 +35,7 @@ press Back
+ wait 30
+ press Back
+ wait 20
+-press Up
++press Down
+ press Confirm
+ wait 60
+ screenshot library
+diff --git a/src/app/settings.hpp b/src/app/settings.hpp
+index f4e13a6..116bae9 100644
+--- a/src/app/settings.hpp
++++ b/src/app/settings.hpp
+@@ -11,7 +11,7 @@ namespace playfin::app {
+ 
+ // The user's choices, kept in settings.json in the data folder.
+ struct Settings {
+-    std::string theme = "projecteur";  // id in ui::themeChoices()
++    std::string theme = "ember";  // id in ui::themeChoices()
+     std::string accent = "theme";      // "theme" (the theme's own) or an id in ui::accentPalette()
+     std::int64_t maxBitrate = 40000000;  // bits/s, sent as MaxStreamingBitrate
+     std::string language;                // UI language tag, "" = the console's
+diff --git a/src/app/shell/browse_screens.cpp b/src/app/shell/browse_screens.cpp
+index ec31768..53b508b 100644
+--- a/src/app/shell/browse_screens.cpp
++++ b/src/app/shell/browse_screens.cpp
+@@ -27,6 +27,64 @@ bool playable(const jellyfin::Item& item) {
+ }
+ 
+ 
++// The top of Home in the themes whose background follows the focus (Ember): the focused item's title, its details
++// and the start of its story over its backdrop, as a streaming service shows what you are on. A fixed height, so
++// the rows under it never move while the focus does.
++class Spotlight : public ui::Box {
++public:
++    Spotlight() : ui::Box(ui::Axis::Column) {
++        width = ui::SizeSpec::fill();
++        height = ui::SizeSpec::fixed(kHeight);
++        gap = 10;
++        padding = {28, 0, 0, 0};
++        title_ = add<ui::Label>("", ui::FontStyle{ui::theme().fontDisplay * 0.66f, ui::FontWeight::Bold});
++        subtitle_ = add<ui::Label>("", ui::FontStyle{ui::theme().fontTitle, ui::FontWeight::SemiBold});
++        meta_ = add<ui::Label>("", ui::FontStyle{ui::theme().fontBody, ui::FontWeight::SemiBold});
++        overview_ = add<ui::Label>("", ui::FontStyle{ui::theme().fontBody, ui::FontWeight::Regular});
++        overview_->maxLines = 3;
++        overview_->width = ui::SizeSpec::fixed(kTextWidth);
++        title_->width = ui::SizeSpec::fixed(kTextWidth + 200);
++        subtitle_->visible = false;
++        colors();
++        visible = ui::theme().backdropFollowsFocus;
++    }
++
++    void show(const jellyfin::Item& item) {
++        if (item.id == shownId_) {
++            return;
++        }
++        shownId_ = item.id;
++        title_->setText(cardTitle(item));
++        const bool episode = item.type == jellyfin::ItemType::Episode;
++        subtitle_->setText(episode ? cardSubtitle(item) : std::string());
++        subtitle_->visible = episode;
++        meta_->setText(metaLine(item));
++        overview_->setText(item.overview);
++        markDirty();
++    }
++
++    void onThemeChanged() override {
++        visible = ui::theme().backdropFollowsFocus;
++        colors();
++        ui::Box::onThemeChanged();
++    }
++
++private:
++    static constexpr float kHeight = 270;
++    static constexpr float kTextWidth = 980;
++    void colors() {
++        title_->color = ui::theme().text;
++        subtitle_->color = ui::theme().text;
++        meta_->color = ui::theme().focusRing;  // the accent: the year and running time read at a glance
++        overview_->color = ui::theme().textSecondary;
++    }
++    ui::Label* title_ = nullptr;
++    ui::Label* subtitle_ = nullptr;
++    ui::Label* meta_ = nullptr;
++    ui::Label* overview_ = nullptr;
++    std::string shownId_;
++};
++
+ struct HomeData {
+     core::Result<jellyfin::ItemPage> resume = jellyfin::ItemPage{};
+     core::Result<jellyfin::ItemPage> nextUp = jellyfin::ItemPage{};
+@@ -62,6 +120,7 @@ public:
+         column_ = content.get();
+         navBar_ = column_->add<NavBar>(session_, Tab::Home);
+         scroll_->setHeader(navBar_);
++        spotlight_ = column_->add<Spotlight>();
+         spinner_ = column_->add<ui::Spinner>();
+         scroll_->setContent(std::move(content));
+         // the touchpad: everything again from the server (what was added, watched, what is on)
+@@ -91,6 +150,14 @@ public:
+     void onDescendantFocused(ui::View* view) override {
+         ShellScreen::onDescendantFocused(view);
+         backdrop_->followFocus(view);
++        for (ui::View* v = view; v != nullptr; v = v->parent()) {
++            if (const auto* card = dynamic_cast<const ItemCard*>(v)) {
++                if (!card->item().id.empty()) {
++                    spotlight_->show(card->item());
++                }
++                break;
++            }
++        }
+     }
+     bool coversBackground() const override { return backdrop_->coversScreen(); }
+ private:
+@@ -202,15 +269,8 @@ private:
+         auto open = [this](const jellyfin::Item& item) { openItem(session_, item); };
+         const std::size_t firstRow = column_->children().size();
+         bool any = false;
+-        // in Jellyfin's order: the libraries, Resume, Next up, what is on TV, the downloads, the latest additions
+-        std::vector<jellyfin::Item> libraries = data.libraries.value().items;
+-        for (jellyfin::Item& card : driveCards(data.drives)) {
+-            libraries.push_back(std::move(card));
+-        }
+-        if (!libraries.empty()) {
+-            addItemRow(*column_, ui::tr("shell.home.libraries"), session_, libraries, true, open);
+-            any = true;
+-        }
++        // what you were watching first (the first focus lands on it), then Next up, the libraries, what is on TV,
++        // the downloads and the latest additions
+         if (data.resume.ok() && !data.resume.value().items.empty()) {
+             resumeRow_ = addItemRow(*column_, ui::tr("shell.home.resume"), session_, data.resume.value().items, true, open);
+             any = true;
+@@ -219,6 +279,14 @@ private:
+             nextUpRow_ = addItemRow(*column_, ui::tr("shell.home.next_up"), session_, data.nextUp.value().items, true, open);
+             any = true;
+         }
++        std::vector<jellyfin::Item> libraries = data.libraries.value().items;
++        for (jellyfin::Item& card : driveCards(data.drives)) {
++            libraries.push_back(std::move(card));
++        }
++        if (!libraries.empty()) {
++            addItemRow(*column_, ui::tr("shell.home.libraries"), session_, libraries, true, open);
++            any = true;
++        }
+         if (data.airing.ok() && !data.airing.value().items.empty()) {
+             addItemRow(*column_, ui::tr("livetv.home_row"), session_, data.airing.value().items, true, open);
+             any = true;
+@@ -275,6 +343,7 @@ private:
+     ui::VScroll* scroll_;
+     ui::Box* column_;
+     NavBar* navBar_;
++    Spotlight* spotlight_ = nullptr;
+     ui::Spinner* spinner_;
+     ui::HList* resumeRow_ = nullptr;
+     ui::HList* nextUpRow_ = nullptr;
+diff --git a/src/app/shell/chrome.cpp b/src/app/shell/chrome.cpp
+index f830b94..a7b0d7f 100644
+--- a/src/app/shell/chrome.cpp
++++ b/src/app/shell/chrome.cpp
+@@ -85,8 +85,9 @@ std::string initialOf(const std::string& name) {
+ std::unique_ptr<ui::View> makeLogo() {
+     auto logo = std::make_unique<ui::Box>(ui::Axis::Row);
+     const ui::FontStyle style{ui::theme().fontLogo, ui::FontWeight::Bold};
+-    logo->add<ui::Label>("Emberly", style);
+-    logo->add<AccentLabel>(".", style);
++    // a lowercase wordmark, its "e" in the accent: the ember
++    logo->add<AccentLabel>("e", style);
++    logo->add<ui::Label>("mberly", style);
+     return logo;
+ }
+ 
+diff --git a/src/ui/theme.cpp b/src/ui/theme.cpp
+index e412959..d7efa50 100644
+--- a/src/ui/theme.cpp
++++ b/src/ui/theme.cpp
+@@ -133,7 +133,37 @@ void surfaces(Theme& t, std::uint32_t background, std::uint32_t surface, std::ui
+ std::vector<ThemeChoice> makeThemes() {
+     const Color white = rgb(0xFFFFFF);
+     std::vector<ThemeChoice> themes;
+-    // Projecteur: the identity as it is (Theme's defaults)
++    // Ember: Emberly's own look, the default. Warm charcoal like a dim cinema, an ember-orange accent with dark
++    // text on it, film grain, the focused item's backdrop behind the screen, tight corners and a plain light frame
++    // around the focused card instead of a glow. Commissioner (with Greek and Cyrillic) for every text.
++    Theme ember;
++    ember.id = "ember";
++    ember.font = font("Commissioner", "Commissioner-Regular.ttf", "Commissioner-SemiBold.ttf",
++                      "Commissioner-Bold.ttf", true, true);
++    surfaces(ember, 0x12100E, 0x1D1A17, 0x27231F, 0x36302A, 0xF2ECE3, 0xA89E92, 0x221E1B);
++    ember.backgroundKind = BackgroundKind::Grain;
++    ember.gradientTop = rgb(0x1B1613);
++    ember.gradientBottom = rgb(0x0F0D0C);
++    ember.backdropKind = BackdropKind::Shade;
++    ember.backdropBrightness = 0.8f;
++    ember.backdropSaturation = 0.9f;
++    ember.backdropFollowsFocus = true;
++    ember.focusStyle = FocusStyle::Frame;
++    ember.focusInAccent = false;
++    ember.focusColor = rgb(0xF2ECE3);
++    ember.focusRingWidth = 3;
++    ember.glowStrength = 0;
++    ember.cardShadow = 0.4f;
++    ember.radius = 5;
++    ember.tabStyle = TabStyle::Underline;
++    ember.scrim = {0x0B, 0x09, 0x08, 0xC8};
++    ember.error = rgb(0xE8614F);
++    ember.fontHeading = 29;
++    ember.fontDisplay = 96;
++    ember.rowGap = 44;
++    themes.push_back({"ember", "Ember", ember, {"theme", rgb(0xFF7A3D), rgb(0x1A0D06)}});
++
++    // Projecteur: Playfin's original look (Theme's defaults)
+     themes.push_back({"projecteur", "Projecteur", Theme{}, accentPalette().front()});
+ 
+     // ElegantFin (lscambo13/ElegantFin): slate gradient, indigo, pills, bordered cards with a sheen
+diff --git a/tests/ui/references/gallery/back_home.png b/tests/ui/references/gallery/back_home.png
+index 19542a2aabcadb2e0bb83cb2689fd6b7b3b92fae..dc5eee1119ffe8ada668282d7819e45b8d89c1a2 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/gallery/controls.png b/tests/ui/references/gallery/controls.png
+index ea68cda56c6ed2cd9edeb2ea42dbc21597813081..7ee2fd5a5d7230939332df58418fc63309463f6a 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/gallery/dialog.png b/tests/ui/references/gallery/dialog.png
+index 95665b78f6835eeb83c4e899cb43f9ec6430d5a3..dde9f0f820ffc10b6e624b7f729172df25ad3ea6 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/gallery/grid.png b/tests/ui/references/gallery/grid.png
+index 53a0bb6db7447f5e71bc277deec25ccdf1eb8698..c6774135b7eb49c152318b1ff86ad91545614cec 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/gallery/grid_moved.png b/tests/ui/references/gallery/grid_moved.png
+index 36bf57c1863dec0948b6499047ed6d73089c61e8..1913e75be4330cfce46f2015a6a2580e41574381 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/gallery/home.png b/tests/ui/references/gallery/home.png
+index 4eb7908ecaa616c2315f1c5b2bfab16db059ad30..ff70c9e4e3b55a2ee68ebead853394b6380e3f8a 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/gallery/posters_right.png b/tests/ui/references/gallery/posters_right.png
+index dc0a20e2551843a227d57e31280cb08a60fb39b5..a846eca9c06fd59892641c8867886ab605390869 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/gallery/thumbnails.png b/tests/ui/references/gallery/thumbnails.png
+index 1791a4f71536da6e78ed43d961dd74ce4b51d1ff..c3bcaedd411fb1e9b631c0994537785b2898f7c8 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/gallery/typed.png b/tests/ui/references/gallery/typed.png
+index fd101dfb82727882cc136a16d193fa4b893fdd5e..261e964a1e37dffde02ca988481e4348cd7ebfbf 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/gallery/typing.png b/tests/ui/references/gallery/typing.png
+index 00319d2d776766ff8cfadf68c6bb1dc4b8a77f4f..b62672f4861bec01eff5fc041831594aba6b9133 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/media/album.png b/tests/ui/references/media/album.png
+index bd5124c2427f08a822334d6ba2308accb7c0e3a2..439f7c90de671b036b3e6c4a2ddd447864a28c79 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/media/home.png b/tests/ui/references/media/home.png
+index d4ca37a08b21f0f46c604e4ea4137ec5bb45e551..6345ea8cd6c82e4a50e4a5fb03c011dbbe7459c8 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/media/home_music.png b/tests/ui/references/media/home_music.png
+index a81aa6012fb328d56fb0e5f8771c9266bd1d3fd3..40173a7bdd6d7edde90f49d0fc8d5b7df6645e83 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/media/live_player.png b/tests/ui/references/media/live_player.png
+index c1f2ae40898376d983c46d63878e0d6b71916a2d..02a720f562ac100c7389ce96ba150d790595adc2 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/media/livetv_guide.png b/tests/ui/references/media/livetv_guide.png
+index 8e707cd8ff935417902d1664f85c32fca9c63e81..63e8e0eb2419e34cded90769891a188351f808ca 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/media/livetv_now.png b/tests/ui/references/media/livetv_now.png
+index 0d553732aa3c4da098eee71d129c43c39aa9df2a..a9a56b49b9b5c33c84f33e83fb5b6cbba8295949 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/media/livetv_program.png b/tests/ui/references/media/livetv_program.png
+index d7c0583ac12c90756edd5744b718a9c0aa79d9a9..95edc8b3b4cb24fdf9c6d391e703e1026c209f4e 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/media/livetv_recordings.png b/tests/ui/references/media/livetv_recordings.png
+index c5d908e0607ed3247ad4c545f4d28fc9aded8059..04330e3da7e0e080ae33e4638b43721b9f4c7e2d 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/media/music_library.png b/tests/ui/references/media/music_library.png
+index 7edfdad5c99a6a771aca9fbbedbb7bbeb6c94262..4a882a7410adcf6615de59e646ae43effb3b3a92 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/media/now_playing.png b/tests/ui/references/media/now_playing.png
+index 0fac399850899b1134806031bb1771e010d7bd10..afe6fb7e96ee4c0103b302d7038ce8e1e7649c47 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/add_server.png b/tests/ui/references/shell/add_server.png
+index 89c944aad4f647a644384a0240d1ed6163542621..46c5099ed53d30c4fbc80f2829ceb85e8b108212 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/certificate.png b/tests/ui/references/shell/certificate.png
+index 3902c33956580f1e211459aa288b35d3bbb50f91..7e046c4884f2d132cc4daff18aaa029a1b68c6a1 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/details.png b/tests/ui/references/shell/details.png
+index c502bc62e992b4985d992d6e5e5f6eea736f0301..9e0163f95d66ae4d042a8ed3eb71a9a18c9e5693 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/details_series.png b/tests/ui/references/shell/details_series.png
+index 2ebccdd722657a1f1e0d7c5ce505034db732abeb..66aa07f26521ab6d2263a30714f677b9b69e8d74 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/home.png b/tests/ui/references/shell/home.png
+index 601d63943dded40048faab8dc7e975248f66c98a..5cec1e1242b3fc3d0e37ed81625229830d8aaa8f 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/home_libraries.png b/tests/ui/references/shell/home_libraries.png
+index 4ec6576da4596a744b1892728882d27ac961dee1..299cb75fcfacb8ab62763206a10ece5555e9c58f 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/library.png b/tests/ui/references/shell/library.png
+index 72c7c5281d0b2b9c3ac2688e9b6b7e4e079f3e6d..9e0163f95d66ae4d042a8ed3eb71a9a18c9e5693 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/licenses.png b/tests/ui/references/shell/licenses.png
+index d27f39671f5da4fe8524306736bfa67415bdf896..31b2114ebef5797d95c0e16df430b1ac5bdfc880 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/menu.png b/tests/ui/references/shell/menu.png
+index 2a8eff2daf6147d7299a2aa581064a0eba7f73dc..8498061d4cbd818124e6d120b929947587304548 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/player_bar.png b/tests/ui/references/shell/player_bar.png
+index b1f7b89cf8e373555653287099483004a1cbe9bc..66aa07f26521ab6d2263a30714f677b9b69e8d74 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/player_hold.png b/tests/ui/references/shell/player_hold.png
+index 98fa02b849e55ff837225af85a9cfd46101f28ab..0586bb075081122b6822d0b308885d47fbb5729d 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/player_tracks.png b/tests/ui/references/shell/player_tracks.png
+index fc71f53333734918a2241e8290defb94921781be..f0acaa5dd0cee780a07aa1ab7c1ddf2f938662b0 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/search.png b/tests/ui/references/shell/search.png
+index 8bad2b9d80a6040fb82311c81632a14ea18633f0..c6e20676ae1f2bc1fb86f672f5d5cde36a3e6fc2 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/search_results.png b/tests/ui/references/shell/search_results.png
+index 558d95d87c933d7960715536c34092f4d045e2b9..1fe9a7baf7e2344eed31fbe284b41cea02471483 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/servers.png b/tests/ui/references/shell/servers.png
+index de0a2c3b7066b29ea3f0584b5cde4fcaa5138568..c339bb6c0b4e198f9549c8a3ad04d0ec86082725 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/settings.png b/tests/ui/references/shell/settings.png
+index 3de535b16bd5cbe9c3d424e3d036bdf6c14d58be..6becfbd26c4dc94932760c980bec386ec71f8a2c 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/settings_accent.png b/tests/ui/references/shell/settings_accent.png
+index 924a3c65513b5d317107a7933aac4cf7428d92de..39a3a0bf9114fac253f1d066de096b0a9a12ed63 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/sign_in.png b/tests/ui/references/shell/sign_in.png
+index 084c5a8f41c72f359c4b6ed21ac904bf2561ea64..80030f68a82aaf057dcb88fce749134c7145a458 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/shell/users.png b/tests/ui/references/shell/users.png
+index 3d8edcd9d8b04cd0ed5707d21de35bcac32d2277..2607f96ba851bb373a19bcf415cf2a6e92deac10 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/home_abyss.png b/tests/ui/references/themes/home_abyss.png
+index 0951a901b60ccc662c11554dcd689d34667e00f6..955c7b8d51eec9dbee4ddc8b771c6de3e681a166 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/home_chroma.png b/tests/ui/references/themes/home_chroma.png
+index 1f900ba861f5f6b87c74730abae014b280054975..77927ce1b71c90e074831a54004522fa848eb6a8 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/home_daylight.png b/tests/ui/references/themes/home_daylight.png
+index 34d04cd3281452e68a92eabf960b65a04b30446b..60550a3baf6ba3c78a503984e0ce8bf05fbd0071 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/home_mint.png b/tests/ui/references/themes/home_mint.png
+index 9587466e7553f8babeb542c51e74deab5d6ad9f5..f36c01e5366b9c6c2154804847f1142390543b90 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/home_slate.png b/tests/ui/references/themes/home_slate.png
+index fc99c11880fcfcd6a4a8ec33b3dc1e9f93ff624c..bee1202cb2594a4b5baee69dbed53e1392ab0983 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/home_violet.png b/tests/ui/references/themes/home_violet.png
+index 19f09dde9aeb0b8896bbb774d49d4ca0bdbf67b9..63e41b1a62665caf3d636b708bee8a23ff46eaab 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/settings_abyss.png b/tests/ui/references/themes/settings_abyss.png
+index 07f5feef1c6b5f3eced5e8d12a799c0d819f210f..d3fe079920f6dd16b555d1d6e7d4335194cb6c4f 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/settings_chroma.png b/tests/ui/references/themes/settings_chroma.png
+index 37e14a73c5c6a2ce0bad04be09d788fcd1126e50..e1306f330a354c31049825482635b25714157e89 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/settings_daylight.png b/tests/ui/references/themes/settings_daylight.png
+index 6251b09667a018831e910972c80d8bf5ed2ef72a..06480bcc34d957a4e4bfb9021e4cca6aee007c2f 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/settings_mint.png b/tests/ui/references/themes/settings_mint.png
+index 9964e98f66e63f8373f77d4a34bc0e310b941a75..7b13e717b342c57f72e8377594e7bdbb7f084531 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/settings_slate.png b/tests/ui/references/themes/settings_slate.png
+index c05509d83d41f2cbc9fc4f70f9f73f80e5589b25..f40e2c2bbcf4698396d521db5e50373cb40c7b4f 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/ui/references/themes/settings_violet.png b/tests/ui/references/themes/settings_violet.png
+index f77ba3d4f07fd87a978d2fb6c9690d0381dd9f1c..20d8eb1bb1400f9fd41523e9a95af83d50f88be4 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/unit/settings_test.cpp b/tests/unit/settings_test.cpp
+index 8278cae..a0932fe 100644
+--- a/tests/unit/settings_test.cpp
++++ b/tests/unit/settings_test.cpp
+@@ -71,7 +71,7 @@ TEST_CASE("settings round trip") {
+ TEST_CASE("missing settings give the defaults") {
+     TempDir dir;
+     const app::Settings settings = app::loadSettings(dir.path + "/settings.json");
+-    CHECK(settings.theme == "projecteur");
++    CHECK(settings.theme == "ember");
+     CHECK(settings.accent == "theme");
+     CHECK(settings.maxBitrate == 40000000);
+     CHECK(settings.language.empty());
+@@ -170,7 +170,7 @@ TEST_CASE("a 2.1 settings file keeps its accent, on Projecteur") {
+         out << R"({"version":1,"accent":"red","volume":80})";
+     }
+     const app::Settings settings = app::loadSettings(path);
+-    CHECK(settings.theme == "projecteur");
++    CHECK(settings.theme == "ember");
+     CHECK(settings.accent == "red");
+ }
+ 
+@@ -189,7 +189,7 @@ TEST_CASE("the theme round-trips; an unknown theme gives Projecteur") {
+         out << R"({"version":1,"theme":"neon","accent":"green"})";
+     }
+     const app::Settings unknown = app::loadSettings(path);
+-    CHECK(unknown.theme == "projecteur");
++    CHECK(unknown.theme == "ember");
+     CHECK(unknown.accent == "green");
+ }
+ 
+@@ -204,8 +204,8 @@ TEST_CASE("the accent applies on top of the theme") {
+     app::applyAppearance(settings);
+     CHECK(ui::theme().accent.r == 0xBB);
+     app::applyAppearance(app::Settings{});
+-    CHECK(ui::theme().id == "projecteur");
+-    CHECK(ui::theme().accent.b == 0xD1);
++    CHECK(ui::theme().id == "ember");
++    CHECK(ui::theme().accent.r == 0xFF);
+ }
+ 
+ // A film arrives in pieces of a few kilobytes: they are gathered into large writes (on the console every write
+diff --git a/tests/unit/shell_screens_test.cpp b/tests/unit/shell_screens_test.cpp
+index 8f2c238..8e105b8 100644
+--- a/tests/unit/shell_screens_test.cpp
++++ b/tests/unit/shell_screens_test.cpp
+@@ -662,7 +662,7 @@ TEST_CASE("the home screen shows the logo and who is watching") {
+     shell.session.useStoredUser(user);
+     shell.application->push(app::makeHome(shell.session));
+     shell.frames(10);
+-    CHECK(shows(*shell.application, "Emberly"));
++    CHECK(shows(*shell.application, "mberly"));
+     CHECK(shows(*shell.application, "Test Server · demo"));
+     CHECK(shows(*shell.application, "D"));  // the avatar's initial
+ }
+@@ -3076,7 +3076,7 @@ TEST_CASE("the Theme row: choosing Zesty applies it with its own accent; an acce
+     ThemeReset reset;
+     SettingsShell s;
+     CHECK(shows(*s.shell.application, "Theme"));
+-    CHECK(shows(*s.shell.application, "Projecteur"));
++    CHECK(shows(*s.shell.application, "Ember"));
+     pressAnywhere(s.shell, "Theme");
+     REQUIRE(s.shell.application->hasModal());
+     CHECK(shows(*s.shell.application, "ElegantFin"));
+@@ -3276,7 +3276,7 @@ TEST_CASE("the Theme row: choosing the theme already used keeps the accent chose
+     REQUIRE(s.shell.session.settings().accent == "red");
+     pressAnywhere(s.shell, "Theme");
+     REQUIRE(s.shell.application->hasModal());
+-    pressAnywhere(s.shell, "Projecteur");
++    pressAnywhere(s.shell, "Ember");
+     s.shell.frames(10);
+     CHECK(s.shell.session.settings().accent == "red");
+     CHECK(ui::theme().accent.r == 0xE5);
+diff --git a/tests/unit/theme_test.cpp b/tests/unit/theme_test.cpp
+index fff4c18..6c29707 100644
+--- a/tests/unit/theme_test.cpp
++++ b/tests/unit/theme_test.cpp
+@@ -125,11 +125,11 @@ struct ThemeGuard {
+ };
+ }  // namespace
+ 
+-TEST_CASE("seven themes, in order, each a complete set of colours") {
++TEST_CASE("eight themes, in order, each a complete set of colours") {
+     const auto& themes = themeChoices();
+-    REQUIRE(themes.size() == 7);
+-    const char* ids[] = {"projecteur", "slate", "chroma", "abyss", "mint", "violet", "daylight"};
+-    const char* names[] = {"Projecteur", "ElegantFin", "Ultrachromic", "Abyss", "Zesty", "Finimalism", "Plein jour"};
++    REQUIRE(themes.size() == 8);
++    const char* ids[] = {"ember", "projecteur", "slate", "chroma", "abyss", "mint", "violet", "daylight"};
++    const char* names[] = {"Ember", "Projecteur", "ElegantFin", "Ultrachromic", "Abyss", "Zesty", "Finimalism", "Plein jour"};
+     for (std::size_t i = 0; i < themes.size(); ++i) {
+         CHECK(std::string(themes[i].id) == ids[i]);
+         CHECK(std::string(themes[i].name) == names[i]);
+@@ -138,10 +138,24 @@ TEST_CASE("seven themes, in order, each a complete set of colours") {
+         CHECK(themes[i].tokens.surface.a == 255);
+         REQUIRE(themes[i].tokens.font.family != nullptr);
+     }
+-    CHECK(std::string(themeById("nope").id) == "projecteur");
++    CHECK(std::string(themeById("nope").id) == "ember");
+     CHECK(std::string(themeById("violet").tokens.font.family) == "Outfit");
+ }
+ 
++TEST_CASE("Ember is Emberly's own look: warm, grain, a light frame, Commissioner") {
++    const ThemeChoice& ember = themeById("ember");
++    REQUIRE(std::string(ember.id) == "ember");
++    CHECK(&ember == &themeChoices().front());
++    CHECK(std::string(ember.tokens.font.family) == "Commissioner");
++    CHECK(ember.tokens.font.cyrillic);
++    CHECK(ember.tokens.backgroundKind == BackgroundKind::Grain);
++    CHECK(ember.tokens.focusStyle == FocusStyle::Frame);
++    CHECK(ember.tokens.backdropFollowsFocus);
++    CHECK(ember.accent.accent.r == 0xFF);
++    CHECK(contrastRatio(ember.accent.onAccent, ember.accent.accent) >= 4.5);  // dark text on the ember
++    CHECK(ember.author == nullptr);
++}
++
+ TEST_CASE("Projecteur is today's look") {
+     const Theme& t = themeById("projecteur").tokens;
+     const Theme today;
+-- 
+2.43.0
+
