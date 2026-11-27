@@ -1,0 +1,91 @@
+# Lumen
+
+**Offline AI chat for a jailbroken PS4, on the console's own GPU, with the model of your choice.**
+
+Lumen is a fork of [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm) (GPL-3.0). Garlic did the hard part:
+GPU kernels for the PS4 and a hand-written command path, so a 9-billion-parameter model runs at 31–39 tokens/s.
+Lumen keeps that engine and adds:
+
+- **A model picker.** Qwen3.5 0.8B, 2B, 4B and 9B, all with speculative decoding (MTP turbo). Small models answer
+  much faster; big ones know more. The picker opens at start (it loads your last model by itself after 6 s) and from
+  the chat with the **touch pad**. Switching restarts the app.
+- **A converter for any Qwen3.5 size** (`pc/convert_qwen35_any.py`), on an ordinary PC: no cloud machine, no GPU. Its
+  output for the 9B matches Garlic's shipped file bit for bit, tensor by tensor.
+- **A new look.** Aurora background, light-orb avatar, gradient bubbles, a model chip and live speed.
+- Garlic's voice chat, dictation, Python runner, think mode and OpenAI-compatible API (L3) are all still here.
+
+## Install
+
+1. GoldHEN on the console (Garlic tested firmware 9.00 to 14.00).
+2. Install one of the packages with *Settings → Debug Settings → Game → Package Installer*:
+   - `Lumen-1.00-full.pkg`: every model inside (about 10.5 GB).
+   - `Lumen-1.00.pkg`: only Qwen3.5 2B inside (about 2.2 GB). More models can go in
+     `/data/lumen/models/<name>/` over FTP: each model is a folder with `model.idx`, `mtp.idx`, `model.json` and its
+     `.bin` files.
+   - `Lumen-1.00-app.pkg`: the app alone (about 40 MB), no models and no voice. Add model folders as below.
+3. Open **Lumen**, pick a model with ← → and press ✕.
+
+## Getting models for the app-only package
+
+Lumen looks for model folders in `/data/lumen/models/<id>/`. Each one holds `model.idx`, `mtp.idx`, `model.json`
+and the `.bin` weights. Copy them over FTP (GoldHEN's FTP server, port 2121). There are two ways to get them:
+
+- **Convert an official checkpoint** on any PC with Python 3 and NumPy, about 2x the model's size in free RAM:
+  1. Download `Qwen/Qwen3.5-0.8B`, `-2B`, `-4B` or `-9B` from Hugging Face. You need `config.json`,
+     `model.safetensors.index.json` and the `.safetensors` files.
+  2. Run `python pc/convert_qwen35_any.py <checkpoint dir> out/qwen3.5-2b qwen3.5-2b "Qwen3.5 2B" "Fast all-rounder."`
+  3. Copy `out/qwen3.5-2b/` to `/data/lumen/models/qwen3.5-2b/`.
+- **Use Garlic LLM's 9B.** Extract `qwen3.5-9b-q4s.bin` and `qwen3.5-9b-mtp.bin` from Garlic's all-in-one PKG
+  (huggingface.co/garlic-llm/garlic-llm-ps4). Put them in `/data/lumen/models/qwen3.5-9b/` together with Garlic's
+  `chat/assets_9b/model.idx` and `mtp.idx` and a `model.json` such as `{"name": "Qwen3.5 9B", "params": 9000}`.
+
+Voice chat and dictation need `parakeet-v3-q4i.bin`, `chatterbox-t3.bin` and `chatterbox-s3gen-mf.bin` in `/data`.
+They are also inside Garlic's PKG. Without them, Lumen works as a text chat.
+
+## Controls
+
+| Button | Chat |
+|---|---|
+| ✕ | Type |
+| □ (hold) | Dictate |
+| ○ | Stop the answer |
+| △ | New chat |
+| L1 | Voice mode |
+| R1 | Run the Python in the last answer |
+| R3 | Think mode on / off |
+| Touch pad | Models |
+| L3 | API on / off |
+| L2 / R2 | Temperature |
+
+## Files on the console
+
+- `/data/lumen/last_model.txt`: the model loaded last.
+- `/data/lumen/models/<id>/`: extra models (a folder there with the same name as one in the package wins).
+- `/data/lumen_log.txt`: the log. Attach it to any bug report.
+- The other `/data/lumen_*.txt` switches are Garlic's (`garlic_*` there), renamed.
+
+## Build
+
+Needs the OpenOrbis toolchain (with the `include/orbis` headers from its main branch), clang with the amdgcn target,
+Python 3 with NumPy and Pillow. `build.py` calls `zig cc`; any clang works through a small `zig` shim. Then:
+
+```bash
+python build_chat.py --models=<dir of model folders> --voice=<dir of voice .bin files> --name=Lumen-1.00.pkg
+```
+
+Convert a model:
+
+```bash
+python pc/convert_qwen35_any.py <Qwen3.5 checkpoint dir> <out dir>/qwen3.5-2b qwen3.5-2b "Qwen3.5 2B" "Fast all-rounder."
+```
+
+## Status
+
+Built and checked on a PC (the UI renders through a desktop harness, the 9B file is bit-identical to Garlic's).
+**Not yet tested on a console.** The 0.8B, 2B and 4B models use the same kernels and file format as Garlic's 9B, at
+other sizes; Garlic itself only shipped the 9B (and built a 4B in an older version).
+
+## Licence
+
+GPL-3.0, like Garlic LLM. Models and other components keep their own licences: see `CREDITS.md`.
+Not affiliated with Sony, Alibaba or the Garlic LLM project.
