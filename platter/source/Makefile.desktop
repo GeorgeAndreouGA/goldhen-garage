@@ -1,0 +1,7 @@
+# Headless desktop build with simulated drives, for testing the UI.
+CC ?= gcc
+CFLAGS = -DPLT_DESKTOP -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-misleading-indentation -Wno-sign-compare
+SRC = src/main.c src/gfx.c src/smart.c src/scan.c src/report.c src/drive_sim.c src/platform_desktop.c
+build/platter_desktop: $(SRC) src/*.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -o $@ $(SRC) -lm -lpthread

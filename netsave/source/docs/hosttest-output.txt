@@ -1,0 +1,81 @@
+== param.sfo ==
+  ok   game name 'Test Game: One'
+  ok   sanitize 'Test Game_ One'
+
+== SMB share list ==
+  ok   shares: backup public 
+
+== SMB with login ==
+  ok   found 2 local save folders (2)
+  ok   backup: 2 of 2 games backed up to /PS4Saves/george_1eb71bbd
+  ok   uploaded 5543195 of 5543195 bytes
+  ok   list users: george_1eb71bbd
+  ok   list titles (2): CUSA00001 - Test Game_ One
+  ok   list snapshots: 2026-11-27_223709
+  ok   restore: Restored 2 files for CUSA00001. Start the game to check the save.
+  ok   restored image matches original
+  ok   restored key file matches original
+  ok   manifest not copied into the save folder
+
+== SMB guest, subfolder ==
+  ok   found 2 local save folders (2)
+  ok   backup: 2 of 2 games backed up to /ps4/backups/PS4Saves/george_1eb71bbd
+  ok   uploaded 5543195 of 5543195 bytes
+  ok   list users: george_1eb71bbd
+  ok   list titles (2): CUSA00001 - Test Game_ One
+  ok   list snapshots: 2026-11-27_223709
+  ok   restore: Restored 2 files for CUSA00001. Start the game to check the save.
+  ok   restored image matches original
+  ok   restored key file matches original
+  ok   manifest not copied into the save folder
+  ok   wrong password is rejected: SMB connect to \\127.0.0.5\backup: Session setup failed with (0xc000006d) STATUS_LOGON_FAILURE
+
+== FTP (home folder) ==
+  ok   found 2 local save folders (2)
+  ok   backup: 2 of 2 games backed up to /PS4Saves/george_1eb71bbd
+  ok   uploaded 5543195 of 5543195 bytes
+  ok   list users: george_1eb71bbd
+  ok   list titles (2): CUSA00001 - Test Game_ One
+  ok   list snapshots: 2026-11-27_223709
+  ok   restore: Restored 2 files for CUSA00001. Start the game to check the save.
+  ok   restored image matches original
+  ok   restored key file matches original
+  ok   manifest not copied into the save folder
+
+== SFTP (home folder) ==
+  ok   found 2 local save folders (2)
+  ok   backup: 2 of 2 games backed up to /PS4Saves/george_1eb71bbd
+  ok   uploaded 5543195 of 5543195 bytes
+  ok   list users: george_1eb71bbd
+  ok   list titles (2): CUSA00001 - Test Game_ One
+  ok   list snapshots: 2026-11-27_223709
+  ok   restore: Restored 2 files for CUSA00001. Start the game to check the save.
+  ok   restored image matches original
+  ok   restored key file matches original
+  ok   manifest not copied into the save folder
+  ok   wrong password is rejected: SSH login (server allows: publickey,password) failed: Authentication failed (username/password)
+
+== NFS export list ==
+  ok   exports: /srv/nfs
+
+== NFS ==
+  ok   found 2 local save folders (2)
+  ok   backup: 2 of 2 games backed up to /PS4Saves/george_1eb71bbd
+  ok   uploaded 5543195 of 5543195 bytes
+  ok   list users: george_1eb71bbd
+  ok   list titles (2): CUSA00001 - Test Game_ One
+  ok   list snapshots: 2026-11-27_223711
+  ok   restore: Restored 2 files for CUSA00001. Start the game to check the save.
+  ok   restored image matches original
+  ok   restored key file matches original
+  ok   manifest not copied into the save folder
+
+== network scan (NETSAVE_FAKE_NET=127.0.0.1/255.255.255.248) ==
+       127.0.0.2                  SMB=1 FTP=0 SFTP=0 NFS=1
+       127.0.0.3                  SMB=1 FTP=0 SFTP=0 NFS=1
+       127.0.0.4                  SMB=1 FTP=0 SFTP=0 NFS=1
+       127.0.0.5                  SMB=1 FTP=1 SFTP=1 NFS=1
+       127.0.0.6                  SMB=1 FTP=0 SFTP=0 NFS=1
+  ok   scan found all four services on 127.0.0.5 (127.0.0.1 - 127.0.0.6)
+
+PASSED: 0 failure(s)

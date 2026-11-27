@@ -1,0 +1,10 @@
+*.pkg   binary
+*.prx   binary
+*.sprx  binary
+*.a     binary
+*.ttf   binary
+*.ttc   binary
+
+# Keep GitHub's language stats about our code, not bundled libraries
+**/third_party/**              linguist-vendored
+netsave/source/deps/**         linguist-vendored

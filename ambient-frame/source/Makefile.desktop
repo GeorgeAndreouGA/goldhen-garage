@@ -1,0 +1,11 @@
+# Headless desktop build for testing the UI and rendering music previews.
+CC ?= gcc
+CFLAGS = -DPF_DESKTOP -O2 -g -Wall -Wno-unused-function -Wno-misleading-indentation
+SRC = src/main.c src/config.c src/gfx.c src/photos.c src/util.c src/weather.c src/music.c src/platform_desktop.c third_party/cJSON.c
+all: build/pf_desktop build/render_music
+build/pf_desktop: $(SRC) src/*.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -o $@ $(SRC) -lm -lpthread
+build/render_music: tools/render_music.c src/music.c src/util.c src/platform_desktop.c
+	mkdir -p build
+	$(CC) $(CFLAGS) -o $@ tools/render_music.c src/music.c src/util.c src/platform_desktop.c -lm -lpthread

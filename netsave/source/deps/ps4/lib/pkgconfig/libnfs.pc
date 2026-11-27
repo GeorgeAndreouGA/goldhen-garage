@@ -1,0 +1,15 @@
+# libnfs pkg-config file
+
+prefix=/home/user/netsave/deps/ps4
+exec_prefix=/home/user/netsave/deps/ps4
+libdir=/home/user/netsave/deps/ps4/lib
+includedir=/home/user/netsave/deps/ps4/include
+
+Name: libnfs
+Description: libnfs is a client library for accessing NFS shares over a network.
+Version: 19.0.1
+Requires:
+Conflicts:
+Libs: -L${libdir} -lnfs
+Libs.private: 
+Cflags: -I${includedir}

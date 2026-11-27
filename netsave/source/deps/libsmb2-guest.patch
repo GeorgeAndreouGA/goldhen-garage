@@ -1,0 +1,45 @@
+diff --git a/include/libsmb2-private.h b/include/libsmb2-private.h
+index 58c4d56..ab8c785 100644
+--- a/include/libsmb2-private.h
++++ b/include/libsmb2-private.h
+@@ -244,6 +244,7 @@ struct smb2_context {
+         uint8_t seal:1;
+         int8_t seal_requested;
+         uint8_t sign:1;
++        uint8_t guest_session:1; /* PS4 NetSave: server mapped us to guest, never sign */
+         /* SMB3 encryption keys derived; sealed clients refuse plaintext from here on */
+         uint8_t enc_keys_ready:1;
+         /* server: the client's NEGOTIATE had an encryption context */
+diff --git a/lib/libsmb2.c b/lib/libsmb2.c
+index 9e3be52..42aa4ee 100644
+--- a/lib/libsmb2.c
++++ b/lib/libsmb2.c
+@@ -1025,7 +1025,14 @@ session_setup_cb(struct smb2_context *smb2, int status,
+ #endif
+ 
+ 
+-        if (smb2->sign || smb2->seal || smb2->dialect == SMB2_VERSION_0311) {
++        /* PS4 NetSave: a guest/anonymous session has no shared key, so it can't sign. */
++        smb2->guest_session = 0;
++        if ((rep->session_flags & (SMB2_SESSION_FLAG_IS_GUEST | SMB2_SESSION_FLAG_IS_NULL)) && !smb2->seal) {
++                smb2->guest_session = 1;
++                smb2->sign = 0;
++        }
++
++        if (!smb2->guest_session && (smb2->sign || smb2->seal || smb2->dialect == SMB2_VERSION_0311)) {
+                 uint8_t zero_key[SMB2_KEY_SIZE] = {0};
+                 int have_valid_session_key = 1;
+ 
+diff --git a/lib/pdu.c b/lib/pdu.c
+index 47faa95..794b353 100644
+--- a/lib/pdu.c
++++ b/lib/pdu.c
+@@ -759,7 +759,7 @@ smb2_queue_pdu(struct smb2_context *smb2, struct smb2_pdu *pdu)
+                 }
+ 
+                 if (!p->never_sign && (smb2->sign || p->must_sign ||
+-                    (p->header.command == SMB2_TREE_CONNECT && smb2->dialect == SMB2_VERSION_0311 && !smb2->seal))) {
++                    (p->header.command == SMB2_TREE_CONNECT && smb2->dialect == SMB2_VERSION_0311 && !smb2->seal && !smb2->guest_session))) {
+                         if (smb2_pdu_add_signature(smb2, p) < 0) {
+                                 smb2_set_error(smb2, "Failure to add "
+                                                "signature. %s",

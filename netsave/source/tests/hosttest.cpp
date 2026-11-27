@@ -1,0 +1,192 @@
+// Host integration test: backs up and restores a fake PS4 save folder through real SMB, FTP, SFTP and NFS
+// servers. tests/run-servers.sh starts the servers used during development.
+//   NETSAVE_ROOT=/tmp/netsave-root NETSAVE_TEST_HOST=127.0.0.5 bin/hosttest
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <memory>
+
+#include "../src/common.h"
+#include "../src/platform.h"
+#include "../src/remote.h"
+#include "../src/saves.h"
+#include "../src/scan.h"
+
+static int g_fail = 0;
+#define CHECK(c, ...) do { if (c) printf("  ok   " __VA_ARGS__); else { printf("  FAIL " __VA_ARGS__); g_fail++; } printf("\n"); } while (0)
+
+static void put32(std::string& s, size_t off, uint32_t v) { for (int i = 0; i < 4; i++) s[off + i] = (char)((v >> (8 * i)) & 255); }
+static void put16(std::string& s, size_t off, uint16_t v) { s[off] = (char)(v & 255); s[off + 1] = (char)(v >> 8); }
+
+// Minimal param.sfo with one TITLE entry
+static std::string make_sfo(const std::string& title)
+{
+    std::string keys = std::string("TITLE") + '\0';
+    while (keys.size() % 4) keys += '\0';
+    std::string data = title + '\0';
+    uint32_t maxlen = 128;
+    std::string s(20 + 16, '\0');
+    memcpy(&s[0], "\0PSF", 4);
+    put32(s, 4, 0x101);
+    put32(s, 8, 20 + 16);
+    put32(s, 12, 20 + 16 + (uint32_t)keys.size());
+    put32(s, 16, 1);
+    put16(s, 20, 0); put16(s, 22, 0x0204); put32(s, 24, (uint32_t)data.size()); put32(s, 28, maxlen); put32(s, 32, 0);
+    s += keys;
+    data.resize(maxlen, '\0');
+    s += data;
+    return s;
+}
+
+static std::string random_bytes(size_t n, unsigned seed)
+{
+    std::string s(n, '\0');
+    for (size_t i = 0; i < n; i++) { seed = seed * 1103515245u + 12345u; s[i] = (char)(seed >> 16); }
+    return s;
+}
+
+static const char* USER_HEX = "1eb71bbd";
+static std::string g_home;
+
+static std::string save_dir(const char* tid) { return g_home + "/" + USER_HEX + "/savedata/" + tid; }
+
+static void make_fake_console(const std::string& root)
+{
+    std::string cmd = "rm -rf '" + root + "'";
+    if (system(cmd.c_str()) != 0) {}
+    g_home = root + "/user/home";
+    local_mkdirs(save_dir("CUSA00001"));
+    local_mkdirs(save_dir("CUSA00002"));
+    write_text_file(save_dir("CUSA00001") + "/sdimg_SAVEDATA00", random_bytes(5 * 1024 * 1024 + 123, 1));  // > 1 chunk
+    write_text_file(save_dir("CUSA00001") + "/SAVEDATA00.bin", random_bytes(96, 2));
+    write_text_file(save_dir("CUSA00002") + "/sdimg_SAVE0001", random_bytes(300000, 3));
+    write_text_file(save_dir("CUSA00002") + "/SAVE0001.bin", random_bytes(96, 4));
+    write_text_file(root + "/user/appmeta/CUSA00001/param.sfo", make_sfo("Test Game: One"));
+}
+
+static bool same_file(const std::string& a, const std::string& b)
+{
+    std::string x, y;
+    return read_text_file(a, x) && read_text_file(b, y) && x == y;
+}
+
+static void test_server(const char* label, ServerConfig cfg)
+{
+    printf("\n== %s ==\n", label);
+    PsUser u;
+    u.id = 0x1eb71bbd;
+    u.hex = USER_HEX;
+    u.name = "george";
+    std::vector<SaveTitle> titles = saves_for_user(u);
+    CHECK(titles.size() == 2, "found 2 local save folders (%d)", (int)titles.size());
+    if (titles.size() != 2) return;
+
+    // Keep the originals to compare after restore
+    std::string orig = "/tmp/netsave-orig";
+    if (system(("rm -rf " + orig + " && cp -r " + save_dir("CUSA00001") + " " + orig).c_str()) != 0) {}
+
+    JobProgress bp;
+    run_backup(cfg, u, titles, bp);
+    for (auto& e : bp.errors) printf("       error: %s\n", e.c_str());
+    CHECK(bp.ok, "backup: %s", bp.summary.c_str());
+    CHECK(bp.bytes_done == bp.bytes_total, "uploaded %llu of %llu bytes", (unsigned long long)bp.bytes_done, (unsigned long long)bp.bytes_total);
+
+    std::unique_ptr<Remote> r(remote_create(cfg.proto));
+    if (!r->connect(cfg)) { CHECK(false, "reconnect: %s", r->error().c_str()); return; }
+    std::vector<std::string> users;
+    std::string err;
+    CHECK(list_backup_users(*r, cfg, users, err) && !users.empty(), "list users: %s", users.empty() ? err.c_str() : users[0].c_str());
+    if (users.empty()) return;
+    std::vector<RemoteTitle> rts;
+    list_backup_titles(*r, path_join(backup_root(cfg), users[0]), rts, err);
+    CHECK(rts.size() == 2, "list titles (%d): %s", (int)rts.size(), rts.empty() ? err.c_str() : rts[0].label.c_str());
+    if (rts.empty()) return;
+    std::vector<RemoteSnapshot> snaps;
+    list_snapshots(*r, rts[0].path, snaps, err);
+    CHECK(!snaps.empty(), "list snapshots: %s", snaps.empty() ? err.c_str() : snaps[0].when.c_str());
+    if (snaps.empty()) return;
+    r->disconnect();
+
+    // Damage the local save, then restore it
+    write_text_file(save_dir("CUSA00001") + "/sdimg_SAVEDATA00", "broken");
+    JobProgress rp;
+    run_restore(cfg, snaps[0].path, rts[0].title_id, u, rp);
+    for (auto& e : rp.errors) printf("       error: %s\n", e.c_str());
+    CHECK(rp.ok, "restore: %s", rp.summary.c_str());
+    CHECK(same_file(orig + "/sdimg_SAVEDATA00", save_dir("CUSA00001") + "/sdimg_SAVEDATA00"), "restored image matches original");
+    CHECK(same_file(orig + "/SAVEDATA00.bin", save_dir("CUSA00001") + "/SAVEDATA00.bin"), "restored key file matches original");
+    CHECK(!local_exists(save_dir("CUSA00001") + "/netsave.txt"), "manifest not copied into the save folder");
+}
+
+int main()
+{
+    const char* host_env = getenv("NETSAVE_TEST_HOST");
+    std::string host = host_env ? host_env : "127.0.0.5";
+    std::string root = getenv("NETSAVE_ROOT") ? getenv("NETSAVE_ROOT") : "/tmp/netsave-root";
+    make_fake_console(root);
+    log_init(root + "/data/netsave/log.txt");
+
+    printf("== param.sfo ==\n");
+    CHECK(game_name("CUSA00001") == "Test Game: One", "game name '%s'", game_name("CUSA00001").c_str());
+    CHECK(sanitize_name("Test Game: One") == "Test Game_ One", "sanitize '%s'", sanitize_name("Test Game: One").c_str());
+
+    std::string only = getenv("NETSAVE_TEST_ONLY") ? getenv("NETSAVE_TEST_ONLY") : "";
+    auto want = [&](const char* p) { return only.empty() || only.find(p) != std::string::npos; };
+
+    if (want("SMB")) {
+        printf("\n== SMB share list ==\n");
+        ServerConfig s;
+        s.proto = Proto::SMB; s.host = host; s.user = "tester"; s.pass = "pw123";
+        std::vector<std::string> shares;
+        std::string err;
+        bool ok = smb_list_shares(s, shares, err);
+        std::string all;
+        for (auto& x : shares) all += x + " ";
+        CHECK(ok && shares.size() >= 2, "shares: %s%s", all.c_str(), err.c_str());
+        s.share = "backup";
+        test_server("SMB with login", s);
+        ServerConfig g;
+        g.proto = Proto::SMB; g.host = host; g.share = "public"; g.base = "ps4/backups";
+        test_server("SMB guest, subfolder", g);
+        ServerConfig bad = s;
+        bad.pass = "wrong";
+        std::unique_ptr<Remote> r(remote_create(Proto::SMB));
+        CHECK(!r->connect(bad), "wrong password is rejected: %s", r->error().c_str());
+    }
+    if (want("FTP")) {
+        ServerConfig f;
+        f.proto = Proto::FTP; f.host = host; f.user = "tester"; f.pass = "pw123";
+        test_server("FTP (home folder)", f);
+    }
+    if (want("SFTP")) {
+        ServerConfig f;
+        f.proto = Proto::SFTP; f.host = host; f.user = "tester"; f.pass = "pw123";
+        test_server("SFTP (home folder)", f);
+        f.pass = "nope";
+        std::unique_ptr<Remote> r(remote_create(Proto::SFTP));
+        CHECK(!r->connect(f), "wrong password is rejected: %s", r->error().c_str());
+    }
+    if (want("NFS")) {
+        printf("\n== NFS export list ==\n");
+        std::vector<std::string> ex;
+        std::string err;
+        bool ok = nfs_list_exports(host, ex, err);
+        CHECK(ok && !ex.empty(), "exports: %s%s", ex.empty() ? "" : ex[0].c_str(), err.c_str());
+        ServerConfig n;
+        n.proto = Proto::NFS; n.host = host; n.share = ex.empty() ? "/srv/nfs" : ex[0];
+        test_server("NFS", n);
+    }
+    if (want("SCAN")) {
+        printf("\n== network scan (NETSAVE_FAKE_NET=%s) ==\n", getenv("NETSAVE_FAKE_NET") ? getenv("NETSAVE_FAKE_NET") : "real");
+        ScanState st;
+        run_scan(st);
+        for (auto& h : st.hosts)
+            printf("       %s %-16s SMB=%d FTP=%d SFTP=%d NFS=%d\n", h.ip_str.c_str(), h.name.c_str(), h.svc[0], h.svc[1], h.svc[2], h.svc[3]);
+        bool found = false;
+        for (auto& h : st.hosts)
+            if (h.ip_str == host) found = h.svc[0] && h.svc[1] && h.svc[2] && h.svc[3];
+        CHECK(found, "scan found all four services on %s (%s)", host.c_str(), st.range.c_str());
+    }
+    printf("\n%s: %d failure(s)\n", g_fail ? "FAILED" : "PASSED", g_fail);
+    return g_fail ? 1 : 0;
+}
