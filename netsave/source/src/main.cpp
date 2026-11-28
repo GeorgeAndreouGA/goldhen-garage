@@ -247,7 +247,13 @@ static void run_job(const std::string& title, JobProgress& prog, std::function<v
     struct Ctx { std::function<void()> fn; };
     Ctx ctx{fn};
     pthread_t th;
-    pthread_create(&th, nullptr, [](void* p) -> void* { ((Ctx*)p)->fn(); return nullptr; }, &ctx);
+    // Worker threads get a big stack: the PS4 default is small, and SQLite, the save mount and the
+    // network libraries need more than it (a too-small stack crashed backups and restores in 0.1.5).
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 4 * 1024 * 1024);
+    pthread_create(&th, &at, [](void* p) -> void* { ((Ctx*)p)->fn(); return nullptr; }, &ctx);
+    pthread_attr_destroy(&at);
     while (!prog.finished) {
         pthread_mutex_lock(&prog.lock);
         std::string stage = prog.stage, cur = prog.current;
@@ -412,7 +418,11 @@ static void scan_screen()
 {
     ScanState st;
     pthread_t th;
-    pthread_create(&th, nullptr, [](void* p) -> void* { run_scan(*(ScanState*)p); return nullptr; }, &st);
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 1024 * 1024);
+    pthread_create(&th, &at, [](void* p) -> void* { run_scan(*(ScanState*)p); return nullptr; }, &st);
+    pthread_attr_destroy(&at);
     int sel = 0, scroll = 0;
     for (;;) {
         pthread_mutex_lock(&st.lock);

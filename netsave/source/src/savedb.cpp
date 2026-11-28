@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <time.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 #include "../third_party/sqlite/sqlite3.h"
 
 std::string savedb_path(const PsUser& u)
@@ -86,38 +88,57 @@ static bool read_layout(sqlite3* db, Layout& L, std::string& err)
     return false;
 }
 
-// Never open the live system database with SQLite: the system keeps it open, and SQLite's locks and journal
-// files next to it can crash the console (that is what 0.1.4 did). Reads use a private copy.
-static std::string private_copy(const std::string& live, std::string& err)
+// Never let SQLite touch the live system database file: the system keeps it open, and SQLite's locks and
+// journal files can crash the console (0.1.4 did). Like Apollo Save Tool, read the whole file into memory,
+// work on the in-memory copy, and (for a change) write the bytes back in one go. SQLite's file layer is
+// never used.
+static sqlite3* open_mem(const std::string& path, std::string& err)
 {
-    std::string work = path_join(platform_data_dir(), "savedata-read.db");
-    unlink(work.c_str());
-    if (!local_exists(live)) { err = "save database not found: " + live; return ""; }
-    if (!local_copy_file(live, work, err)) return "";
-    return work;
+    std::string bytes;
+    if (!local_exists(path)) { err = "save database not found: " + path; return nullptr; }
+    if (!read_text_file(path, bytes) || bytes.size() < 512) { err = "cannot read " + path; return nullptr; }
+    logf("savedb: read %s (%zu bytes)", path.c_str(), bytes.size());
+    sqlite3* db = nullptr;
+    if (sqlite3_open(":memory:", &db) != SQLITE_OK) { err = "sqlite open failed"; if (db) sqlite3_close(db); return nullptr; }
+    unsigned char* buf = (unsigned char*)sqlite3_malloc64(bytes.size());
+    if (!buf) { err = "out of memory"; sqlite3_close(db); return nullptr; }
+    memcpy(buf, bytes.data(), bytes.size());
+    int rc = sqlite3_deserialize(db, "main", buf, (sqlite3_int64)bytes.size(), (sqlite3_int64)bytes.size(),
+                                 SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_RESIZEABLE);
+    if (rc != SQLITE_OK) { err = std::string("cannot load the database: ") + sqlite3_errmsg(db); sqlite3_close(db); return nullptr; }
+    sqlite3_exec(db, "PRAGMA temp_store=MEMORY", nullptr, nullptr, nullptr);
+    return db;
 }
 
-static sqlite3* open_db(const std::string& path, bool write, std::string& err)
+static bool save_mem(sqlite3* db, const std::string& path, std::string& err)
 {
-    if (!local_exists(path)) { err = "save database not found: " + path; return nullptr; }
-    sqlite3* db = nullptr;
-    if (sqlite3_open_v2(path.c_str(), &db, write ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
-        err = std::string("cannot open ") + path + ": " + (db ? sqlite3_errmsg(db) : "out of memory");
-        if (db) sqlite3_close(db);
-        return nullptr;
+    sqlite3_int64 n = 0;
+    unsigned char* p = sqlite3_serialize(db, "main", &n, 0);
+    if (!p || n <= 0) { err = "cannot serialise the database"; return false; }
+    // Overwrite the file in place (same inode). Replacing it with a new file would leave the system reading
+    // the old one it already has open, so the change would never show.
+    int fd = open(path.c_str(), O_WRONLY | O_TRUNC);
+    if (fd < 0) { sqlite3_free(p); err = "cannot open " + path + " for writing: " + sys_err(errno); return false; }
+    sqlite3_int64 done = 0;
+    while (done < n) {
+        ssize_t w = write(fd, p + done, (size_t)(n - done));
+        if (w <= 0) break;
+        done += w;
     }
-    sqlite3_busy_timeout(db, 3000);
-    return db;
+    fsync(fd);
+    close(fd);
+    sqlite3_free(p);
+    if (done != n) { err = "short write to " + path; return false; }
+    logf("savedb: wrote %s (%lld bytes)", path.c_str(), (long long)n);
+    return true;
 }
 
 bool savedb_export(const PsUser& u, const std::string& title_id, std::string& text, int& rows, std::string& err)
 {
     text.clear();
     rows = 0;
-    std::string copy = private_copy(savedb_path(u), err);
-    if (copy.empty()) return false;
-    sqlite3* db = open_db(copy, false, err);
-    if (!db) { unlink(copy.c_str()); return false; }
+    sqlite3* db = open_mem(savedb_path(u), err);
+    if (!db) return false;
     Layout L;
     bool ok = read_layout(db, L, err);
     if (ok) {
@@ -143,7 +164,6 @@ bool savedb_export(const PsUser& u, const std::string& title_id, std::string& te
         }
     }
     sqlite3_close(db);
-    unlink(copy.c_str());
     return ok;
 }
 
@@ -245,14 +265,10 @@ bool savedb_register(const PsUser& u, const std::string& title_id, const std::ve
         local_mkdirs(undo_dir);
         if (!local_copy_file(live, path_join(undo_dir, "savedata.db"), err)) { err = "safety copy of the save database failed: " + err; return false; }
     }
-    // Work on a private copy, like Apollo's in-memory edit: no lock or journal files appear next to the live database.
-    std::string work = path_join(platform_data_dir(), "savedata-work.db");
-    unlink(work.c_str());
-    if (!local_copy_file(live, work, err)) return false;
-    sqlite3* db = open_db(work, true, err);
+    sqlite3* db = open_mem(live, err);
     if (!db) return false;
     Layout L;
-    bool ok = read_layout(db, L, err) && exec(db, "PRAGMA journal_mode=OFF", err);
+    bool ok = read_layout(db, L, err) && exec(db, "PRAGMA foreign_keys=OFF", err);
     std::vector<StoredRow> stored = parse_rows(stored_rows);
     int changed = 0;
 
@@ -317,12 +333,9 @@ bool savedb_register(const PsUser& u, const std::string& title_id, const std::ve
             changed++;
         }
     }
+    // Write the edited database back over the live file in one go.
+    if (ok && changed > 0 && !save_mem(db, live, err)) { err = "writing the save database back failed: " + err; ok = false; }
     sqlite3_close(db);
-    if (ok && changed > 0) {
-        // Write the edited copy back over the live file in one go.
-        if (!local_copy_file(work, live, err)) { err = "writing the save database back failed: " + err; ok = false; }
-    }
-    unlink(work.c_str());
     return ok;
 }
 
@@ -336,8 +349,7 @@ bool savedb_has_title(const PsUser& u, const std::string& title_id)
 void savedb_log_schema(const PsUser& u)
 {
     std::string err;
-    std::string copy = private_copy(savedb_path(u), err);
-    sqlite3* db = copy.empty() ? nullptr : open_db(copy, false, err);
+    sqlite3* db = open_mem(savedb_path(u), err);
     if (!db) {
         logf("savedata.db (%s): %s", u.hex.c_str(), err.c_str());
         // Show what is there, so the real location can be found from the log.
@@ -366,5 +378,4 @@ void savedb_log_schema(const PsUser& u)
         sqlite3_finalize(st);
     } else logf("savedata.db: %s", err.c_str());
     sqlite3_close(db);
-    unlink(copy.c_str());
 }

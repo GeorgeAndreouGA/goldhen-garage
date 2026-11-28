@@ -202,6 +202,7 @@ void run_backup(const ServerConfig& cfg, const PsUser& user, const std::vector<S
         std::string dbtext, dberr;
         int dbrows = 0;
         if (ok) {
+            logf("Reading the save list entry for %s...", t.title_id.c_str());
             if (savedb_export(user, t.title_id, dbtext, dbrows, dberr) && dbrows > 0) {
                 ok = r->open_write(path_join(sdir, DBROWS)) && r->write(dbtext.data(), dbtext.size()) && r->close_write();
                 if (!ok) err = r->error();
@@ -456,6 +457,7 @@ void run_restore(const ServerConfig& cfg, const std::string& snapshot_path, cons
             // Mount the restored image to read its own title, details and icon.
             std::string mnt = path_join(platform_data_dir(), "mount/" + d.dir_name);
             std::string merr;
+            logf("Mounting %s to read its details...", f.name.c_str());
             if (platform_save_mount(path_join(ldir, f.name), path_join(ldir, d.dir_name + ".bin"), mnt, merr)) {
                 std::string sfo = path_join(mnt, "sce_sys/param.sfo");
                 d.has_details = parse_sfo_string(sfo, "MAINTITLE", d.main_title);

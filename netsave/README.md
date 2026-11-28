@@ -2,7 +2,7 @@
 
 PS4 NetSave is a GoldHEN homebrew app. It finds file servers on your home network (SMB/Samba, FTP, SFTP and NFS), and it backs up your PS4 game saves to one of them. It can also put a backup back onto the PS4.
 
-Version 0.1.5. **Do not use 0.1.4**: it opened the PS4's live save database directly, which crashed a console. 0.1.5 restores saves the way [Apollo Save Tool](https://github.com/bucanero/apollo-ps4) does: the save files are copied back, the restored image is mounted to read its title and icon, and the save list entry is added to a private copy of `/system_data/savedata/<user>/db/user/savedata.db`, which is then written back in one go (with a safety copy in `/data/netsave/undo`). **This has not yet run all the way through on a PS4**.
+Version 0.1.6. **Do not use 0.1.4 or 0.1.5**: 0.1.4 opened the live save database directly, and both crashed during backup and restore (the worker thread had too small a stack). 0.1.6 restores saves the way [Apollo Save Tool](https://github.com/bucanero/apollo-ps4) does: the save files are copied back, the restored image is mounted to read its title and icon, and the save list entry is added to `/system_data/savedata/<user>/db/user/savedata.db` by loading it into memory and writing it back in place (with a safety copy in `/data/netsave/undo`). **This has not yet run all the way through on a PS4**.
 
 ![Browse screen](screenshots/01-browse.png)
 *(Rendered by the Linux test build, not a console capture.)*

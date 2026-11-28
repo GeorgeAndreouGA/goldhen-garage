@@ -4,7 +4,7 @@
 # First run ./deps/build-deps.sh once.
 
 TITLE       := PS4 NetSave
-VERSION     := 1.05
+VERSION     := 1.06
 TITLE_ID    := NETS00001
 CONTENT_ID  := IV0000-NETS00001_00-PS4NETSAVE000000
 
@@ -17,7 +17,7 @@ JBC_SRCS    := $(wildcard third_party/libjbc/*.c)
 
 INTDIR      := build/ps4
 OBJS        := $(patsubst src/%.cpp,$(INTDIR)/%.o,$(SRCS)) $(patsubst third_party/libjbc/%.c,$(INTDIR)/jbc_%.o,$(JBC_SRCS)) $(INTDIR)/sqlite3.o
-SQLITEDEFS  := -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_DEPRECATED
+SQLITEDEFS  := -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_DEPRECATED -DSQLITE_TEMP_STORE=3
 
 TARGET      := --target=x86_64-pc-freebsd12-elf
 CXXFLAGS    := $(TARGET) -fPIC -funwind-tables -O2 -Wall -Wno-unused-function -D__PS4__ -D_DEFAULT_SOURCE -D_BSD_SOURCE -isysroot $(TOOLCHAIN) \
