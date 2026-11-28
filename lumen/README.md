@@ -21,11 +21,15 @@ The full source is in `source/`, with Garlic LLM's original README (`README-GARL
 
 ## Install
 
-> **In this repo:** `Lumen-1.00-app.pkg` (41 MB, the app without models) is in this folder. The builds with models inside, `Lumen-1.00.pkg` (2.2 GB) and `Lumen-1.00-full.pkg` (10.5 GB), are too big for GitHub, so use the app-only package and add models as described below.
+> **Download the full package (recommended):** [`Lumen-1.00-full.pkg`](https://huggingface.co/json78347/lumen-ps4/resolve/main/Lumen-1.00-full.pkg) (10.5 GB, every model plus voice) is on Hugging Face at [json78347/lumen-ps4](https://huggingface.co/json78347/lumen-ps4), because it is too big for GitHub. SHA-256 `a10967bf0de84a4b1052abee09c498cb89421de1e325ab11dd6c291a23dde685`.
+> - **Straight on the PS4:** give that link to a URL package installer such as Direct Package Installer. It downloads in the PS4's background download queue.
+> - **From a PC:** download it, copy it to an **exFAT** USB drive (FAT32 can't hold files over 4 GB), and install it as below.
+>
+> `Lumen-1.00-app.pkg` (41 MB, the app without models) is in this folder, for adding models yourself as described below.
 
 1. GoldHEN on the console (Garlic tested firmware 9.00 to 14.00).
 2. Install one of the packages with *Settings → Debug Settings → Game → Package Installer*:
-   - `Lumen-1.00-full.pkg`: every model inside (about 10.5 GB).
+   - [`Lumen-1.00-full.pkg`](https://huggingface.co/json78347/lumen-ps4/resolve/main/Lumen-1.00-full.pkg): every model inside (about 10.5 GB). Start here.
    - `Lumen-1.00.pkg`: only Qwen3.5 2B inside (about 2.2 GB). More models can go in
      `/data/lumen/models/<name>/` over FTP: each model is a folder with `model.idx`, `mtp.idx`, `model.json` and its
      `.bin` files.

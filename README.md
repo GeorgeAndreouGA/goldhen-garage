@@ -12,7 +12,7 @@ Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/
 | [**NetSave**](netsave/) | Finds SMB, FTP, SFTP and NFS shares on your home network, then backs up your game saves to one and restores them. | [`IV0000-NETS00001_00-PS4NETSAVE000000.pkg`](netsave/IV0000-NETS00001_00-PS4NETSAVE000000.pkg) | `NETS00001` |
 | [**Pad Tester**](pad-tester/) | Shows everything a controller reports, live: stick drift and range, trigger travel, every button, touchpad, motion, light bar and rumble. | [`IV0000-PADT00001_00-PADTESTER0000000.pkg`](pad-tester/IV0000-PADT00001_00-PADTESTER0000000.pkg) | `PADT00001` |
 | [**Ambient Frame**](ambient-frame/) | A clock, photo frame and ambient-music screen for when the PS4 is idle: photos from the web or your own, weather, night mode and eight generated soundscapes. | [`AmbientFrame_v1.02.pkg`](ambient-frame/AmbientFrame_v1.02.pkg) | `AMBF00001` |
-| [**Lumen**](lumen/) | Offline AI chat on the console's own GPU, with a choice of Qwen3.5 models (0.8B to 9B), voice chat and a Python runner. A fork of [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm). The PKG is the app alone; its README shows how to add models. | [`Lumen-1.00-app.pkg`](lumen/Lumen-1.00-app.pkg) | `LUMN00001` |
+| [**Lumen**](lumen/) | Offline AI chat on the console's own GPU, with a choice of Qwen3.5 models (0.8B to 9B), voice chat and a Python runner. A fork of [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm). Get the full PKG with every model (10.5 GB) from Hugging Face; the app-only PKG is here. | full: [`Lumen-1.00-full.pkg`](https://huggingface.co/json78347/lumen-ps4/resolve/main/Lumen-1.00-full.pkg) (Hugging Face)<br>app only: [`Lumen-1.00-app.pkg`](lumen/Lumen-1.00-app.pkg) | `LUMN00001` |
 | [**Platter**](platter/) | Checks your drives' health on the console: SMART data, a read-only surface scan and a plain verdict (Healthy, Watch it or Failing). | [`Platter_v1.00.pkg`](platter/Platter_v1.00.pkg) | `PLTR00001` |
 
 ## Screens
@@ -37,7 +37,7 @@ These were rendered by each app's desktop test build, not captured on a console.
 ## Install a PKG
 
 1. Download the app's PKG from [Releases](https://github.com/GeorgeAndreouGA/goldhen-garage/releases). Or open the app's folder above, click the `.pkg` file, then use **Download raw file**.
-2. Copy it to a USB stick (exFAT or FAT32), or send it to the console with GoldHEN's FTP server (port 2121) into `/data/pkg/`.
+2. Copy it to a USB stick (exFAT or FAT32; files over 4 GB such as Lumen's full PKG need exFAT), or send it to the console with GoldHEN's FTP server (port 2121) into `/data/pkg/`.
 3. With GoldHEN running, go to **Settings › Debug Settings › Game › Package Installer** and install it.
 
 Every app uses its own title ID, so they install side by side and don't replace anything.
