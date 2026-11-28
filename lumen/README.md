@@ -21,22 +21,15 @@ The full source is in `source/`, with Garlic LLM's original README (`README-GARL
 
 ## Install
 
-> **Download the full package (recommended):** [`Lumen-1.00-full.pkg`](https://huggingface.co/json78347/lumen-ps4/resolve/main/Lumen-1.00-full.pkg) (10.5 GB, every model plus voice) is on Hugging Face at [json78347/lumen-ps4](https://huggingface.co/json78347/lumen-ps4), because it is too big for GitHub. SHA-256 `a10967bf0de84a4b1052abee09c498cb89421de1e325ab11dd6c291a23dde685`.
-> - **Straight on the PS4:** give that link to a URL package installer such as Direct Package Installer. It downloads in the PS4's background download queue.
-> - **From a PC:** download it, copy it to an **exFAT** USB drive (FAT32 can't hold files over 4 GB), and install it as below.
->
-> `Lumen-1.00-app.pkg` (41 MB, the app without models) is in this folder, for adding models yourself as described below.
+**Download:** [`Lumen-1.00-full.pkg`](https://huggingface.co/json78347/lumen-ps4/resolve/main/Lumen-1.00-full.pkg) (10.5 GB, every model plus voice). It's on Hugging Face at [json78347/lumen-ps4](https://huggingface.co/json78347/lumen-ps4), because it is too big for GitHub. SHA-256 `a10967bf0de84a4b1052abee09c498cb89421de1e325ab11dd6c291a23dde685`.
 
 1. GoldHEN on the console (Garlic tested firmware 9.00 to 14.00).
-2. Install one of the packages with *Settings → Debug Settings → Game → Package Installer*:
-   - [`Lumen-1.00-full.pkg`](https://huggingface.co/json78347/lumen-ps4/resolve/main/Lumen-1.00-full.pkg): every model inside (about 10.5 GB). Start here.
-   - `Lumen-1.00.pkg`: only Qwen3.5 2B inside (about 2.2 GB). More models can go in
-     `/data/lumen/models/<name>/` over FTP: each model is a folder with `model.idx`, `mtp.idx`, `model.json` and its
-     `.bin` files.
-   - `Lumen-1.00-app.pkg`: the app alone (about 40 MB), no models and no voice. Add model folders as below.
+2. Get the PKG onto the console, one of two ways:
+   - **Straight on the PS4:** give the link above to a URL package installer such as Direct Package Installer. It downloads in the PS4's background download queue.
+   - **From a PC:** download it, copy it to an **exFAT** USB drive (FAT32 can't hold files over 4 GB), and install it with *Settings → Debug Settings → Game → Package Installer*.
 3. Open **Lumen**, pick a model with ← → and press ✕.
 
-## Getting models for the app-only package
+## Adding models by hand
 
 Lumen looks for model folders in `/data/lumen/models/<id>/`. Each one holds `model.idx`, `mtp.idx`, `model.json`
 and the `.bin` weights. Copy them over FTP (GoldHEN's FTP server, port 2121). There are two ways to get them:

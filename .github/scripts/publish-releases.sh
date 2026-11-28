@@ -16,6 +16,12 @@ while IFS=$'\t' read -r tag name folder files summary extra; do
     # A file in .github/release-notes/<tag>.md replaces that release's title and notes on every run.
     if [[ -f ".github/release-notes/$tag.md" ]]; then
       gh release edit "$tag" --title "$name" --notes-file ".github/release-notes/$tag.md"
+      # .github/release-notes/<tag>.remove lists files to take off that release, one per line.
+      if [[ -f ".github/release-notes/$tag.remove" ]]; then
+        while read -r gone; do
+          [[ -n "$gone" ]] && { gh release delete-asset "$tag" "$gone" -y 2>/dev/null && echo "      removed $gone" || true; }
+        done < ".github/release-notes/$tag.remove"
+      fi
       echo "notes $tag (updated from .github/release-notes/$tag.md)"
       continue
     fi
