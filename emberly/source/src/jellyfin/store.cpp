@@ -70,6 +70,7 @@ bool parseData(std::string_view text, StoreData& data) {
                 }
                 user.name = json::string(userEntry, "name");
                 user.token = json::string(userEntry, "token");
+                user.gameToken = json::string(userEntry, "gameToken");
                 server.users.push_back(std::move(user));
             }
         }
@@ -117,6 +118,9 @@ std::string serialize(const StoreData& data) {
             addString(doc, userObject, "id", user.id);
             addString(doc, userObject, "name", user.name);
             addString(doc, userObject, "token", user.token);
+            if (!user.gameToken.empty()) {
+                addString(doc, userObject, "gameToken", user.gameToken);
+            }
         }
     }
     std::size_t length = 0;

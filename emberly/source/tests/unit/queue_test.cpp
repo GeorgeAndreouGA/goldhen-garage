@@ -123,3 +123,38 @@ TEST_CASE("an empty set or a start out of range") {
     queue.set(tracks(3), 9, false);
     CHECK(currentId(queue) == "t0");
 }
+
+TEST_CASE("play next and add to queue put tracks after the current one or at the end") {
+    Queue queue(7);
+    queue.set(tracks(3), 1, false);  // t0 [t1] t2
+    std::vector<jellyfin::Item> extra = tracks(2);
+    extra[0].id = "n0";
+    extra[1].id = "n1";
+    queue.insert(extra, true);  // t0 [t1] n0 n1 t2
+    jellyfin::Item last;
+    last.id = "z";
+    queue.insert({last}, false);
+    CHECK(currentId(queue) == "t1");
+    std::vector<std::string> order;
+    for (const auto* item : queue.upcoming(10)) {
+        order.push_back(item->id);
+    }
+    CHECK(order == std::vector<std::string>{"n0", "n1", "t2", "z"});
+    queue.setShuffle(false);  // the order stays
+    CHECK(queue.upcoming(1).front()->id == "n0");
+
+    Queue shuffled(7);
+    shuffled.set(tracks(5), 0, true);
+    const std::string playing = currentId(shuffled);
+    shuffled.insert(extra, true);
+    CHECK(currentId(shuffled) == playing);
+    CHECK(shuffled.upcoming(1).front()->id == "n0");
+    CHECK(shuffled.upcoming(2).back()->id == "n1");
+    shuffled.insert({last}, false);
+    CHECK(shuffled.upcoming(10).back()->id == "z");
+    CHECK(shuffled.items().size() == 8);
+
+    Queue empty;
+    empty.insert(extra, false);
+    CHECK(currentId(empty) == "n0");
+}

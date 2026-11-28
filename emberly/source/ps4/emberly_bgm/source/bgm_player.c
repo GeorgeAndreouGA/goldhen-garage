@@ -151,7 +151,9 @@ static void handle_commands(bgm_player* p) {
                 continue;  // still waiting for the game to start: the press is dropped
             }
             if (p->queue.count == 0) {
-                p->pf->notify("Emberly: nothing to play. Start some music in Emberly, then the game.");
+                p->pf->notify(p->queue.needs_signin
+                                  ? "Emberly: sign out and in again in Emberly to turn on game music."
+                                  : "Emberly: nothing to play. Start some music in Emberly, then the game.");
                 continue;
             }
             switch ((bgm_command)kind) {
@@ -257,7 +259,7 @@ static int open_stream(bgm_player* p, int32_t position_ms) {
     int status = 0;
     p->stream = p->pf->open(url, &status);
     if (p->stream == NULL) {
-        return -1;
+        return status == 401 || status == 403 || status == BGM_STATUS_NO_TRUST ? status : -1;
     }
     p->skipped = 0;
     mp3dec_init(&p->mp3);
@@ -397,7 +399,19 @@ static void decode_main(void* arg) {
         }
         if (p->stream == NULL) {
             const int32_t from = p->decode_index == p->index ? p->start_ms : 0;
-            if (open_stream(p, from) != 0) {
+            const int opened = open_stream(p, from);
+            if (opened == 401 || opened == 403 || opened == BGM_STATUS_NO_TRUST) {
+                // no use trying again: the server refused the plugin's sign-in, or it cannot be checked
+                STORE(p->playing, 0);
+                p->failures = 0;
+                jump_to(p, p->index, heard_ms(p));
+                p->pf->notify(opened == BGM_STATUS_NO_TRUST
+                                  ? "Emberly: the server's certificate cannot be checked. Play some music in Emberly "
+                                    "once, then try again."
+                                  : "Emberly: game music was signed out on the server. Sign in again in Emberly.");
+                continue;
+            }
+            if (opened != 0) {
                 if (++p->failures >= 3) {  // three tries, then the next track; none of them: give up
                     const int next = bgm_next_index(p->decode_index, p->queue.count, p->queue.repeat, 1);
                     if (next < 0 || ++p->skipped >= p->queue.count) {

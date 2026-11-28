@@ -37,8 +37,22 @@ std::string gameMusicStreamUrl(const jellyfin::Session& session, const std::stri
     query.add("static", "false");
     query.add("DeviceId", session.deviceId + "-game");
     // the plugin sends no headers: the token goes in the address (Emby's api_key, Jellyfin's ApiKey)
-    query.add(session.emby ? "api_key" : "ApiKey", session.token);
+    query.add(session.emby ? "api_key" : "ApiKey", session.gameToken);
     return session.baseUrl + "/Audio/" + itemId + "/stream.mp3" + query.str();
+}
+
+std::string gameMusicCaHeader(const std::string& baseUrl) { return "# emberly game music: " + baseUrl + "\n"; }
+
+std::string gameMusicCaText(const std::string& baseUrl, const std::vector<std::string>& serverChain,
+                            const std::string& authorities) {
+    std::string text = gameMusicCaHeader(baseUrl);
+    for (const std::string& pem : serverChain) {
+        text += pem;
+        if (!pem.empty() && pem.back() != '\n') {
+            text += '\n';
+        }
+    }
+    return text + authorities;
 }
 
 std::string gameMusicText(const jellyfin::Session& session, const Queue& queue, const GameMusicSnapshot& snapshot) {
@@ -57,7 +71,7 @@ std::string gameMusicText(const jellyfin::Session& session, const Queue& queue, 
     std::string lines;
     int written = 0;
     for (const jellyfin::Item* track : tracks) {
-        if (!track->localUrl.empty() || track->id.empty() || session.token.empty()) {
+        if (!track->localUrl.empty() || track->id.empty() || session.gameToken.empty()) {
             continue;
         }
         lines += "track " + std::to_string(track->runTimeTicks / 10000) + "\t" + field(track->name) + "\t" +
@@ -65,6 +79,9 @@ std::string gameMusicText(const jellyfin::Session& session, const Queue& queue, 
         ++written;
     }
     text += std::string("playing ") + (snapshot.playing && written > 0 ? "1" : "0") + "\n";
+    if (session.gameToken.empty() && !tracks.empty()) {
+        text += "needs_signin 1\n";  // signed in before game music had its own sign-in
+    }
     return text + lines;
 }
 

@@ -99,6 +99,31 @@ std::vector<const jellyfin::Item*> Queue::fromCurrent(bool wrap, std::size_t max
     return out;
 }
 
+void Queue::insert(std::vector<jellyfin::Item> tracks, bool next) {
+    if (tracks.empty()) {
+        return;
+    }
+    if (items_.empty()) {
+        set(std::move(tracks), 0, false);
+        return;
+    }
+    if (!shuffle_) {
+        // in album order the queue is the items themselves: they go in at their place
+        const std::size_t at = next ? order_[position_] + 1 : items_.size();
+        items_.insert(items_.begin() + static_cast<std::ptrdiff_t>(at), std::make_move_iterator(tracks.begin()),
+                      std::make_move_iterator(tracks.end()));
+        order_.resize(items_.size());
+        std::iota(order_.begin(), order_.end(), std::size_t{0});
+        return;
+    }
+    const std::size_t first = items_.size();
+    items_.insert(items_.end(), std::make_move_iterator(tracks.begin()), std::make_move_iterator(tracks.end()));
+    std::vector<std::size_t> added(items_.size() - first);
+    std::iota(added.begin(), added.end(), first);
+    order_.insert(next ? order_.begin() + static_cast<std::ptrdiff_t>(position_ + 1) : order_.end(), added.begin(),
+                  added.end());
+}
+
 void Queue::setShuffle(bool on) {
     if (order_.empty()) {
         shuffle_ = on;

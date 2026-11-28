@@ -15,6 +15,7 @@
 #include "core/data_dir.hpp"
 #include "core/file_io.hpp"
 #include "core/log.hpp"
+#include "platform/platform.hpp"
 #include "player/game_music.hpp"
 #include "player/profile.hpp"
 #include "ui/application.hpp"
@@ -43,6 +44,18 @@ void MusicPlayer::play(std::vector<jellyfin::Item> tracks, int start, bool shuff
     queue_.set(std::move(tracks), start, shuffle);
     failures_ = 0;
     startCurrent();
+}
+
+void MusicPlayer::enqueue(std::vector<jellyfin::Item> tracks, bool next) {
+    if (tracks.empty()) {
+        return;
+    }
+    if (!active()) {
+        play(std::move(tracks), 0, false);
+        return;
+    }
+    queue_.insert(std::move(tracks), next);
+    ++changes_;
 }
 
 jellyfin::PlaybackState MusicPlayer::playbackState() const {
@@ -360,7 +373,30 @@ void MusicPlayer::handOff() {
         client ? player::gameMusicText(client->session(), queue_, snapshot)
                : player::gameMusicText(jellyfin::Session{}, player::Queue{}, snapshot);  // signed out: nothing
     const std::uint64_t stamp = snapshot.stamp;
-    std::function<void()> write = [file = *path, text, stamp] {
+    // the plugin checks the server's certificate against what Emberly trusts: written once per server
+    const auto caPath = core::dataPath(player::kGameMusicCaFile);
+    std::shared_ptr<const jellyfin::Client> caClient;
+    if (client && caPath && client->session().baseUrl.rfind("https://", 0) == 0 && now.track != nullptr) {
+        caClient = client;
+    }
+    std::function<void()> write = [file = *path, text, stamp, caClient, caFile = caPath.value_or("")] {
+        if (caClient) {
+            const std::string baseUrl = caClient->session().baseUrl;
+            std::string current;
+            core::readSmallFile(caFile, 2 * 1024 * 1024, current);
+            if (current.rfind(player::gameMusicCaHeader(baseUrl), 0) != 0) {
+                const auto chain = caClient->certificateChain();
+                std::string authorities;
+                core::readSmallFile(platform::resourceDir() + "/certs/cacert.pem", 2 * 1024 * 1024, authorities);
+                if (chain.ok()) {
+                    if (core::writeFileAtomic(caFile, player::gameMusicCaText(baseUrl, chain.value(), authorities))) {
+                        ::chmod(caFile.c_str(), 0644);
+                    }
+                } else {
+                    PF_LOG_WARN("game music: no certificate chain: %s", chain.error().message.c_str());
+                }
+            }
+        }
         static std::mutex lock;
         static std::uint64_t written = 0;
         const std::lock_guard<std::mutex> guard(lock);

@@ -707,6 +707,7 @@ void signIn(Shell& shell, const test::FakeJellyfin& server) {
     jellyfin::StoredUser user;
     user.id = "u-demo";
     user.token = "tok-demo";
+    user.gameToken = "tok-game";
     shell.session.useStoredUser(user);
 }
 
@@ -1569,6 +1570,8 @@ TEST_CASE("the music queue is handed to the in-game music plugin as it plays, pa
     CHECK(text.rfind("emberly-game-music 1\n", 0) == 0);
     CHECK(text.find("playing 1") != std::string::npos);
     CHECK(text.find("/Audio/" + tracks[1].id + "/stream.mp3?") != std::string::npos);
+    CHECK(text.find("tok-game") != std::string::npos);  // the plugin's own sign-in
+    CHECK(text.find("tok-demo") == std::string::npos);  // never Emberly's
     CHECK(text.find("/Audio/" + tracks[0].id + "/") == std::string::npos);  // before the current one
     CHECK((std::filesystem::status(file).permissions() & std::filesystem::perms::others_read) !=
           std::filesystem::perms::none);

@@ -219,6 +219,9 @@ void AppSession::signedIn(const jellyfin::AuthResult& auth) {
     jellyfin::StoredUser& user = jellyfin::upsertUser(stored, auth.user.id);
     user.name = auth.user.name;
     user.token = auth.token;
+    if (!auth.gameToken.empty() || user.gameToken.empty()) {
+        user.gameToken = auth.gameToken;
+    }
     data_.lastServerId = serverId_;
     data_.lastUserId = auth.user.id;
     rememberProfile();
@@ -258,6 +261,7 @@ void AppSession::useStoredUser(const jellyfin::StoredUser& user) {
     stopMusic();
     jellyfin::Session session = sessionFor(baseUrl_);
     session.token = user.token;
+    session.gameToken = user.gameToken;
     session.userId = user.id;
     // a saved user chosen: the next start goes there (user ids are per server), for this PS4 account too (another
     // account may have chosen the same user last, so the profile is checked even when the last user is unchanged)
@@ -275,6 +279,7 @@ void AppSession::forgetToken() {
         for (auto& user : stored->users) {
             if (user.id == data_.lastUserId) {
                 user.token.clear();
+                user.gameToken.clear();
             }
         }
     }

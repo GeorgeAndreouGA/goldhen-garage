@@ -50,12 +50,25 @@ notification, and each new track shows its title.
   something new in Emberly, that wins.
 - It does nothing inside Emberly itself.
 
+### Security
+
+- **The server's certificate is checked.** The console's own list of certificate authorities is old, so Emberly
+  hands the plugin what to trust in `/data/Emberly/game-music-ca.pem`: the certificates your server sent (read over
+  a connection Emberly checked itself, or with the certificate you trusted in Emberly), then the same authorities
+  Emberly trusts. The plugin loads them into the console's HTTPS library with every check on, including the host
+  name. If they can't be loaded, it plays nothing over HTTPS rather than connect unchecked.
+- **The plugin has its own sign-in.** When you sign in to Emberly, it also signs in a second device called
+  **Emberly game music**. Only that token goes into `game-music.txt`, never Emberly's own. You can revoke it in your
+  server's dashboard (Devices) without signing Emberly out. The plugin then stops and says so. Signing out of
+  Emberly ends that sign-in too. To get game music back, sign out of Emberly and in again.
+- When the music stops in Emberly, `game-music.txt` is emptied: no tracks and no token.
+- Homebrew on a jailbroken console can read any file, so the token can't be fully hidden. It only reaches that one
+  revocable device.
+
 ### Things to know
 
-- The plugin's HTTPS does not check the server's certificate. The console's certificate list is old and can't be
-  updated, so it would refuse many valid certificates. Emberly itself still checks the certificate.
-- `game-music.txt` holds your server address and access token, readable by other homebrew on the console (the same
-  as Emberly's own saved sign-in).
+- If you signed in to Emberly before this version, there's no game music sign-in yet. The plugin tells you to sign
+  out and in again.
 - USB tracks aren't handed over, because the plugin plays from the server.
 - If a track won't load, the plugin tries 3 times and then skips it. If nothing loads, it stops and says so.
 

@@ -11,6 +11,7 @@ struct StoredUser {
     std::string id;
     std::string name;
     std::string token;  // never a password
+    std::string gameToken;  // the in-game music plugin's own sign-in
 };
 
 struct StoredServer {

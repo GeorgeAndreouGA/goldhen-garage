@@ -108,6 +108,8 @@ int bgm_parse_queue(const char* text, size_t size, bgm_queue* out) {
             out->stamp = to_u64(&value);
         } else if (value_of(&line, "playing", &value)) {
             out->playing = to_u64(&value) != 0;
+        } else if (value_of(&line, "needs_signin", &value)) {
+            out->needs_signin = to_u64(&value) != 0;
         } else if (value_of(&line, "volume", &value)) {
             out->volume = clamp_volume(to_i32(&value, 100));
         } else if (value_of(&line, "position_ms", &value)) {
@@ -429,6 +431,89 @@ void bgm_apply_volume(int16_t* frames, uint32_t count, int volume) {
     for (uint32_t i = 0; i < count * 2; ++i) {
         frames[i] = (int16_t)(((int32_t)frames[i] * gain) >> 16);
     }
+}
+
+// ---- PEM ----
+
+static const char kBegin[] = "-----BEGIN CERTIFICATE-----";
+static const char kEnd[] = "-----END CERTIFICATE-----";
+
+static const char* find_text(const char* at, const char* end, const char* what) {
+    const size_t length = strlen(what);
+    for (; at + length <= end; ++at) {
+        if (memcmp(at, what, length) == 0) {
+            return at;
+        }
+    }
+    return NULL;
+}
+
+int bgm_split_pem(const char* text, size_t size, const char** starts, size_t* lengths, int max) {
+    const char* end = text + size;
+    int count = 0;
+    for (const char* at = text; count < max;) {
+        const char* begin = find_text(at, end, kBegin);
+        if (begin == NULL) {
+            break;
+        }
+        const char* stop = find_text(begin, end, kEnd);
+        if (stop == NULL) {
+            break;
+        }
+        stop += sizeof(kEnd) - 1;
+        if (stop < end && *stop == '\r') {
+            ++stop;
+        }
+        if (stop < end && *stop == '\n') {
+            ++stop;
+        }
+        starts[count] = begin;
+        lengths[count] = (size_t)(stop - begin);
+        ++count;
+        at = stop;
+    }
+    return count;
+}
+
+static int base64_value(char c) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+size_t bgm_pem_to_der(const char* pem, size_t length, uint8_t* out, size_t max) {
+    const char* end = pem + length;
+    const char* body = find_text(pem, end, kBegin);
+    const char* stop = body ? find_text(body, end, kEnd) : NULL;
+    if (body == NULL || stop == NULL) {
+        return 0;
+    }
+    body += sizeof(kBegin) - 1;
+    uint32_t bits = 0;
+    int have = 0;
+    size_t written = 0;
+    for (const char* p = body; p < stop; ++p) {
+        if (*p == '=') {
+            break;
+        }
+        const int v = base64_value(*p);
+        if (v < 0) {
+            continue;  // line breaks
+        }
+        bits = (bits << 6) | (uint32_t)v;
+        have += 6;
+        if (have >= 8) {
+            have -= 8;
+            if (written >= max) {
+                return 0;
+            }
+            out[written++] = (uint8_t)(bits >> have);
+        }
+    }
+    return written;
 }
 
 long bgm_id3_size(const uint8_t* data, size_t size) {

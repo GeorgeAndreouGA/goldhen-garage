@@ -1,7 +1,7 @@
 From 0ba26a8e1c83a8c6195532dea26c7d9e2dba0096 Mon Sep 17 00:00:00 2001
 From: claude <noreply@anthropic.com>
 Date: Fri, 27 Nov 2026 22:26:42 +0000
-Subject: [PATCH 1/5] Port Playfin to Emby 4.x servers
+Subject: [PATCH 1/6] Port Playfin to Emby 4.x servers
 
 Detect Emby from public info, use its /Users/{id} paths and X-Emby headers,
 carry api_key on stream URLs, skip Quick Connect and media segments, add Emby
@@ -859,7 +859,7 @@ index 871c99c..785648d 100644
 From 1a6939f10e67a87cde4c82d7e1361a6a96b12be6 Mon Sep 17 00:00:00 2001
 From: claude <noreply@anthropic.com>
 Date: Fri, 27 Nov 2026 22:47:35 +0000
-Subject: [PATCH 2/5] Rename to Emberly; accept addresses pasted from the web
+Subject: [PATCH 2/6] Rename to Emberly; accept addresses pasted from the web
  app
 
 New title, ids, data folder, icon and in-app name. Server addresses with a
@@ -2256,7 +2256,7 @@ index 6a4b69c..3633b3f 100644
 From d23cab02a804dc58d5c1fffb66c6d63112a40e69 Mon Sep 17 00:00:00 2001
 From: claude <noreply@anthropic.com>
 Date: Fri, 27 Nov 2026 23:17:51 +0000
-Subject: [PATCH 3/5] Ember: Emberly's own look
+Subject: [PATCH 3/6] Ember: Emberly's own look
 
 A warm default theme with film grain, an ember accent with dark text, a light
 focus frame and Commissioner (Greek and Cyrillic). Home leads with a spotlight
@@ -3007,7 +3007,7 @@ index fff4c18..6c29707 100644
 From 82ce985ae15b71a6071d543f76cbd310b939e904 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 27 Nov 2026 23:31:00 +0000
-Subject: [PATCH 4/5] Emby-style default theme, My Media first
+Subject: [PATCH 4/6] Emby-style default theme, My Media first
 
 ---
  resources/i18n/en.json            |  2 +-
@@ -3265,7 +3265,7 @@ index 6c29707..ffb19fa 100644
 From 43ddff0fd7e89db7855fa4da27d531f6f1fdb0c9 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 27 Nov 2026 23:58:42 +0000
-Subject: [PATCH 5/5] In-game music: GoldHEN plugin emberly_bgm and the queue
+Subject: [PATCH 5/6] In-game music: GoldHEN plugin emberly_bgm and the queue
  hand-off; Emby theme references
 
 ---
@@ -8373,6 +8373,1512 @@ index a45608a..64fc998 100644
  TEST_CASE("a track that ends hands over to the next one") {
      test::FakeJellyfin server;
      Shell shell;
+-- 
+2.43.0
+
+
+From 658199ec1d766c1ea7f872bd6690688f2001d22b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 00:41:49 +0000
+Subject: [PATCH 6/6] Game music: own sign-in, checked certificates; play next
+ / add to queue; Emby artist search; 2.4.0
+
+---
+ CMakeLists.txt                      |   2 +-
+ README-EMBERLY.md                   |  11 +++-
+ ps4/emberly_bgm/README.md           |  21 +++++--
+ ps4/emberly_bgm/source/bgm_core.c   |  85 ++++++++++++++++++++++++++++
+ ps4/emberly_bgm/source/bgm_core.h   |   8 +++
+ ps4/emberly_bgm/source/bgm_player.c |  20 ++++++-
+ ps4/emberly_bgm/source/bgm_player.h |   5 +-
+ ps4/emberly_bgm/source/main.c       |  70 +++++++++++++++++++++--
+ ps4/emberly_bgm/test/bgm_test.c     |  51 ++++++++++++++++-
+ resources/i18n/cs.json              |   4 ++
+ resources/i18n/de.json              |   4 ++
+ resources/i18n/en.json              |   4 ++
+ resources/i18n/es.json              |   4 ++
+ resources/i18n/fr.json              |   4 ++
+ resources/i18n/ja.json              |   4 ++
+ resources/i18n/ko.json              |   4 ++
+ resources/i18n/pt.json              |   4 ++
+ resources/i18n/ru.json              |   4 ++
+ resources/i18n/tr.json              |   4 ++
+ resources/i18n/uk.json              |   4 ++
+ resources/i18n/vi.json              |   4 ++
+ resources/i18n/zh-Hans.json         |   4 ++
+ resources/i18n/zh-Hant.json         |   4 ++
+ src/app/shell/connect_screens.cpp   |  19 ++++++-
+ src/app/shell/music_player.cpp      |  38 ++++++++++++-
+ src/app/shell/music_player.hpp      |   2 +
+ src/app/shell/music_screens.cpp     |  30 ++++++++--
+ src/app/shell/session.cpp           |   5 ++
+ src/jellyfin/client.cpp             |  65 +++++++++++++++++++++
+ src/jellyfin/client.hpp             |   9 +++
+ src/jellyfin/models.hpp             |   1 +
+ src/jellyfin/store.cpp              |   4 ++
+ src/jellyfin/store.hpp              |   1 +
+ src/net/http.cpp                    |  45 +++++++++++++++
+ src/net/http.hpp                    |   6 ++
+ src/player/game_music.cpp           |  21 ++++++-
+ src/player/game_music.hpp           |  11 +++-
+ src/player/queue.cpp                |  25 ++++++++
+ src/player/queue.hpp                |   3 +
+ tests/ui/references/media/album.png | Bin 153569 -> 155279 bytes
+ tests/unit/emby_client_test.cpp     |  37 ++++++++++++
+ tests/unit/game_music_test.cpp      |  33 ++++++++++-
+ tests/unit/queue_test.cpp           |  35 ++++++++++++
+ tests/unit/shell_screens_test.cpp   |   3 +
+ 44 files changed, 693 insertions(+), 29 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 67af4cd..9c9a695 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -8,7 +8,7 @@ if(PLATFORM_PS4 AND NOT CMAKE_TOOLCHAIN_FILE)
+     set(CMAKE_TOOLCHAIN_FILE "$ENV{OPENORBIS}/cmake/ps4.cmake" CACHE FILEPATH "")
+ endif()
+ 
+-project(Playfin VERSION 2.3.1 LANGUAGES C CXX)
++project(Playfin VERSION 2.4.0 LANGUAGES C CXX)
+ 
+ set(CMAKE_CXX_STANDARD 17)
+ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+diff --git a/README-EMBERLY.md b/README-EMBERLY.md
+index 4a535a8..1fe8e5c 100644
+--- a/README-EMBERLY.md
++++ b/README-EMBERLY.md
+@@ -1,6 +1,6 @@
+ # Emberly (PS4 client for Emby)
+ 
+-Emberly is a fork of [Playfin](https://github.com/LowganDev/PlayfinPS4) 2.3.1, a native GoldHEN client for Jellyfin (GPL-3.0). It has been ported so it also talks to **Emby 4.x** servers. Jellyfin servers still work.
++Emberly 2.4.0 is a fork of [Playfin](https://github.com/LowganDev/PlayfinPS4) 2.3.1, a native GoldHEN client for Jellyfin (GPL-3.0). It has been ported so it also talks to **Emby 4.x** servers. Jellyfin servers still work.
+ 
+ The fork keeps all of Playfin's features: movies, TV, and music with a queue that keeps playing while you browse; search; direct play of H.264, HEVC, VP9 and AV1 up to 1080p, with a server transcode as the fallback; resume and played status; subtitles and audio tracks; and downloads.
+ 
+@@ -44,7 +44,14 @@ To install it, copy `emberly_bgm.prx` to `/data/GoldHEN/plugins/` and add this t
+ /data/GoldHEN/plugins/emberly_bgm.prx
+ ```
+ 
+-Details, limits and how it works are in `ps4/emberly_bgm/README.md` in the source.
++The plugin checks your server's HTTPS certificate and uses a sign-in of its own, which shows up in Emby's
++dashboard under Devices as **Emberly game music**. You can revoke it there without signing Emberly out. Details,
++limits and how it works are in `ps4/emberly_bgm/README.md` in the source.
++
++## Music extras
++
++- **Play next** and **Add to queue** on albums and playlists, and Play next on a single track (the Options button).
++- Search finds artists on Emby too (Emby keeps them out of its item search, so Emberly also asks `/Artists`).
+ 
+ ## Install on the PS4
+ 
+diff --git a/ps4/emberly_bgm/README.md b/ps4/emberly_bgm/README.md
+index d07fb25..bbf4d44 100644
+--- a/ps4/emberly_bgm/README.md
++++ b/ps4/emberly_bgm/README.md
+@@ -50,12 +50,25 @@ notification, and each new track shows its title.
+   something new in Emberly, that wins.
+ - It does nothing inside Emberly itself.
+ 
++### Security
++
++- **The server's certificate is checked.** The console's own list of certificate authorities is old, so Emberly
++  hands the plugin what to trust in `/data/Emberly/game-music-ca.pem`: the certificates your server sent (read over
++  a connection Emberly checked itself, or with the certificate you trusted in Emberly), then the same authorities
++  Emberly trusts. The plugin loads them into the console's HTTPS library with every check on, including the host
++  name. If they can't be loaded, it plays nothing over HTTPS rather than connect unchecked.
++- **The plugin has its own sign-in.** When you sign in to Emberly, it also signs in a second device called
++  **Emberly game music**. Only that token goes into `game-music.txt`, never Emberly's own. You can revoke it in your
++  server's dashboard (Devices) without signing Emberly out. The plugin then stops and says so. Signing out of
++  Emberly ends that sign-in too. To get game music back, sign out of Emberly and in again.
++- When the music stops in Emberly, `game-music.txt` is emptied: no tracks and no token.
++- Homebrew on a jailbroken console can read any file, so the token can't be fully hidden. It only reaches that one
++  revocable device.
++
+ ### Things to know
+ 
+-- The plugin's HTTPS does not check the server's certificate. The console's certificate list is old and can't be
+-  updated, so it would refuse many valid certificates. Emberly itself still checks the certificate.
+-- `game-music.txt` holds your server address and access token, readable by other homebrew on the console (the same
+-  as Emberly's own saved sign-in).
++- If you signed in to Emberly before this version, there's no game music sign-in yet. The plugin tells you to sign
++  out and in again.
+ - USB tracks aren't handed over, because the plugin plays from the server.
+ - If a track won't load, the plugin tries 3 times and then skips it. If nothing loads, it stops and says so.
+ 
+diff --git a/ps4/emberly_bgm/source/bgm_core.c b/ps4/emberly_bgm/source/bgm_core.c
+index 6863f57..16e7887 100644
+--- a/ps4/emberly_bgm/source/bgm_core.c
++++ b/ps4/emberly_bgm/source/bgm_core.c
+@@ -108,6 +108,8 @@ int bgm_parse_queue(const char* text, size_t size, bgm_queue* out) {
+             out->stamp = to_u64(&value);
+         } else if (value_of(&line, "playing", &value)) {
+             out->playing = to_u64(&value) != 0;
++        } else if (value_of(&line, "needs_signin", &value)) {
++            out->needs_signin = to_u64(&value) != 0;
+         } else if (value_of(&line, "volume", &value)) {
+             out->volume = clamp_volume(to_i32(&value, 100));
+         } else if (value_of(&line, "position_ms", &value)) {
+@@ -431,6 +433,89 @@ void bgm_apply_volume(int16_t* frames, uint32_t count, int volume) {
+     }
+ }
+ 
++// ---- PEM ----
++
++static const char kBegin[] = "-----BEGIN CERTIFICATE-----";
++static const char kEnd[] = "-----END CERTIFICATE-----";
++
++static const char* find_text(const char* at, const char* end, const char* what) {
++    const size_t length = strlen(what);
++    for (; at + length <= end; ++at) {
++        if (memcmp(at, what, length) == 0) {
++            return at;
++        }
++    }
++    return NULL;
++}
++
++int bgm_split_pem(const char* text, size_t size, const char** starts, size_t* lengths, int max) {
++    const char* end = text + size;
++    int count = 0;
++    for (const char* at = text; count < max;) {
++        const char* begin = find_text(at, end, kBegin);
++        if (begin == NULL) {
++            break;
++        }
++        const char* stop = find_text(begin, end, kEnd);
++        if (stop == NULL) {
++            break;
++        }
++        stop += sizeof(kEnd) - 1;
++        if (stop < end && *stop == '\r') {
++            ++stop;
++        }
++        if (stop < end && *stop == '\n') {
++            ++stop;
++        }
++        starts[count] = begin;
++        lengths[count] = (size_t)(stop - begin);
++        ++count;
++        at = stop;
++    }
++    return count;
++}
++
++static int base64_value(char c) {
++    if (c >= 'A' && c <= 'Z') return c - 'A';
++    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
++    if (c >= '0' && c <= '9') return c - '0' + 52;
++    if (c == '+') return 62;
++    if (c == '/') return 63;
++    return -1;
++}
++
++size_t bgm_pem_to_der(const char* pem, size_t length, uint8_t* out, size_t max) {
++    const char* end = pem + length;
++    const char* body = find_text(pem, end, kBegin);
++    const char* stop = body ? find_text(body, end, kEnd) : NULL;
++    if (body == NULL || stop == NULL) {
++        return 0;
++    }
++    body += sizeof(kBegin) - 1;
++    uint32_t bits = 0;
++    int have = 0;
++    size_t written = 0;
++    for (const char* p = body; p < stop; ++p) {
++        if (*p == '=') {
++            break;
++        }
++        const int v = base64_value(*p);
++        if (v < 0) {
++            continue;  // line breaks
++        }
++        bits = (bits << 6) | (uint32_t)v;
++        have += 6;
++        if (have >= 8) {
++            have -= 8;
++            if (written >= max) {
++                return 0;
++            }
++            out[written++] = (uint8_t)(bits >> have);
++        }
++    }
++    return written;
++}
++
+ long bgm_id3_size(const uint8_t* data, size_t size) {
+     if (size < 3) {
+         return -1;
+diff --git a/ps4/emberly_bgm/source/bgm_core.h b/ps4/emberly_bgm/source/bgm_core.h
+index 8bea299..c113968 100644
+--- a/ps4/emberly_bgm/source/bgm_core.h
++++ b/ps4/emberly_bgm/source/bgm_core.h
+@@ -31,6 +31,7 @@ typedef struct {
+     int volume;      // 0..100
+     bgm_repeat repeat;
+     int32_t position_ms;  // into the first track
++    int needs_signin;  // Emberly has no sign-in for game music (signed in before it had one)
+     int count;
+     bgm_track* tracks;  // in play order, the current one first (count entries, the caller frees)
+ } bgm_queue;
+@@ -124,6 +125,13 @@ uint32_t bgm_resample(bgm_resampler* rs, const int16_t* in, uint32_t frames, int
+ // Scales stereo frames by volume 0..100 (100: as they are).
+ void bgm_apply_volume(int16_t* frames, uint32_t count, int volume);
+ 
++// ---- the certificates Emberly hands over (/data/Emberly/game-music-ca.pem) ----
++
++// The PEM certificates in text: each one's start and length (its BEGIN and END lines included), at most max.
++int bgm_split_pem(const char* text, size_t size, const char** starts, size_t* lengths, int max);
++// One PEM certificate as DER bytes; 0 when it is not one or does not fit.
++size_t bgm_pem_to_der(const char* pem, size_t length, uint8_t* out, size_t max);
++
+ // Skips an ID3v2 tag at the start of a stream: the bytes it takes (0 without one, -1 when more bytes are needed).
+ long bgm_id3_size(const uint8_t* data, size_t size);
+ 
+diff --git a/ps4/emberly_bgm/source/bgm_player.c b/ps4/emberly_bgm/source/bgm_player.c
+index 631265e..85661e1 100644
+--- a/ps4/emberly_bgm/source/bgm_player.c
++++ b/ps4/emberly_bgm/source/bgm_player.c
+@@ -151,7 +151,9 @@ static void handle_commands(bgm_player* p) {
+                 continue;  // still waiting for the game to start: the press is dropped
+             }
+             if (p->queue.count == 0) {
+-                p->pf->notify("Emberly: nothing to play. Start some music in Emberly, then the game.");
++                p->pf->notify(p->queue.needs_signin
++                                  ? "Emberly: sign out and in again in Emberly to turn on game music."
++                                  : "Emberly: nothing to play. Start some music in Emberly, then the game.");
+                 continue;
+             }
+             switch ((bgm_command)kind) {
+@@ -257,7 +259,7 @@ static int open_stream(bgm_player* p, int32_t position_ms) {
+     int status = 0;
+     p->stream = p->pf->open(url, &status);
+     if (p->stream == NULL) {
+-        return -1;
++        return status == 401 || status == 403 || status == BGM_STATUS_NO_TRUST ? status : -1;
+     }
+     p->skipped = 0;
+     mp3dec_init(&p->mp3);
+@@ -397,7 +399,19 @@ static void decode_main(void* arg) {
+         }
+         if (p->stream == NULL) {
+             const int32_t from = p->decode_index == p->index ? p->start_ms : 0;
+-            if (open_stream(p, from) != 0) {
++            const int opened = open_stream(p, from);
++            if (opened == 401 || opened == 403 || opened == BGM_STATUS_NO_TRUST) {
++                // no use trying again: the server refused the plugin's sign-in, or it cannot be checked
++                STORE(p->playing, 0);
++                p->failures = 0;
++                jump_to(p, p->index, heard_ms(p));
++                p->pf->notify(opened == BGM_STATUS_NO_TRUST
++                                  ? "Emberly: the server's certificate cannot be checked. Play some music in Emberly "
++                                    "once, then try again."
++                                  : "Emberly: game music was signed out on the server. Sign in again in Emberly.");
++                continue;
++            }
++            if (opened != 0) {
+                 if (++p->failures >= 3) {  // three tries, then the next track; none of them: give up
+                     const int next = bgm_next_index(p->decode_index, p->queue.count, p->queue.repeat, 1);
+                     if (next < 0 || ++p->skipped >= p->queue.count) {
+diff --git a/ps4/emberly_bgm/source/bgm_player.h b/ps4/emberly_bgm/source/bgm_player.h
+index 3460261..fdaee4d 100644
+--- a/ps4/emberly_bgm/source/bgm_player.h
++++ b/ps4/emberly_bgm/source/bgm_player.h
+@@ -10,8 +10,11 @@
+ extern "C" {
+ #endif
+ 
++#define BGM_STATUS_NO_TRUST (-2)
++
+ typedef struct {
+-    // A stream: NULL when it cannot be opened (*status: the HTTP status, or 0 without an answer).
++    // A stream: NULL when it cannot be opened (*status: the HTTP status, 0 without an answer, BGM_STATUS_NO_TRUST
++    // when the server's certificate cannot be checked).
+     void* (*open)(const char* url, int* status);
+     int (*read)(void* stream, void* buf, int size);  // bytes, 0 at the end, < 0 on an error
+     void (*close)(void* stream);
+diff --git a/ps4/emberly_bgm/source/main.c b/ps4/emberly_bgm/source/main.c
+index 653658c..7f48798 100644
+--- a/ps4/emberly_bgm/source/main.c
++++ b/ps4/emberly_bgm/source/main.c
+@@ -28,6 +28,8 @@ attr_public uint32_t g_pluginVersion = 0x00000100;  // 1.00
+ 
+ #define QUEUE_PATH "/data/Emberly/game-music.txt"
+ #define STATE_PATH "/data/Emberly/game-music-state.txt"
++#define CA_PATH "/data/Emberly/game-music-ca.pem"
++#define MAX_CERTS 400
+ #define EMBERLY_TITLE "EMBR00001"
+ #define START_DELAY_MS 8000  // the game starts its own audio and network first
+ #define PAD_DATA_SIZE 0x78   // ScePadData; buttons are its first 32 bits
+@@ -49,7 +51,7 @@ static int (*p_sceHttpDeleteRequest)(int);
+ static int (*p_sceHttpSendRequest)(int, const void*, size_t);
+ static int (*p_sceHttpGetStatusCode)(int, int*);
+ static int (*p_sceHttpReadData)(int, void*, unsigned int);
+-static int (*p_sceHttpsDisableOption)(int, unsigned int);
++static int (*p_sceHttpsLoadCert)(int, int, const void**, const void*, const void*);
+ static int (*p_sceHttpSetConnectTimeOut)(int, unsigned int);
+ static int (*p_sceHttpSetRecvTimeOut)(int, unsigned int);
+ static int (*p_sceHttpAddRequestHeader)(int, const char*, const char*, unsigned int);
+@@ -94,7 +96,7 @@ static int find_all(void) {
+     bad |= find("libSceHttp.sprx", "sceHttpSendRequest", &p_sceHttpSendRequest);
+     bad |= find("libSceHttp.sprx", "sceHttpGetStatusCode", &p_sceHttpGetStatusCode);
+     bad |= find("libSceHttp.sprx", "sceHttpReadData", &p_sceHttpReadData);
+-    bad |= find("libSceHttp.sprx", "sceHttpsDisableOption", &p_sceHttpsDisableOption);
++    bad |= find("libSceHttp.sprx", "sceHttpsLoadCert", &p_sceHttpsLoadCert);
+     bad |= find("libSceHttp.sprx", "sceHttpSetConnectTimeOut", &p_sceHttpSetConnectTimeOut);
+     bad |= find("libSceHttp.sprx", "sceHttpSetRecvTimeOut", &p_sceHttpSetRecvTimeOut);
+     bad |= find("libSceHttp.sprx", "sceHttpAddRequestHeader", &p_sceHttpAddRequestHeader);
+@@ -108,6 +110,59 @@ static int find_all(void) {
+ // ---- HTTP ----
+ 
+ static int http_ctx = -1;
++static int trust_loaded = 0;  // the certificates Emberly handed over are in the HTTP library
++
++static char* c_read_file(const char* path, long* size);
++
++typedef struct {
++    const void* ptr;
++    size_t size;
++} ssl_data;  // SceSslData
++
++// The server's own certificates and the authorities Emberly trusts (game-music-ca.pem): HTTPS checks the server
++// against them, with the console's checks all on (its own list is too old for today's certificates).
++static void load_trust(void) {
++    long size = 0;
++    char* text = c_read_file(CA_PATH, &size);
++    if (text == NULL) {
++        bgm_log("no %s", CA_PATH);
++        return;
++    }
++    const char** starts = (const char**)calloc(MAX_CERTS, sizeof(char*));
++    size_t* lengths = (size_t*)calloc(MAX_CERTS, sizeof(size_t));
++    ssl_data* data = (ssl_data*)calloc(MAX_CERTS, sizeof(ssl_data));
++    const void** list = (const void**)calloc(MAX_CERTS, sizeof(void*));
++    uint8_t* der = (uint8_t*)malloc((size_t)size);
++    if (starts && lengths && data && list && der) {
++        const int count = bgm_split_pem(text, (size_t)size, starts, lengths, MAX_CERTS);
++        for (int i = 0; i < count; ++i) {
++            data[i].ptr = starts[i];
++            data[i].size = lengths[i];
++            list[i] = &data[i];
++        }
++        int ret = count > 0 ? p_sceHttpsLoadCert(http_ctx, count, list, NULL, NULL) : -1;
++        if (ret < 0 && count > 0) {
++            // the same certificates as DER, in case this firmware wants them so
++            size_t used = 0;
++            for (int i = 0; i < count; ++i) {
++                const size_t n = bgm_pem_to_der(starts[i], lengths[i], der + used, (size_t)size - used);
++                data[i].ptr = der + used;
++                data[i].size = n;
++                used += n;
++            }
++            ret = p_sceHttpsLoadCert(http_ctx, count, list, NULL, NULL);
++        }
++        bgm_log("%d certificates: %x", count, ret);
++        trust_loaded = ret >= 0;
++    }
++    // the HTTP library keeps its own copy once loaded
++    free(starts);
++    free(lengths);
++    free(data);
++    free(list);
++    free(der);
++    free(text);
++}
+ 
+ static int http_ready(void) {
+     if (http_ctx >= 0) {
+@@ -126,6 +181,7 @@ static int http_ready(void) {
+         http_ctx = -1;
+         return -1;
+     }
++    load_trust();
+     return 0;
+ }
+ 
+@@ -145,6 +201,10 @@ static void* c_open(const char* url, int* status) {
+     if (http_ready() != 0) {
+         return NULL;
+     }
++    if (strncmp(url, "https://", 8) == 0 && !trust_loaded) {
++        *status = BGM_STATUS_NO_TRUST;  // never a connection that is not checked
++        return NULL;
++    }
+     http_stream* s = (http_stream*)malloc(sizeof(http_stream));
+     if (s == NULL) {
+         return NULL;
+@@ -155,9 +215,6 @@ static void* c_open(const char* url, int* status) {
+         http_free(s);
+         return NULL;
+     }
+-    // the console's certificate list is old and cannot be updated: a valid Let's Encrypt or self-signed
+-    // certificate of a home server would fail it (Emberly itself checks the server's certificate)
+-    p_sceHttpsDisableOption(s->tmpl, 0x01 | 0x04 | 0x08 | 0x10 | 0x20);
+     p_sceHttpSetConnectTimeOut(s->tmpl, 10 * 1000 * 1000);
+     p_sceHttpSetRecvTimeOut(s->tmpl, 15 * 1000 * 1000);
+     s->conn = p_sceHttpCreateConnectionWithURL(s->tmpl, url, 1);
+@@ -173,7 +230,8 @@ static void* c_open(const char* url, int* status) {
+     int code = 0;
+     if (sent < 0 || p_sceHttpGetStatusCode(s->req, &code) < 0 || (code != 200 && code != 206)) {
+         bgm_log("send %x status %d", sent, code);
+-        *status = code;
++        // a failed certificate check (0x8095F0xx: the HTTPS errors) is reported as such
++        *status = sent < 0 && ((unsigned)sent & 0xFFFFFF00u) == 0x8095F000u ? BGM_STATUS_NO_TRUST : code;
+         http_free(s);
+         return NULL;
+     }
+diff --git a/ps4/emberly_bgm/test/bgm_test.c b/ps4/emberly_bgm/test/bgm_test.c
+index 57f1746..452815f 100644
+--- a/ps4/emberly_bgm/test/bgm_test.c
++++ b/ps4/emberly_bgm/test/bgm_test.c
+@@ -203,6 +203,27 @@ static void test_resample(void) {
+     CHECK(bgm_id3_size(mp3, 4) == 0);
+ }
+ 
++static void test_pem(void) {
++    const char* text =
++        "# emberly game music: https://h\n"
++        "-----BEGIN CERTIFICATE-----\nTWFu\nTWE=\n-----END CERTIFICATE-----\n"
++        "junk\r\n"
++        "-----BEGIN CERTIFICATE-----\r\nAAEC\r\n-----END CERTIFICATE-----\r\n"
++        "-----BEGIN CERTIFICATE-----\nunfinished\n";
++    const char* starts[4];
++    size_t lengths[4];
++    CHECK(bgm_split_pem(text, strlen(text), starts, lengths, 4) == 2);
++    CHECK(strncmp(starts[0], "-----BEGIN", 10) == 0);
++    CHECK(starts[0][lengths[0] - 1] == '\n');
++    uint8_t der[16];
++    CHECK(bgm_pem_to_der(starts[0], lengths[0], der, sizeof(der)) == 5);
++    CHECK(memcmp(der, "ManMa", 5) == 0);
++    CHECK(bgm_pem_to_der(starts[1], lengths[1], der, sizeof(der)) == 3);
++    CHECK(der[0] == 0 && der[1] == 1 && der[2] == 2);
++    CHECK(bgm_pem_to_der(starts[0], lengths[0], der, 2) == 0);  // does not fit
++    CHECK(bgm_split_pem(text, strlen(text), starts, lengths, 1) == 1);
++}
++
+ // ---- the player over files ----
+ 
+ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+@@ -213,6 +234,7 @@ static int notices = 0;
+ static char opened[8][512];
+ static int opens = 0;
+ static int fail_opens = 0;  // the next ones fail (no server)
++static int fail_status = 0;  // their status
+ 
+ static void* f_open(const char* url, int* status) {
+     pthread_mutex_lock(&lock);
+@@ -226,7 +248,7 @@ static void* f_open(const char* url, int* status) {
+     }
+     pthread_mutex_unlock(&lock);
+     if (fail || strncmp(url, "file://", 7) != 0) {
+-        *status = 0;
++        *status = fail ? fail_status : 0;
+         return NULL;
+     }
+     char path[512];
+@@ -456,6 +478,32 @@ static void test_player(const char* dir) {
+     bgm_player_stop(p);
+     fail_opens = 0;
+ 
++    // the server refuses the plugin's sign-in (revoked): it stops at once and says why
++    for (int round = 0; round < 2; ++round) {
++        unlink(state_path);
++        opens = 0;
++        fail_opens = 1000;
++        fail_status = round == 0 ? 401 : BGM_STATUS_NO_TRUST;
++        p = bgm_player_start(&files, queue_path, state_path, 10);
++        WAIT_FOR((bgm_player_status(p, &st), st.loaded && !st.playing && opens >= 1), 5000);
++        usleep(300000);
++        CHECK(!st.playing);
++        CHECK(opens == 1);
++        CHECK(strstr(last_notice, round == 0 ? "signed out" : "certificate") != NULL);
++        bgm_player_stop(p);
++    }
++    fail_opens = 0;
++    fail_status = 0;
++
++    // signed in before game music had its own sign-in: the chord says what to do
++    f_write_file(queue_path, "emberly-game-music 1\nstamp 9\nplaying 0\nneeds_signin 1\n");
++    p = bgm_player_start(&files, queue_path, state_path, 10);
++    WAIT_FOR((bgm_player_status(p, &st), st.loaded), 2000);
++    bgm_player_command(p, BGM_CMD_TOGGLE);
++    WAIT_FOR(strstr(last_notice, "sign out and in") != NULL, 2000);
++    CHECK(strstr(last_notice, "sign out and in") != NULL);
++    bgm_player_stop(p);
++
+     // no queue file: the chord says so
+     unlink(queue_path);
+     p = bgm_player_start(&files, queue_path, state_path, 10);
+@@ -473,6 +521,7 @@ int main(int argc, char** argv) {
+     test_chord();
+     test_ring();
+     test_resample();
++    test_pem();
+     if (argc > 1) {
+         test_player(argv[1]);
+     }
+diff --git a/resources/i18n/cs.json b/resources/i18n/cs.json
+index aa2798b..1ca2a76 100644
+--- a/resources/i18n/cs.json
++++ b/resources/i18n/cs.json
+@@ -146,6 +146,10 @@
+   "music.artist": "Interpret",
+   "music.play": "Přehrát",
+   "music.shuffle": "Náhodně",
++  "music.play_next": "Přehrát jako další",
++  "music.add_to_queue": "Přidat do fronty",
++  "music.queued_next": "Přehraje se jako další",
++  "music.queued": "Přidáno do fronty",
+   "music.play_all": "Přehrát vše",
+   "music.disc": "Disk {0}",
+   "music.track_count.one": "{0} skladba",
+diff --git a/resources/i18n/de.json b/resources/i18n/de.json
+index 348acc9..d7b28a8 100644
+--- a/resources/i18n/de.json
++++ b/resources/i18n/de.json
+@@ -145,6 +145,10 @@
+   "music.artist": "Künstler",
+   "music.play": "Abspielen",
+   "music.shuffle": "Zufällig",
++  "music.play_next": "Als Nächstes",
++  "music.add_to_queue": "Zur Warteschlange",
++  "music.queued_next": "Wird als Nächstes gespielt",
++  "music.queued": "Zur Warteschlange hinzugefügt",
+   "music.play_all": "Alle abspielen",
+   "music.disc": "CD {0}",
+   "music.track_count.one": "{0} Titel",
+diff --git a/resources/i18n/en.json b/resources/i18n/en.json
+index eb09983..a661cae 100644
+--- a/resources/i18n/en.json
++++ b/resources/i18n/en.json
+@@ -145,6 +145,10 @@
+   "music.artist": "Artist",
+   "music.play": "Play",
+   "music.shuffle": "Shuffle",
++  "music.play_next": "Play next",
++  "music.add_to_queue": "Add to queue",
++  "music.queued_next": "Plays next",
++  "music.queued": "Added to the queue",
+   "music.play_all": "Play all",
+   "music.disc": "Disc {0}",
+   "music.track_count.one": "{0} track",
+diff --git a/resources/i18n/es.json b/resources/i18n/es.json
+index 1d7fa24..796ba8c 100644
+--- a/resources/i18n/es.json
++++ b/resources/i18n/es.json
+@@ -145,6 +145,10 @@
+   "music.artist": "Artista",
+   "music.play": "Reproducir",
+   "music.shuffle": "Aleatorio",
++  "music.play_next": "Reproducir a continuación",
++  "music.add_to_queue": "Añadir a la cola",
++  "music.queued_next": "Sonará a continuación",
++  "music.queued": "Añadido a la cola",
+   "music.play_all": "Reproducir todo",
+   "music.disc": "Disco {0}",
+   "music.track_count.one": "{0} canción",
+diff --git a/resources/i18n/fr.json b/resources/i18n/fr.json
+index 587e993..bf92714 100644
+--- a/resources/i18n/fr.json
++++ b/resources/i18n/fr.json
+@@ -145,6 +145,10 @@
+   "music.artist": "Artiste",
+   "music.play": "Lire",
+   "music.shuffle": "Aléatoire",
++  "music.play_next": "Lire ensuite",
++  "music.add_to_queue": "Ajouter à la file",
++  "music.queued_next": "Sera lu ensuite",
++  "music.queued": "Ajouté à la file d'attente",
+   "music.play_all": "Lire tout",
+   "music.disc": "Disque {0}",
+   "music.track_count.one": "{0} titre",
+diff --git a/resources/i18n/ja.json b/resources/i18n/ja.json
+index db0e8a4..2a0b0db 100644
+--- a/resources/i18n/ja.json
++++ b/resources/i18n/ja.json
+@@ -145,6 +145,10 @@
+   "music.artist": "アーティスト",
+   "music.play": "再生",
+   "music.shuffle": "シャッフル",
++  "music.play_next": "次に再生",
++  "music.add_to_queue": "キューに追加",
++  "music.queued_next": "次に再生します",
++  "music.queued": "キューに追加しました",
+   "music.play_all": "すべて再生",
+   "music.disc": "ディスク {0}",
+   "music.track_count.one": "{0} 曲",
+diff --git a/resources/i18n/ko.json b/resources/i18n/ko.json
+index 84c61b0..ebb0b03 100644
+--- a/resources/i18n/ko.json
++++ b/resources/i18n/ko.json
+@@ -145,6 +145,10 @@
+   "music.artist": "아티스트",
+   "music.play": "재생",
+   "music.shuffle": "셔플",
++  "music.play_next": "다음에 재생",
++  "music.add_to_queue": "대기열에 추가",
++  "music.queued_next": "다음에 재생됩니다",
++  "music.queued": "대기열에 추가했습니다",
+   "music.play_all": "모두 재생",
+   "music.disc": "디스크 {0}",
+   "music.track_count.one": "{0}곡",
+diff --git a/resources/i18n/pt.json b/resources/i18n/pt.json
+index b3da080..188a804 100644
+--- a/resources/i18n/pt.json
++++ b/resources/i18n/pt.json
+@@ -145,6 +145,10 @@
+   "music.artist": "Artista",
+   "music.play": "Reproduzir",
+   "music.shuffle": "Aleatório",
++  "music.play_next": "Tocar a seguir",
++  "music.add_to_queue": "Adicionar à fila",
++  "music.queued_next": "Toca a seguir",
++  "music.queued": "Adicionado à fila",
+   "music.play_all": "Reproduzir tudo",
+   "music.disc": "Disco {0}",
+   "music.track_count.one": "{0} faixa",
+diff --git a/resources/i18n/ru.json b/resources/i18n/ru.json
+index ccda0b8..b20e38c 100644
+--- a/resources/i18n/ru.json
++++ b/resources/i18n/ru.json
+@@ -147,6 +147,10 @@
+   "music.artist": "Исполнитель",
+   "music.play": "Слушать",
+   "music.shuffle": "Вперемешку",
++  "music.play_next": "Воспроизвести следующим",
++  "music.add_to_queue": "Добавить в очередь",
++  "music.queued_next": "Будет следующим",
++  "music.queued": "Добавлено в очередь",
+   "music.play_all": "Слушать всё",
+   "music.disc": "Диск {0}",
+   "music.track_count.one": "{0} трек",
+diff --git a/resources/i18n/tr.json b/resources/i18n/tr.json
+index 2816d7f..721cf5f 100644
+--- a/resources/i18n/tr.json
++++ b/resources/i18n/tr.json
+@@ -145,6 +145,10 @@
+   "music.artist": "Sanatçı",
+   "music.play": "Oynat",
+   "music.shuffle": "Karışık",
++  "music.play_next": "Sonra çal",
++  "music.add_to_queue": "Sıraya ekle",
++  "music.queued_next": "Sonra çalacak",
++  "music.queued": "Sıraya eklendi",
+   "music.play_all": "Tümünü oynat",
+   "music.disc": "Disk {0}",
+   "music.track_count.one": "{0} parça",
+diff --git a/resources/i18n/uk.json b/resources/i18n/uk.json
+index f21d8ba..7e8b1e7 100644
+--- a/resources/i18n/uk.json
++++ b/resources/i18n/uk.json
+@@ -147,6 +147,10 @@
+   "music.artist": "Виконавець",
+   "music.play": "Слухати",
+   "music.shuffle": "Вперемішку",
++  "music.play_next": "Відтворити наступним",
++  "music.add_to_queue": "Додати до черги",
++  "music.queued_next": "Буде наступним",
++  "music.queued": "Додано до черги",
+   "music.play_all": "Слухати все",
+   "music.disc": "Диск {0}",
+   "music.track_count.one": "{0} трек",
+diff --git a/resources/i18n/vi.json b/resources/i18n/vi.json
+index bce2f2d..110d17c 100644
+--- a/resources/i18n/vi.json
++++ b/resources/i18n/vi.json
+@@ -145,6 +145,10 @@
+   "music.artist": "Nghệ sĩ",
+   "music.play": "Phát",
+   "music.shuffle": "Trộn bài",
++  "music.play_next": "Phát tiếp theo",
++  "music.add_to_queue": "Thêm vào hàng đợi",
++  "music.queued_next": "Sẽ phát tiếp theo",
++  "music.queued": "Đã thêm vào hàng đợi",
+   "music.play_all": "Phát tất cả",
+   "music.disc": "Đĩa {0}",
+   "music.track_count.one": "{0} bài",
+diff --git a/resources/i18n/zh-Hans.json b/resources/i18n/zh-Hans.json
+index 95272be..9fd8267 100644
+--- a/resources/i18n/zh-Hans.json
++++ b/resources/i18n/zh-Hans.json
+@@ -145,6 +145,10 @@
+   "music.artist": "艺人",
+   "music.play": "播放",
+   "music.shuffle": "随机播放",
++  "music.play_next": "下一首播放",
++  "music.add_to_queue": "添加到队列",
++  "music.queued_next": "将在下一首播放",
++  "music.queued": "已添加到队列",
+   "music.play_all": "全部播放",
+   "music.disc": "碟 {0}",
+   "music.track_count.one": "{0} 首",
+diff --git a/resources/i18n/zh-Hant.json b/resources/i18n/zh-Hant.json
+index 7fad6bc..87004a8 100644
+--- a/resources/i18n/zh-Hant.json
++++ b/resources/i18n/zh-Hant.json
+@@ -145,6 +145,10 @@
+   "music.artist": "藝人",
+   "music.play": "播放",
+   "music.shuffle": "隨機播放",
++  "music.play_next": "下一首播放",
++  "music.add_to_queue": "加入佇列",
++  "music.queued_next": "將在下一首播放",
++  "music.queued": "已加入佇列",
+   "music.play_all": "全部播放",
+   "music.disc": "碟 {0}",
+   "music.track_count.one": "{0} 首",
+diff --git a/src/app/shell/connect_screens.cpp b/src/app/shell/connect_screens.cpp
+index 44f57c6..9880503 100644
+--- a/src/app/shell/connect_screens.cpp
++++ b/src/app/shell/connect_screens.cpp
+@@ -393,7 +393,19 @@ private:
+         status_->color = ui::theme().textSecondary;
+         const core::CancelToken token = token_;
+         run<core::Result<jellyfin::AuthResult>>(
+-            [client, user, password, token] { return client->signIn(user, password, token); },
++            [client, user, password, token] {
++                auto auth = client->signIn(user, password, token);
++                if (auth.ok()) {
++                    // the in-game music plugin's own sign-in: without it, game music is off (Emberly works)
++                    auto game = client->signInGameMusic(user, password, token);
++                    if (game.ok()) {
++                        auth.value().gameToken = game.value();
++                    } else {
++                        PF_LOG_WARN("game music sign-in: %s", game.error().message.c_str());
++                    }
++                }
++                return auth;
++            },
+             [this](core::Result<jellyfin::AuthResult> auth) {
+                 if (!auth.ok()) {
+                     showError(status_, errorText(auth.error()));
+@@ -505,7 +517,10 @@ std::unique_ptr<ui::Screen> makeQuickConnect(AppSession& session) {
+ void signOut(AppSession& session) {
+     ui::Application* app = ui::Application::current();
+     if (const auto client = session.client()) {
+-        app->pool().submit([client] { (void)client->signOut(); });
++        app->pool().submit([client] {
++            (void)client->signOut();
++            (void)client->signOutGameMusic(client->session().gameToken);  // the plugin's sign-in ends too
++        });
+     }
+     session.forgetToken();
+     showUsers(session);
+diff --git a/src/app/shell/music_player.cpp b/src/app/shell/music_player.cpp
+index 2eb3762..92ddf91 100644
+--- a/src/app/shell/music_player.cpp
++++ b/src/app/shell/music_player.cpp
+@@ -15,6 +15,7 @@
+ #include "core/data_dir.hpp"
+ #include "core/file_io.hpp"
+ #include "core/log.hpp"
++#include "platform/platform.hpp"
+ #include "player/game_music.hpp"
+ #include "player/profile.hpp"
+ #include "ui/application.hpp"
+@@ -45,6 +46,18 @@ void MusicPlayer::play(std::vector<jellyfin::Item> tracks, int start, bool shuff
+     startCurrent();
+ }
+ 
++void MusicPlayer::enqueue(std::vector<jellyfin::Item> tracks, bool next) {
++    if (tracks.empty()) {
++        return;
++    }
++    if (!active()) {
++        play(std::move(tracks), 0, false);
++        return;
++    }
++    queue_.insert(std::move(tracks), next);
++    ++changes_;
++}
++
+ jellyfin::PlaybackState MusicPlayer::playbackState() const {
+     jellyfin::PlaybackState state;
+     state.itemId = itemId_;
+@@ -360,7 +373,30 @@ void MusicPlayer::handOff() {
+         client ? player::gameMusicText(client->session(), queue_, snapshot)
+                : player::gameMusicText(jellyfin::Session{}, player::Queue{}, snapshot);  // signed out: nothing
+     const std::uint64_t stamp = snapshot.stamp;
+-    std::function<void()> write = [file = *path, text, stamp] {
++    // the plugin checks the server's certificate against what Emberly trusts: written once per server
++    const auto caPath = core::dataPath(player::kGameMusicCaFile);
++    std::shared_ptr<const jellyfin::Client> caClient;
++    if (client && caPath && client->session().baseUrl.rfind("https://", 0) == 0 && now.track != nullptr) {
++        caClient = client;
++    }
++    std::function<void()> write = [file = *path, text, stamp, caClient, caFile = caPath.value_or("")] {
++        if (caClient) {
++            const std::string baseUrl = caClient->session().baseUrl;
++            std::string current;
++            core::readSmallFile(caFile, 2 * 1024 * 1024, current);
++            if (current.rfind(player::gameMusicCaHeader(baseUrl), 0) != 0) {
++                const auto chain = caClient->certificateChain();
++                std::string authorities;
++                core::readSmallFile(platform::resourceDir() + "/certs/cacert.pem", 2 * 1024 * 1024, authorities);
++                if (chain.ok()) {
++                    if (core::writeFileAtomic(caFile, player::gameMusicCaText(baseUrl, chain.value(), authorities))) {
++                        ::chmod(caFile.c_str(), 0644);
++                    }
++                } else {
++                    PF_LOG_WARN("game music: no certificate chain: %s", chain.error().message.c_str());
++                }
++            }
++        }
+         static std::mutex lock;
+         static std::uint64_t written = 0;
+         const std::lock_guard<std::mutex> guard(lock);
+diff --git a/src/app/shell/music_player.hpp b/src/app/shell/music_player.hpp
+index 7ecaf90..b8e0393 100644
+--- a/src/app/shell/music_player.hpp
++++ b/src/app/shell/music_player.hpp
+@@ -27,6 +27,8 @@ public:
+     MusicPlayer& operator=(const MusicPlayer&) = delete;
+ 
+     void play(std::vector<jellyfin::Item> tracks, int start, bool shuffle);
++    // Plays tracks after the current one (`next`) or at the end of the queue; with nothing playing, plays them.
++    void enqueue(std::vector<jellyfin::Item> tracks, bool next);
+     void togglePause();
+     void next();
+     // Restarts the track after its first 3 s, else the previous track.
+diff --git a/src/app/shell/music_screens.cpp b/src/app/shell/music_screens.cpp
+index 4f00201..c9cd7c5 100644
+--- a/src/app/shell/music_screens.cpp
++++ b/src/app/shell/music_screens.cpp
+@@ -242,7 +242,8 @@ private:
+ // A track in a list: number, title, its artist when it is not the album's, duration. Named after the track.
+ class TrackRow : public ui::Box {
+ public:
+-    TrackRow(const jellyfin::Item& track, int number, bool showArtist, std::function<void()> onPress)
++    TrackRow(const jellyfin::Item& track, int number, bool showArtist, std::function<void()> onPress,
++             std::function<void()> onPlayNext = {})
+         : ui::Box(ui::Axis::Row) {
+         focusable = true;
+         drawsOwnFocus = true;
+@@ -266,6 +267,12 @@ public:
+             onPress();
+             return true;
+         });
++        if (onPlayNext) {
++            bind(platform::Action::Options, ui::tr("music.play_next"), [onPlayNext = std::move(onPlayNext)] {
++                onPlayNext();
++                return true;
++            });
++        }
+         refresh();
+     }
+     void onFocusChanged(bool focused) override {
+@@ -342,6 +349,8 @@ public:
+         actions->add<ui::Button>(ui::tr("music.shuffle"), [this] {
+             playTracks(session_, tracks_, randomIndex(tracks_.size()), true);
+         });
++        actions->add<ui::Button>(ui::tr("music.play_next"), [this] { enqueue(tracks_, true); });
++        actions->add<ui::Button>(ui::tr("music.add_to_queue"), [this] { enqueue(tracks_, false); });
+         status_ = column_->add<ui::Label>(ui::tr("shell.loading"), bodyText());
+         status_->color = ui::theme().textSecondary;
+         scroll->setContent(std::move(content));
+@@ -452,9 +461,22 @@ private:
+             const bool otherArtist = playlist || (!track.artists.empty() && track.artists.front() != item_.albumArtist);
+             const int number = playlist ? static_cast<int>(i) + 1 : track.indexNumber;
+             const int index = static_cast<int>(i);
+-            list->add<TrackRow>(track, number, otherArtist, [this, index] {
+-                playTracks(session_, tracks_, index, false);
+-            });
++            list->add<TrackRow>(
++                track, number, otherArtist, [this, index] { playTracks(session_, tracks_, index, false); },
++                [this, index] { enqueue({tracks_[static_cast<std::size_t>(index)]}, true); });
++        }
++    }
++
++    void enqueue(std::vector<jellyfin::Item> tracks, bool next) {
++        if (tracks.empty()) {
++            return;
++        }
++        const bool playing = session_.music().active();
++        session_.music().enqueue(std::move(tracks), next);
++        if (playing) {
++            if (ui::Application* app = ui::Application::current()) {
++                app->toast(ui::tr(next ? "music.queued_next" : "music.queued"), 2000);
++            }
+         }
+     }
+ 
+diff --git a/src/app/shell/session.cpp b/src/app/shell/session.cpp
+index 4f03f4a..ac04a56 100644
+--- a/src/app/shell/session.cpp
++++ b/src/app/shell/session.cpp
+@@ -219,6 +219,9 @@ void AppSession::signedIn(const jellyfin::AuthResult& auth) {
+     jellyfin::StoredUser& user = jellyfin::upsertUser(stored, auth.user.id);
+     user.name = auth.user.name;
+     user.token = auth.token;
++    if (!auth.gameToken.empty() || user.gameToken.empty()) {
++        user.gameToken = auth.gameToken;
++    }
+     data_.lastServerId = serverId_;
+     data_.lastUserId = auth.user.id;
+     rememberProfile();
+@@ -258,6 +261,7 @@ void AppSession::useStoredUser(const jellyfin::StoredUser& user) {
+     stopMusic();
+     jellyfin::Session session = sessionFor(baseUrl_);
+     session.token = user.token;
++    session.gameToken = user.gameToken;
+     session.userId = user.id;
+     // a saved user chosen: the next start goes there (user ids are per server), for this PS4 account too (another
+     // account may have chosen the same user last, so the profile is checked even when the last user is unchanged)
+@@ -275,6 +279,7 @@ void AppSession::forgetToken() {
+         for (auto& user : stored->users) {
+             if (user.id == data_.lastUserId) {
+                 user.token.clear();
++                user.gameToken.clear();
+             }
+         }
+     }
+diff --git a/src/jellyfin/client.cpp b/src/jellyfin/client.cpp
+index 5a21c83..47ec681 100644
+--- a/src/jellyfin/client.cpp
++++ b/src/jellyfin/client.cpp
+@@ -1,5 +1,7 @@
+ #include "jellyfin/client.hpp"
+ 
++#include <algorithm>
++
+ #include <utility>
+ 
+ #include "core/version.hpp"
+@@ -273,6 +275,41 @@ core::Result<core::Unit> Client::signOut(const core::CancelToken& token) const {
+     return unit(request("POST", "/Sessions/Logout", {}, token));
+ }
+ 
++namespace {
++Session gameMusicSession(const Session& session) {
++    Session game = session;
++    game.token.clear();
++    game.gameToken.clear();
++    game.deviceId = session.deviceId + "-game";
++    game.deviceName = "Emberly game music";
++    return game;
++}
++}  // namespace
++
++core::Result<std::string> Client::signInGameMusic(const std::string& user, const std::string& password,
++                                                  const core::CancelToken& token) const {
++    const Client game(http_, gameMusicSession(session_));
++    auto auth = game.signIn(user, password, token);
++    if (!auth.ok()) {
++        return auth.error();
++    }
++    return auth.value().token;
++}
++
++core::Result<std::vector<std::string>> Client::certificateChain(const core::CancelToken& token) const {
++    return http_.fetchCertificateChain(session_.baseUrl + "/", session_.pin, token);
++}
++
++core::Result<core::Unit> Client::signOutGameMusic(const std::string& gameToken, const core::CancelToken& token) const {
++    if (gameToken.empty()) {
++        return core::Unit{};
++    }
++    Session game = gameMusicSession(session_);
++    game.token = gameToken;
++    game.userId = session_.userId;
++    return Client(http_, game).signOut(token);
++}
++
+ core::Result<ItemPage> Client::libraries(const core::CancelToken& token) const {
+     return parsed<ItemPage>(request("GET", userPath("/Views", "/UserViews") + userQuery().str(), {}, token), parseItemPage);
+ }
+@@ -296,6 +333,34 @@ core::Result<ItemPage> Client::nextUp(int limit, const core::CancelToken& token)
+ }
+ 
+ core::Result<ItemPage> Client::items(const ItemQuery& itemQuery, const core::CancelToken& token) const {
++    const auto artistType = std::find(itemQuery.includeTypes.begin(), itemQuery.includeTypes.end(), "MusicArtist");
++    if (session_.emby && !itemQuery.searchTerm.empty() && artistType != itemQuery.includeTypes.end()) {
++        // Emby keeps artists out of /Items: a search finds them on /Artists, the rest as usual
++        net::Query artistQuery = userQuery();
++        artistQuery.add("searchTerm", itemQuery.searchTerm)
++            .add("limit", itemQuery.limit)
++            .add("fields", kFields)
++            .add("enableImageTypes", kImageTypes);
++        auto artists = parsed<ItemPage>(request("GET", "/Artists" + artistQuery.str(), {}, token), parseItemPage);
++        if (!artists.ok()) {
++            return artists;
++        }
++        ItemQuery rest = itemQuery;
++        rest.includeTypes.erase(rest.includeTypes.begin() + (artistType - itemQuery.includeTypes.begin()));
++        if (rest.includeTypes.empty()) {
++            return artists;
++        }
++        auto others = items(rest, token);
++        if (!others.ok()) {
++            return others;
++        }
++        ItemPage page = std::move(artists.value());
++        for (auto& item : others.value().items) {
++            page.items.push_back(std::move(item));
++        }
++        page.total += others.value().total;
++        return page;
++    }
+     net::Query query = userQuery();
+     if (!itemQuery.parentId.empty()) {
+         query.add("parentId", itemQuery.parentId);
+diff --git a/src/jellyfin/client.hpp b/src/jellyfin/client.hpp
+index 767ddbb..48814d9 100644
+--- a/src/jellyfin/client.hpp
++++ b/src/jellyfin/client.hpp
+@@ -25,6 +25,7 @@ struct Session {
+     std::string deviceName;
+     std::string token;       // empty before sign-in
+     std::string userId;
++    std::string gameToken;   // the in-game music plugin's own sign-in (empty: none)
+     bool emby = false;       // an Emby server: its /Users/{id}/… paths and X-Emby-* headers
+     long connectTimeoutMs = 5000;
+ };
+@@ -119,6 +120,14 @@ public:
+     core::Result<AuthResult> quickConnectFinish(const std::string& secret, const core::CancelToken& token = {}) const;
+     core::Result<UserInfo> currentUser(const core::CancelToken& token = {}) const;
+     core::Result<core::Unit> signOut(const core::CancelToken& token = {}) const;
++    // A second sign-in for the in-game music plugin, as its own device ("Emberly game music"): the server lists it
++    // apart and it can be revoked there alone. Its token.
++    core::Result<std::string> signInGameMusic(const std::string& user, const std::string& password,
++                                              const core::CancelToken& token = {}) const;
++    // Ends that sign-in on the server.
++    // The certificates the server sends, read over a checked connection (net::HttpClient::fetchCertificateChain).
++    core::Result<std::vector<std::string>> certificateChain(const core::CancelToken& token = {}) const;
++    core::Result<core::Unit> signOutGameMusic(const std::string& gameToken, const core::CancelToken& token = {}) const;
+ 
+     core::Result<ItemPage> libraries(const core::CancelToken& token = {}) const;
+     core::Result<ItemPage> latest(const std::string& libraryId, int limit, const core::CancelToken& token = {}) const;
+diff --git a/src/jellyfin/models.hpp b/src/jellyfin/models.hpp
+index a3330a4..20593d0 100644
+--- a/src/jellyfin/models.hpp
++++ b/src/jellyfin/models.hpp
+@@ -225,6 +225,7 @@ struct UserInfo {
+ 
+ struct AuthResult {
+     std::string token;
++    std::string gameToken;  // the in-game music plugin's sign-in (Client::signInGameMusic), empty without one
+     std::string serverId;
+     UserInfo user;
+ };
+diff --git a/src/jellyfin/store.cpp b/src/jellyfin/store.cpp
+index de09c25..37ce8e2 100644
+--- a/src/jellyfin/store.cpp
++++ b/src/jellyfin/store.cpp
+@@ -70,6 +70,7 @@ bool parseData(std::string_view text, StoreData& data) {
+                 }
+                 user.name = json::string(userEntry, "name");
+                 user.token = json::string(userEntry, "token");
++                user.gameToken = json::string(userEntry, "gameToken");
+                 server.users.push_back(std::move(user));
+             }
+         }
+@@ -117,6 +118,9 @@ std::string serialize(const StoreData& data) {
+             addString(doc, userObject, "id", user.id);
+             addString(doc, userObject, "name", user.name);
+             addString(doc, userObject, "token", user.token);
++            if (!user.gameToken.empty()) {
++                addString(doc, userObject, "gameToken", user.gameToken);
++            }
+         }
+     }
+     std::size_t length = 0;
+diff --git a/src/jellyfin/store.hpp b/src/jellyfin/store.hpp
+index ab196da..89ae662 100644
+--- a/src/jellyfin/store.hpp
++++ b/src/jellyfin/store.hpp
+@@ -11,6 +11,7 @@ struct StoredUser {
+     std::string id;
+     std::string name;
+     std::string token;  // never a password
++    std::string gameToken;  // the in-game music plugin's own sign-in
+ };
+ 
+ struct StoredServer {
+diff --git a/src/net/http.cpp b/src/net/http.cpp
+index 735174d..255674e 100644
+--- a/src/net/http.cpp
++++ b/src/net/http.cpp
+@@ -347,4 +347,49 @@ core::Result<core::CertificateInfo> HttpClient::fetchCertificate(const std::stri
+     return certificate;
+ }
+ 
++core::Result<std::vector<std::string>> HttpClient::fetchCertificateChain(const std::string& url,
++                                                                         const std::string& pin,
++                                                                         const core::CancelToken& token) const {
++    Lease lease;
++    CURL* curl = lease.get();
++    if (curl == nullptr) {
++        return core::makeError(core::ErrorKind::Network, "curl is not available");
++    }
++    std::string body;
++    Transfer transfer{&body, 64 * 1024, false, &token};
++    applyCommon(curl, config_, url, 10000, 5000, transfer);
++    if (!pin.empty()) {
++        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
++        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
++        curl_easy_setopt(curl, CURLOPT_PINNEDPUBLICKEY, pin.c_str());
++    }
++    curl_easy_setopt(curl, CURLOPT_CERTINFO, 1L);
++    const CURLcode code = curl_easy_perform(curl);
++    if (code == CURLE_ABORTED_BY_CALLBACK) {
++        return core::makeError(core::ErrorKind::Cancelled, "cancelled");
++    }
++    if (code != CURLE_OK) {  // not checked: nothing to hand over
++        return core::makeError(core::ErrorKind::Tls, curl_easy_strerror(code));
++    }
++    curl_certinfo* info = nullptr;
++    curl_easy_getinfo(curl, CURLINFO_CERTINFO, &info);
++    std::vector<std::string> chain;
++    for (int i = 0; info != nullptr && i < info->num_of_certs; ++i) {
++        for (curl_slist* entry = info->certinfo[i]; entry != nullptr; entry = entry->next) {
++            const std::string_view line(entry->data);
++            if (line.rfind("Cert:", 0) == 0) {
++                std::string pem(line.substr(5));
++                if (!pem.empty() && pem.back() != '\n') {
++                    pem += '\n';
++                }
++                chain.push_back(std::move(pem));
++            }
++        }
++    }
++    if (chain.empty()) {
++        return core::makeError(core::ErrorKind::Tls, "no certificate received");
++    }
++    return chain;
++}
++
+ }  // namespace playfin::net
+diff --git a/src/net/http.hpp b/src/net/http.hpp
+index c7dcf3c..289b85d 100644
+--- a/src/net/http.hpp
++++ b/src/net/http.hpp
+@@ -62,6 +62,12 @@ public:
+     core::Result<core::CertificateInfo> fetchCertificate(const std::string& url,
+                                                          const core::CancelToken& token = {}) const;
+ 
++    // The certificates the server of `url` sends (PEM, its own first), read over a checked connection: the usual
++    // certificate check, or the pin when there is one. For the in-game music plugin, which trusts only these and
++    // the bundled authorities.
++    core::Result<std::vector<std::string>> fetchCertificateChain(const std::string& url, const std::string& pin,
++                                                                 const core::CancelToken& token = {}) const;
++
+ 
+ private:
+     core::Result<HttpResponse> perform(const HttpRequest& request, const std::string& pin,
+diff --git a/src/player/game_music.cpp b/src/player/game_music.cpp
+index c432bf2..b0d3bef 100644
+--- a/src/player/game_music.cpp
++++ b/src/player/game_music.cpp
+@@ -37,10 +37,24 @@ std::string gameMusicStreamUrl(const jellyfin::Session& session, const std::stri
+     query.add("static", "false");
+     query.add("DeviceId", session.deviceId + "-game");
+     // the plugin sends no headers: the token goes in the address (Emby's api_key, Jellyfin's ApiKey)
+-    query.add(session.emby ? "api_key" : "ApiKey", session.token);
++    query.add(session.emby ? "api_key" : "ApiKey", session.gameToken);
+     return session.baseUrl + "/Audio/" + itemId + "/stream.mp3" + query.str();
+ }
+ 
++std::string gameMusicCaHeader(const std::string& baseUrl) { return "# emberly game music: " + baseUrl + "\n"; }
++
++std::string gameMusicCaText(const std::string& baseUrl, const std::vector<std::string>& serverChain,
++                            const std::string& authorities) {
++    std::string text = gameMusicCaHeader(baseUrl);
++    for (const std::string& pem : serverChain) {
++        text += pem;
++        if (!pem.empty() && pem.back() != '\n') {
++            text += '\n';
++        }
++    }
++    return text + authorities;
++}
++
+ std::string gameMusicText(const jellyfin::Session& session, const Queue& queue, const GameMusicSnapshot& snapshot) {
+     std::string text = "emberly-game-music 1\n";
+     text += "stamp " + std::to_string(snapshot.stamp) + "\n";
+@@ -57,7 +71,7 @@ std::string gameMusicText(const jellyfin::Session& session, const Queue& queue,
+     std::string lines;
+     int written = 0;
+     for (const jellyfin::Item* track : tracks) {
+-        if (!track->localUrl.empty() || track->id.empty() || session.token.empty()) {
++        if (!track->localUrl.empty() || track->id.empty() || session.gameToken.empty()) {
+             continue;
+         }
+         lines += "track " + std::to_string(track->runTimeTicks / 10000) + "\t" + field(track->name) + "\t" +
+@@ -65,6 +79,9 @@ std::string gameMusicText(const jellyfin::Session& session, const Queue& queue,
+         ++written;
+     }
+     text += std::string("playing ") + (snapshot.playing && written > 0 ? "1" : "0") + "\n";
++    if (session.gameToken.empty() && !tracks.empty()) {
++        text += "needs_signin 1\n";  // signed in before game music had its own sign-in
++    }
+     return text + lines;
+ }
+ 
+diff --git a/src/player/game_music.hpp b/src/player/game_music.hpp
+index 8ebacd0..df311af 100644
+--- a/src/player/game_music.hpp
++++ b/src/player/game_music.hpp
+@@ -2,6 +2,7 @@
+ 
+ #include <cstdint>
+ #include <string>
++#include <vector>
+ 
+ #include "jellyfin/client.hpp"
+ #include "player/queue.hpp"
+@@ -13,7 +14,8 @@ namespace playfin::player {
+ inline constexpr const char* kGameMusicFile = "game-music.txt";
+ inline constexpr std::size_t kGameMusicMaxTracks = 500;  // the plugin's limit
+ 
+-// The stream the plugin plays: the server turns the track into 48 kHz stereo MP3 (one decoder on the console).
++// The stream the plugin plays: the server turns the track into 48 kHz stereo MP3 (one decoder on the console). It
++// carries the plugin's own token (session.gameToken), never Emberly's.
+ std::string gameMusicStreamUrl(const jellyfin::Session& session, const std::string& itemId);
+ 
+ struct GameMusicSnapshot {
+@@ -23,6 +25,13 @@ struct GameMusicSnapshot {
+     double positionSeconds = 0;  // into the current track
+ };
+ 
++// The certificates the plugin trusts (game-music-ca.pem): the server's own (read over a checked connection), then
++// the authorities Emberly trusts. The first line names the server, so Emberly writes it again for another one.
++inline constexpr const char* kGameMusicCaFile = "game-music-ca.pem";
++std::string gameMusicCaHeader(const std::string& baseUrl);
++std::string gameMusicCaText(const std::string& baseUrl, const std::vector<std::string>& serverChain,
++                            const std::string& authorities);
++
+ // The file's text: the tracks in play order from the current one (all of them, wrapped, when the queue repeats).
+ // USB files are left out (the plugin plays from the server). An empty queue: no tracks, nothing plays.
+ std::string gameMusicText(const jellyfin::Session& session, const Queue& queue, const GameMusicSnapshot& snapshot);
+diff --git a/src/player/queue.cpp b/src/player/queue.cpp
+index 96fd934..465c956 100644
+--- a/src/player/queue.cpp
++++ b/src/player/queue.cpp
+@@ -99,6 +99,31 @@ std::vector<const jellyfin::Item*> Queue::fromCurrent(bool wrap, std::size_t max
+     return out;
+ }
+ 
++void Queue::insert(std::vector<jellyfin::Item> tracks, bool next) {
++    if (tracks.empty()) {
++        return;
++    }
++    if (items_.empty()) {
++        set(std::move(tracks), 0, false);
++        return;
++    }
++    if (!shuffle_) {
++        // in album order the queue is the items themselves: they go in at their place
++        const std::size_t at = next ? order_[position_] + 1 : items_.size();
++        items_.insert(items_.begin() + static_cast<std::ptrdiff_t>(at), std::make_move_iterator(tracks.begin()),
++                      std::make_move_iterator(tracks.end()));
++        order_.resize(items_.size());
++        std::iota(order_.begin(), order_.end(), std::size_t{0});
++        return;
++    }
++    const std::size_t first = items_.size();
++    items_.insert(items_.end(), std::make_move_iterator(tracks.begin()), std::make_move_iterator(tracks.end()));
++    std::vector<std::size_t> added(items_.size() - first);
++    std::iota(added.begin(), added.end(), first);
++    order_.insert(next ? order_.begin() + static_cast<std::ptrdiff_t>(position_ + 1) : order_.end(), added.begin(),
++                  added.end());
++}
++
+ void Queue::setShuffle(bool on) {
+     if (order_.empty()) {
+         shuffle_ = on;
+diff --git a/src/player/queue.hpp b/src/player/queue.hpp
+index 4a26ce9..976b8ce 100644
+--- a/src/player/queue.hpp
++++ b/src/player/queue.hpp
+@@ -36,6 +36,9 @@ public:
+     // The current track and the ones after it in play order (`wrap`: then the ones before it), at most max.
+     std::vector<const jellyfin::Item*> fromCurrent(bool wrap, std::size_t max) const;
+ 
++    // Adds tracks after the current one (`next`) or at the end; an empty queue starts with them.
++    void insert(std::vector<jellyfin::Item> tracks, bool next);
++
+     void setShuffle(bool on);
+     bool shuffle() const { return shuffle_; }
+     void setRepeat(Repeat repeat) { repeat_ = repeat; }
+diff --git a/tests/ui/references/media/album.png b/tests/ui/references/media/album.png
+index 97059d182d05bd870a7e9f7019df7e6bdef49c75..a776d0802cfd085e07c4c89ecf8360e32868fdcb 100644
+Binary files differ (left out of this text-only patch; the files are in source/)
+diff --git a/tests/unit/emby_client_test.cpp b/tests/unit/emby_client_test.cpp
+index 444d627..789fa72 100644
+--- a/tests/unit/emby_client_test.cpp
++++ b/tests/unit/emby_client_test.cpp
+@@ -80,6 +80,12 @@ public:
+                 }
+             });
+         }
++        http.Get(at + "/Artists", [authed](const httplib::Request& req, httplib::Response& res) {
++            if (authed(req, res)) {
++                res.set_content(R"({"Items":[{"Id":"ar-1","Name":"Songbird","Type":"MusicArtist"}],"TotalRecordCount":1})",
++                                "application/json");
++            }
++        });
+         http.Get(at + "/Users/u-1/Items/Latest", [authed](const httplib::Request& req, httplib::Response& res) {
+             if (authed(req, res)) {
+                 res.set_content(R"([{"Id":"a-1","Name":"Album","Type":"MusicAlbum"}])", "application/json");
+@@ -196,6 +202,16 @@ TEST_CASE("Emby: sign in, then the user's paths with the X-Emby headers") {
+     REQUIRE(client.items(query).ok());
+     CHECK(server.last().path == "/Users/u-1/Items");
+ 
++    // artists are not in Emby's /Items: the search asks /Artists for them and puts them first
++    query.includeTypes = {"MusicAlbum", "MusicArtist", "Audio"};
++    const auto found = client.items(query);
++    REQUIRE(found.ok());
++    REQUIRE(found.value().items.size() == 2);
++    CHECK(found.value().items[0].name == "Songbird");
++    CHECK(found.value().items[1].id == "m-1");
++    CHECK(found.value().total == 2);
++    CHECK(server.last().path == "/Users/u-1/Items");
++
+     REQUIRE(client.latest("lib-music", 10).ok());
+     CHECK(client.latest("lib-music", 10).value().items.size() == 1);
+     CHECK(server.last().path == "/Users/u-1/Items/Latest");
+@@ -216,6 +232,27 @@ TEST_CASE("Emby: sign in, then the user's paths with the X-Emby headers") {
+     CHECK(server.last().path == "/Users/u-1/PlayedItems/m-1");
+ }
+ 
++TEST_CASE("Emby: game music signs in as a device of its own and signs out alone") {
++    FakeEmby server;
++    const auto httpClient = http();
++    Session session = embySession(server.baseUrl());
++    session.token = "tok-emby";
++    session.userId = "u-1";
++    Client client(httpClient, session);
++    const auto game = client.signInGameMusic("george", "secret");
++    REQUIRE(game.ok());
++    CHECK(game.value() == "tok-emby");  // the fake answers every sign-in alike
++    CHECK(server.last().path == "/Users/AuthenticateByName");
++    CHECK(server.last().embyAuthorization.find("DeviceId=\"dev-1-game\"") != std::string::npos);
++    CHECK(server.last().embyAuthorization.find("Device=\"Emberly game music\"") != std::string::npos);
++    CHECK(server.last().embyToken.empty());
++    CHECK_FALSE(client.signInGameMusic("george", "nope").ok());
++    CHECK(client.session().token == "tok-emby");  // Emberly's own sign-in is untouched
++    (void)client.signOutGameMusic("tok-game");
++    CHECK(server.last().path == "/Sessions/Logout");
++    CHECK(server.last().embyToken == "tok-game");
++}
++
+ TEST_CASE("Emby: no Quick Connect and no media segments, without asking the server") {
+     FakeEmby server;
+     const auto httpClient = http();
+diff --git a/tests/unit/game_music_test.cpp b/tests/unit/game_music_test.cpp
+index b4e9ec2..d0c3500 100644
+--- a/tests/unit/game_music_test.cpp
++++ b/tests/unit/game_music_test.cpp
+@@ -19,7 +19,8 @@ namespace {
+ jellyfin::Session embySession() {
+     jellyfin::Session session;
+     session.baseUrl = "https://media.example.com:8443/emby";
+-    session.token = "tok en";
++    session.token = "main";
++    session.gameToken = "tok en";
+     session.deviceId = "dev1";
+     session.emby = true;
+     return session;
+@@ -59,6 +60,36 @@ TEST_CASE("the game music stream asks the server for 48 kHz stereo MP3 with the
+     const std::string jellyUrl = player::gameMusicStreamUrl(jelly, "abc");
+     CHECK(jellyUrl.find("ApiKey=tok%20en") != std::string::npos);
+     CHECK(jellyUrl.find("api_key") == std::string::npos);
++    CHECK(url.find("main") == std::string::npos);  // Emberly's own token never goes to the plugin
++}
++
++TEST_CASE("without a game music sign-in nothing is handed over, and the plugin can say why") {
++    jellyfin::Session session = embySession();
++    session.gameToken.clear();
++    Queue queue(1);
++    queue.set(tracks(2), 0, false);
++    player::GameMusicSnapshot snapshot;
++    snapshot.playing = true;
++    const std::string text = player::gameMusicText(session, queue, snapshot);
++    CHECK(text.find("main") == std::string::npos);
++    bgm_queue read = parse(text);
++    CHECK(read.count == 0);
++    CHECK(read.playing == 0);
++    CHECK(read.needs_signin == 1);
++    bgm_free_queue(&read);
++}
++
++TEST_CASE("the plugin's certificates: the server's own first, then the authorities, named by server") {
++    const std::string pemA = "-----BEGIN CERTIFICATE-----\nTWFu\n-----END CERTIFICATE-----";
++    const std::string pemB = "-----BEGIN CERTIFICATE-----\nAAEC\n-----END CERTIFICATE-----\n";
++    const std::string text = player::gameMusicCaText("https://h:8443/emby", {pemA, pemB}, pemB);
++    CHECK(text.rfind(player::gameMusicCaHeader("https://h:8443/emby"), 0) == 0);
++    CHECK(text.rfind(player::gameMusicCaHeader("https://other"), 0) != 0);
++    const char* starts[8];
++    std::size_t lengths[8];
++    CHECK(bgm_split_pem(text.data(), text.size(), starts, lengths, 8) == 3);
++    std::uint8_t der[8];
++    CHECK(bgm_pem_to_der(starts[0], lengths[0], der, sizeof(der)) == 3);
+ }
+ 
+ TEST_CASE("the plugin reads the queue Emberly hands over, from the current track on") {
+diff --git a/tests/unit/queue_test.cpp b/tests/unit/queue_test.cpp
+index 18f7b2b..29ab059 100644
+--- a/tests/unit/queue_test.cpp
++++ b/tests/unit/queue_test.cpp
+@@ -123,3 +123,38 @@ TEST_CASE("an empty set or a start out of range") {
+     queue.set(tracks(3), 9, false);
+     CHECK(currentId(queue) == "t0");
+ }
++
++TEST_CASE("play next and add to queue put tracks after the current one or at the end") {
++    Queue queue(7);
++    queue.set(tracks(3), 1, false);  // t0 [t1] t2
++    std::vector<jellyfin::Item> extra = tracks(2);
++    extra[0].id = "n0";
++    extra[1].id = "n1";
++    queue.insert(extra, true);  // t0 [t1] n0 n1 t2
++    jellyfin::Item last;
++    last.id = "z";
++    queue.insert({last}, false);
++    CHECK(currentId(queue) == "t1");
++    std::vector<std::string> order;
++    for (const auto* item : queue.upcoming(10)) {
++        order.push_back(item->id);
++    }
++    CHECK(order == std::vector<std::string>{"n0", "n1", "t2", "z"});
++    queue.setShuffle(false);  // the order stays
++    CHECK(queue.upcoming(1).front()->id == "n0");
++
++    Queue shuffled(7);
++    shuffled.set(tracks(5), 0, true);
++    const std::string playing = currentId(shuffled);
++    shuffled.insert(extra, true);
++    CHECK(currentId(shuffled) == playing);
++    CHECK(shuffled.upcoming(1).front()->id == "n0");
++    CHECK(shuffled.upcoming(2).back()->id == "n1");
++    shuffled.insert({last}, false);
++    CHECK(shuffled.upcoming(10).back()->id == "z");
++    CHECK(shuffled.items().size() == 8);
++
++    Queue empty;
++    empty.insert(extra, false);
++    CHECK(currentId(empty) == "n0");
++}
+diff --git a/tests/unit/shell_screens_test.cpp b/tests/unit/shell_screens_test.cpp
+index 64fc998..21d2b2b 100644
+--- a/tests/unit/shell_screens_test.cpp
++++ b/tests/unit/shell_screens_test.cpp
+@@ -707,6 +707,7 @@ void signIn(Shell& shell, const test::FakeJellyfin& server) {
+     jellyfin::StoredUser user;
+     user.id = "u-demo";
+     user.token = "tok-demo";
++    user.gameToken = "tok-game";
+     shell.session.useStoredUser(user);
+ }
+ 
+@@ -1569,6 +1570,8 @@ TEST_CASE("the music queue is handed to the in-game music plugin as it plays, pa
+     CHECK(text.rfind("emberly-game-music 1\n", 0) == 0);
+     CHECK(text.find("playing 1") != std::string::npos);
+     CHECK(text.find("/Audio/" + tracks[1].id + "/stream.mp3?") != std::string::npos);
++    CHECK(text.find("tok-game") != std::string::npos);  // the plugin's own sign-in
++    CHECK(text.find("tok-demo") == std::string::npos);  // never Emberly's
+     CHECK(text.find("/Audio/" + tracks[0].id + "/") == std::string::npos);  // before the current one
+     CHECK((std::filesystem::status(file).permissions() & std::filesystem::perms::others_read) !=
+           std::filesystem::perms::none);
 -- 
 2.43.0
 

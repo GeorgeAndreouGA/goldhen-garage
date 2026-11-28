@@ -1,6 +1,6 @@
 # Emberly (PS4 client for Emby)
 
-Emberly is a fork of [Playfin](https://github.com/LowganDev/PlayfinPS4) 2.3.1, a native GoldHEN client for Jellyfin (GPL-3.0). It has been ported so it also talks to **Emby 4.x** servers. Jellyfin servers still work.
+Emberly 2.4.0 is a fork of [Playfin](https://github.com/LowganDev/PlayfinPS4) 2.3.1, a native GoldHEN client for Jellyfin (GPL-3.0). It has been ported so it also talks to **Emby 4.x** servers. Jellyfin servers still work.
 
 The fork keeps all of Playfin's features: movies, TV, and music with a queue that keeps playing while you browse; search; direct play of H.264, HEVC, VP9 and AV1 up to 1080p, with a server transcode as the fallback; resume and played status; subtitles and audio tracks; and downloads.
 
@@ -44,7 +44,14 @@ To install it, copy `emberly_bgm.prx` to `/data/GoldHEN/plugins/` and add this t
 /data/GoldHEN/plugins/emberly_bgm.prx
 ```
 
-Details, limits and how it works are in `ps4/emberly_bgm/README.md` in the source.
+The plugin checks your server's HTTPS certificate and uses a sign-in of its own, which shows up in Emby's
+dashboard under Devices as **Emberly game music**. You can revoke it there without signing Emberly out. Details,
+limits and how it works are in `ps4/emberly_bgm/README.md` in the source.
+
+## Music extras
+
+- **Play next** and **Add to queue** on albums and playlists, and Play next on a single track (the Options button).
+- Search finds artists on Emby too (Emby keeps them out of its item search, so Emberly also asks `/Artists`).
 
 ## Install on the PS4
 

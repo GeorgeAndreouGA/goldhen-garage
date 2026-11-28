@@ -31,6 +31,7 @@ typedef struct {
     int volume;      // 0..100
     bgm_repeat repeat;
     int32_t position_ms;  // into the first track
+    int needs_signin;  // Emberly has no sign-in for game music (signed in before it had one)
     int count;
     bgm_track* tracks;  // in play order, the current one first (count entries, the caller frees)
 } bgm_queue;
@@ -123,6 +124,13 @@ uint32_t bgm_resample(bgm_resampler* rs, const int16_t* in, uint32_t frames, int
 
 // Scales stereo frames by volume 0..100 (100: as they are).
 void bgm_apply_volume(int16_t* frames, uint32_t count, int volume);
+
+// ---- the certificates Emberly hands over (/data/Emberly/game-music-ca.pem) ----
+
+// The PEM certificates in text: each one's start and length (its BEGIN and END lines included), at most max.
+int bgm_split_pem(const char* text, size_t size, const char** starts, size_t* lengths, int max);
+// One PEM certificate as DER bytes; 0 when it is not one or does not fit.
+size_t bgm_pem_to_der(const char* pem, size_t length, uint8_t* out, size_t max);
 
 // Skips an ID3v2 tag at the start of a stream: the bytes it takes (0 without one, -1 when more bytes are needed).
 long bgm_id3_size(const uint8_t* data, size_t size);

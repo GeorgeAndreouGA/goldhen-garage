@@ -80,6 +80,12 @@ public:
                 }
             });
         }
+        http.Get(at + "/Artists", [authed](const httplib::Request& req, httplib::Response& res) {
+            if (authed(req, res)) {
+                res.set_content(R"({"Items":[{"Id":"ar-1","Name":"Songbird","Type":"MusicArtist"}],"TotalRecordCount":1})",
+                                "application/json");
+            }
+        });
         http.Get(at + "/Users/u-1/Items/Latest", [authed](const httplib::Request& req, httplib::Response& res) {
             if (authed(req, res)) {
                 res.set_content(R"([{"Id":"a-1","Name":"Album","Type":"MusicAlbum"}])", "application/json");
@@ -196,6 +202,16 @@ TEST_CASE("Emby: sign in, then the user's paths with the X-Emby headers") {
     REQUIRE(client.items(query).ok());
     CHECK(server.last().path == "/Users/u-1/Items");
 
+    // artists are not in Emby's /Items: the search asks /Artists for them and puts them first
+    query.includeTypes = {"MusicAlbum", "MusicArtist", "Audio"};
+    const auto found = client.items(query);
+    REQUIRE(found.ok());
+    REQUIRE(found.value().items.size() == 2);
+    CHECK(found.value().items[0].name == "Songbird");
+    CHECK(found.value().items[1].id == "m-1");
+    CHECK(found.value().total == 2);
+    CHECK(server.last().path == "/Users/u-1/Items");
+
     REQUIRE(client.latest("lib-music", 10).ok());
     CHECK(client.latest("lib-music", 10).value().items.size() == 1);
     CHECK(server.last().path == "/Users/u-1/Items/Latest");
@@ -214,6 +230,27 @@ TEST_CASE("Emby: sign in, then the user's paths with the X-Emby headers") {
     REQUIRE(client.setPlayed("m-1", false).ok());
     CHECK(server.last().method == "DELETE");
     CHECK(server.last().path == "/Users/u-1/PlayedItems/m-1");
+}
+
+TEST_CASE("Emby: game music signs in as a device of its own and signs out alone") {
+    FakeEmby server;
+    const auto httpClient = http();
+    Session session = embySession(server.baseUrl());
+    session.token = "tok-emby";
+    session.userId = "u-1";
+    Client client(httpClient, session);
+    const auto game = client.signInGameMusic("george", "secret");
+    REQUIRE(game.ok());
+    CHECK(game.value() == "tok-emby");  // the fake answers every sign-in alike
+    CHECK(server.last().path == "/Users/AuthenticateByName");
+    CHECK(server.last().embyAuthorization.find("DeviceId=\"dev-1-game\"") != std::string::npos);
+    CHECK(server.last().embyAuthorization.find("Device=\"Emberly game music\"") != std::string::npos);
+    CHECK(server.last().embyToken.empty());
+    CHECK_FALSE(client.signInGameMusic("george", "nope").ok());
+    CHECK(client.session().token == "tok-emby");  // Emberly's own sign-in is untouched
+    (void)client.signOutGameMusic("tok-game");
+    CHECK(server.last().path == "/Sessions/Logout");
+    CHECK(server.last().embyToken == "tok-game");
 }
 
 TEST_CASE("Emby: no Quick Connect and no media segments, without asking the server") {

@@ -19,7 +19,8 @@ namespace {
 jellyfin::Session embySession() {
     jellyfin::Session session;
     session.baseUrl = "https://media.example.com:8443/emby";
-    session.token = "tok en";
+    session.token = "main";
+    session.gameToken = "tok en";
     session.deviceId = "dev1";
     session.emby = true;
     return session;
@@ -59,6 +60,36 @@ TEST_CASE("the game music stream asks the server for 48 kHz stereo MP3 with the 
     const std::string jellyUrl = player::gameMusicStreamUrl(jelly, "abc");
     CHECK(jellyUrl.find("ApiKey=tok%20en") != std::string::npos);
     CHECK(jellyUrl.find("api_key") == std::string::npos);
+    CHECK(url.find("main") == std::string::npos);  // Emberly's own token never goes to the plugin
+}
+
+TEST_CASE("without a game music sign-in nothing is handed over, and the plugin can say why") {
+    jellyfin::Session session = embySession();
+    session.gameToken.clear();
+    Queue queue(1);
+    queue.set(tracks(2), 0, false);
+    player::GameMusicSnapshot snapshot;
+    snapshot.playing = true;
+    const std::string text = player::gameMusicText(session, queue, snapshot);
+    CHECK(text.find("main") == std::string::npos);
+    bgm_queue read = parse(text);
+    CHECK(read.count == 0);
+    CHECK(read.playing == 0);
+    CHECK(read.needs_signin == 1);
+    bgm_free_queue(&read);
+}
+
+TEST_CASE("the plugin's certificates: the server's own first, then the authorities, named by server") {
+    const std::string pemA = "-----BEGIN CERTIFICATE-----\nTWFu\n-----END CERTIFICATE-----";
+    const std::string pemB = "-----BEGIN CERTIFICATE-----\nAAEC\n-----END CERTIFICATE-----\n";
+    const std::string text = player::gameMusicCaText("https://h:8443/emby", {pemA, pemB}, pemB);
+    CHECK(text.rfind(player::gameMusicCaHeader("https://h:8443/emby"), 0) == 0);
+    CHECK(text.rfind(player::gameMusicCaHeader("https://other"), 0) != 0);
+    const char* starts[8];
+    std::size_t lengths[8];
+    CHECK(bgm_split_pem(text.data(), text.size(), starts, lengths, 8) == 3);
+    std::uint8_t der[8];
+    CHECK(bgm_pem_to_der(starts[0], lengths[0], der, sizeof(der)) == 3);
 }
 
 TEST_CASE("the plugin reads the queue Emberly hands over, from the current track on") {

@@ -36,6 +36,9 @@ public:
     // The current track and the ones after it in play order (`wrap`: then the ones before it), at most max.
     std::vector<const jellyfin::Item*> fromCurrent(bool wrap, std::size_t max) const;
 
+    // Adds tracks after the current one (`next`) or at the end; an empty queue starts with them.
+    void insert(std::vector<jellyfin::Item> tracks, bool next);
+
     void setShuffle(bool on);
     bool shuffle() const { return shuffle_; }
     void setRepeat(Repeat repeat) { repeat_ = repeat; }

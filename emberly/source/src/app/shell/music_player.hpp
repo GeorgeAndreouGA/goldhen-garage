@@ -27,6 +27,8 @@ public:
     MusicPlayer& operator=(const MusicPlayer&) = delete;
 
     void play(std::vector<jellyfin::Item> tracks, int start, bool shuffle);
+    // Plays tracks after the current one (`next`) or at the end of the queue; with nothing playing, plays them.
+    void enqueue(std::vector<jellyfin::Item> tracks, bool next);
     void togglePause();
     void next();
     // Restarts the track after its first 3 s, else the previous track.

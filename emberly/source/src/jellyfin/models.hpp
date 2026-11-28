@@ -225,6 +225,7 @@ struct UserInfo {
 
 struct AuthResult {
     std::string token;
+    std::string gameToken;  // the in-game music plugin's sign-in (Client::signInGameMusic), empty without one
     std::string serverId;
     UserInfo user;
 };

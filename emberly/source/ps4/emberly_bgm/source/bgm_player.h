@@ -10,8 +10,11 @@
 extern "C" {
 #endif
 
+#define BGM_STATUS_NO_TRUST (-2)
+
 typedef struct {
-    // A stream: NULL when it cannot be opened (*status: the HTTP status, or 0 without an answer).
+    // A stream: NULL when it cannot be opened (*status: the HTTP status, 0 without an answer, BGM_STATUS_NO_TRUST
+    // when the server's certificate cannot be checked).
     void* (*open)(const char* url, int* status);
     int (*read)(void* stream, void* buf, int size);  // bytes, 0 at the end, < 0 on an error
     void (*close)(void* stream);

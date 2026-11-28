@@ -347,4 +347,49 @@ core::Result<core::CertificateInfo> HttpClient::fetchCertificate(const std::stri
     return certificate;
 }
 
+core::Result<std::vector<std::string>> HttpClient::fetchCertificateChain(const std::string& url,
+                                                                         const std::string& pin,
+                                                                         const core::CancelToken& token) const {
+    Lease lease;
+    CURL* curl = lease.get();
+    if (curl == nullptr) {
+        return core::makeError(core::ErrorKind::Network, "curl is not available");
+    }
+    std::string body;
+    Transfer transfer{&body, 64 * 1024, false, &token};
+    applyCommon(curl, config_, url, 10000, 5000, transfer);
+    if (!pin.empty()) {
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+        curl_easy_setopt(curl, CURLOPT_PINNEDPUBLICKEY, pin.c_str());
+    }
+    curl_easy_setopt(curl, CURLOPT_CERTINFO, 1L);
+    const CURLcode code = curl_easy_perform(curl);
+    if (code == CURLE_ABORTED_BY_CALLBACK) {
+        return core::makeError(core::ErrorKind::Cancelled, "cancelled");
+    }
+    if (code != CURLE_OK) {  // not checked: nothing to hand over
+        return core::makeError(core::ErrorKind::Tls, curl_easy_strerror(code));
+    }
+    curl_certinfo* info = nullptr;
+    curl_easy_getinfo(curl, CURLINFO_CERTINFO, &info);
+    std::vector<std::string> chain;
+    for (int i = 0; info != nullptr && i < info->num_of_certs; ++i) {
+        for (curl_slist* entry = info->certinfo[i]; entry != nullptr; entry = entry->next) {
+            const std::string_view line(entry->data);
+            if (line.rfind("Cert:", 0) == 0) {
+                std::string pem(line.substr(5));
+                if (!pem.empty() && pem.back() != '\n') {
+                    pem += '\n';
+                }
+                chain.push_back(std::move(pem));
+            }
+        }
+    }
+    if (chain.empty()) {
+        return core::makeError(core::ErrorKind::Tls, "no certificate received");
+    }
+    return chain;
+}
+
 }  // namespace playfin::net

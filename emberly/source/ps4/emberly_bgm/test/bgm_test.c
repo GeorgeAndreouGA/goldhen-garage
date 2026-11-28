@@ -203,6 +203,27 @@ static void test_resample(void) {
     CHECK(bgm_id3_size(mp3, 4) == 0);
 }
 
+static void test_pem(void) {
+    const char* text =
+        "# emberly game music: https://h\n"
+        "-----BEGIN CERTIFICATE-----\nTWFu\nTWE=\n-----END CERTIFICATE-----\n"
+        "junk\r\n"
+        "-----BEGIN CERTIFICATE-----\r\nAAEC\r\n-----END CERTIFICATE-----\r\n"
+        "-----BEGIN CERTIFICATE-----\nunfinished\n";
+    const char* starts[4];
+    size_t lengths[4];
+    CHECK(bgm_split_pem(text, strlen(text), starts, lengths, 4) == 2);
+    CHECK(strncmp(starts[0], "-----BEGIN", 10) == 0);
+    CHECK(starts[0][lengths[0] - 1] == '\n');
+    uint8_t der[16];
+    CHECK(bgm_pem_to_der(starts[0], lengths[0], der, sizeof(der)) == 5);
+    CHECK(memcmp(der, "ManMa", 5) == 0);
+    CHECK(bgm_pem_to_der(starts[1], lengths[1], der, sizeof(der)) == 3);
+    CHECK(der[0] == 0 && der[1] == 1 && der[2] == 2);
+    CHECK(bgm_pem_to_der(starts[0], lengths[0], der, 2) == 0);  // does not fit
+    CHECK(bgm_split_pem(text, strlen(text), starts, lengths, 1) == 1);
+}
+
 // ---- the player over files ----
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -213,6 +234,7 @@ static int notices = 0;
 static char opened[8][512];
 static int opens = 0;
 static int fail_opens = 0;  // the next ones fail (no server)
+static int fail_status = 0;  // their status
 
 static void* f_open(const char* url, int* status) {
     pthread_mutex_lock(&lock);
@@ -226,7 +248,7 @@ static void* f_open(const char* url, int* status) {
     }
     pthread_mutex_unlock(&lock);
     if (fail || strncmp(url, "file://", 7) != 0) {
-        *status = 0;
+        *status = fail ? fail_status : 0;
         return NULL;
     }
     char path[512];
@@ -456,6 +478,32 @@ static void test_player(const char* dir) {
     bgm_player_stop(p);
     fail_opens = 0;
 
+    // the server refuses the plugin's sign-in (revoked): it stops at once and says why
+    for (int round = 0; round < 2; ++round) {
+        unlink(state_path);
+        opens = 0;
+        fail_opens = 1000;
+        fail_status = round == 0 ? 401 : BGM_STATUS_NO_TRUST;
+        p = bgm_player_start(&files, queue_path, state_path, 10);
+        WAIT_FOR((bgm_player_status(p, &st), st.loaded && !st.playing && opens >= 1), 5000);
+        usleep(300000);
+        CHECK(!st.playing);
+        CHECK(opens == 1);
+        CHECK(strstr(last_notice, round == 0 ? "signed out" : "certificate") != NULL);
+        bgm_player_stop(p);
+    }
+    fail_opens = 0;
+    fail_status = 0;
+
+    // signed in before game music had its own sign-in: the chord says what to do
+    f_write_file(queue_path, "emberly-game-music 1\nstamp 9\nplaying 0\nneeds_signin 1\n");
+    p = bgm_player_start(&files, queue_path, state_path, 10);
+    WAIT_FOR((bgm_player_status(p, &st), st.loaded), 2000);
+    bgm_player_command(p, BGM_CMD_TOGGLE);
+    WAIT_FOR(strstr(last_notice, "sign out and in") != NULL, 2000);
+    CHECK(strstr(last_notice, "sign out and in") != NULL);
+    bgm_player_stop(p);
+
     // no queue file: the chord says so
     unlink(queue_path);
     p = bgm_player_start(&files, queue_path, state_path, 10);
@@ -473,6 +521,7 @@ int main(int argc, char** argv) {
     test_chord();
     test_ring();
     test_resample();
+    test_pem();
     if (argc > 1) {
         test_player(argv[1]);
     }

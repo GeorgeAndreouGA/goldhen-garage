@@ -242,7 +242,8 @@ private:
 // A track in a list: number, title, its artist when it is not the album's, duration. Named after the track.
 class TrackRow : public ui::Box {
 public:
-    TrackRow(const jellyfin::Item& track, int number, bool showArtist, std::function<void()> onPress)
+    TrackRow(const jellyfin::Item& track, int number, bool showArtist, std::function<void()> onPress,
+             std::function<void()> onPlayNext = {})
         : ui::Box(ui::Axis::Row) {
         focusable = true;
         drawsOwnFocus = true;
@@ -266,6 +267,12 @@ public:
             onPress();
             return true;
         });
+        if (onPlayNext) {
+            bind(platform::Action::Options, ui::tr("music.play_next"), [onPlayNext = std::move(onPlayNext)] {
+                onPlayNext();
+                return true;
+            });
+        }
         refresh();
     }
     void onFocusChanged(bool focused) override {
@@ -342,6 +349,8 @@ public:
         actions->add<ui::Button>(ui::tr("music.shuffle"), [this] {
             playTracks(session_, tracks_, randomIndex(tracks_.size()), true);
         });
+        actions->add<ui::Button>(ui::tr("music.play_next"), [this] { enqueue(tracks_, true); });
+        actions->add<ui::Button>(ui::tr("music.add_to_queue"), [this] { enqueue(tracks_, false); });
         status_ = column_->add<ui::Label>(ui::tr("shell.loading"), bodyText());
         status_->color = ui::theme().textSecondary;
         scroll->setContent(std::move(content));
@@ -452,9 +461,22 @@ private:
             const bool otherArtist = playlist || (!track.artists.empty() && track.artists.front() != item_.albumArtist);
             const int number = playlist ? static_cast<int>(i) + 1 : track.indexNumber;
             const int index = static_cast<int>(i);
-            list->add<TrackRow>(track, number, otherArtist, [this, index] {
-                playTracks(session_, tracks_, index, false);
-            });
+            list->add<TrackRow>(
+                track, number, otherArtist, [this, index] { playTracks(session_, tracks_, index, false); },
+                [this, index] { enqueue({tracks_[static_cast<std::size_t>(index)]}, true); });
+        }
+    }
+
+    void enqueue(std::vector<jellyfin::Item> tracks, bool next) {
+        if (tracks.empty()) {
+            return;
+        }
+        const bool playing = session_.music().active();
+        session_.music().enqueue(std::move(tracks), next);
+        if (playing) {
+            if (ui::Application* app = ui::Application::current()) {
+                app->toast(ui::tr(next ? "music.queued_next" : "music.queued"), 2000);
+            }
         }
     }
 

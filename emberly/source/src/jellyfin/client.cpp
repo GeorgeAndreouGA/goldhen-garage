@@ -1,5 +1,7 @@
 #include "jellyfin/client.hpp"
 
+#include <algorithm>
+
 #include <utility>
 
 #include "core/version.hpp"
@@ -273,6 +275,41 @@ core::Result<core::Unit> Client::signOut(const core::CancelToken& token) const {
     return unit(request("POST", "/Sessions/Logout", {}, token));
 }
 
+namespace {
+Session gameMusicSession(const Session& session) {
+    Session game = session;
+    game.token.clear();
+    game.gameToken.clear();
+    game.deviceId = session.deviceId + "-game";
+    game.deviceName = "Emberly game music";
+    return game;
+}
+}  // namespace
+
+core::Result<std::string> Client::signInGameMusic(const std::string& user, const std::string& password,
+                                                  const core::CancelToken& token) const {
+    const Client game(http_, gameMusicSession(session_));
+    auto auth = game.signIn(user, password, token);
+    if (!auth.ok()) {
+        return auth.error();
+    }
+    return auth.value().token;
+}
+
+core::Result<std::vector<std::string>> Client::certificateChain(const core::CancelToken& token) const {
+    return http_.fetchCertificateChain(session_.baseUrl + "/", session_.pin, token);
+}
+
+core::Result<core::Unit> Client::signOutGameMusic(const std::string& gameToken, const core::CancelToken& token) const {
+    if (gameToken.empty()) {
+        return core::Unit{};
+    }
+    Session game = gameMusicSession(session_);
+    game.token = gameToken;
+    game.userId = session_.userId;
+    return Client(http_, game).signOut(token);
+}
+
 core::Result<ItemPage> Client::libraries(const core::CancelToken& token) const {
     return parsed<ItemPage>(request("GET", userPath("/Views", "/UserViews") + userQuery().str(), {}, token), parseItemPage);
 }
@@ -296,6 +333,34 @@ core::Result<ItemPage> Client::nextUp(int limit, const core::CancelToken& token)
 }
 
 core::Result<ItemPage> Client::items(const ItemQuery& itemQuery, const core::CancelToken& token) const {
+    const auto artistType = std::find(itemQuery.includeTypes.begin(), itemQuery.includeTypes.end(), "MusicArtist");
+    if (session_.emby && !itemQuery.searchTerm.empty() && artistType != itemQuery.includeTypes.end()) {
+        // Emby keeps artists out of /Items: a search finds them on /Artists, the rest as usual
+        net::Query artistQuery = userQuery();
+        artistQuery.add("searchTerm", itemQuery.searchTerm)
+            .add("limit", itemQuery.limit)
+            .add("fields", kFields)
+            .add("enableImageTypes", kImageTypes);
+        auto artists = parsed<ItemPage>(request("GET", "/Artists" + artistQuery.str(), {}, token), parseItemPage);
+        if (!artists.ok()) {
+            return artists;
+        }
+        ItemQuery rest = itemQuery;
+        rest.includeTypes.erase(rest.includeTypes.begin() + (artistType - itemQuery.includeTypes.begin()));
+        if (rest.includeTypes.empty()) {
+            return artists;
+        }
+        auto others = items(rest, token);
+        if (!others.ok()) {
+            return others;
+        }
+        ItemPage page = std::move(artists.value());
+        for (auto& item : others.value().items) {
+            page.items.push_back(std::move(item));
+        }
+        page.total += others.value().total;
+        return page;
+    }
     net::Query query = userQuery();
     if (!itemQuery.parentId.empty()) {
         query.add("parentId", itemQuery.parentId);

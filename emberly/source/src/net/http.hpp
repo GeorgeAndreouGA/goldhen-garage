@@ -62,6 +62,12 @@ public:
     core::Result<core::CertificateInfo> fetchCertificate(const std::string& url,
                                                          const core::CancelToken& token = {}) const;
 
+    // The certificates the server of `url` sends (PEM, its own first), read over a checked connection: the usual
+    // certificate check, or the pin when there is one. For the in-game music plugin, which trusts only these and
+    // the bundled authorities.
+    core::Result<std::vector<std::string>> fetchCertificateChain(const std::string& url, const std::string& pin,
+                                                                 const core::CancelToken& token = {}) const;
+
 
 private:
     core::Result<HttpResponse> perform(const HttpRequest& request, const std::string& pin,

@@ -393,7 +393,19 @@ private:
         status_->color = ui::theme().textSecondary;
         const core::CancelToken token = token_;
         run<core::Result<jellyfin::AuthResult>>(
-            [client, user, password, token] { return client->signIn(user, password, token); },
+            [client, user, password, token] {
+                auto auth = client->signIn(user, password, token);
+                if (auth.ok()) {
+                    // the in-game music plugin's own sign-in: without it, game music is off (Emberly works)
+                    auto game = client->signInGameMusic(user, password, token);
+                    if (game.ok()) {
+                        auth.value().gameToken = game.value();
+                    } else {
+                        PF_LOG_WARN("game music sign-in: %s", game.error().message.c_str());
+                    }
+                }
+                return auth;
+            },
             [this](core::Result<jellyfin::AuthResult> auth) {
                 if (!auth.ok()) {
                     showError(status_, errorText(auth.error()));
@@ -505,7 +517,10 @@ std::unique_ptr<ui::Screen> makeQuickConnect(AppSession& session) {
 void signOut(AppSession& session) {
     ui::Application* app = ui::Application::current();
     if (const auto client = session.client()) {
-        app->pool().submit([client] { (void)client->signOut(); });
+        app->pool().submit([client] {
+            (void)client->signOut();
+            (void)client->signOutGameMusic(client->session().gameToken);  // the plugin's sign-in ends too
+        });
     }
     session.forgetToken();
     showUsers(session);

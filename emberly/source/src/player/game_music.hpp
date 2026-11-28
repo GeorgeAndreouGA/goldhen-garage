@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "jellyfin/client.hpp"
 #include "player/queue.hpp"
@@ -13,7 +14,8 @@ namespace playfin::player {
 inline constexpr const char* kGameMusicFile = "game-music.txt";
 inline constexpr std::size_t kGameMusicMaxTracks = 500;  // the plugin's limit
 
-// The stream the plugin plays: the server turns the track into 48 kHz stereo MP3 (one decoder on the console).
+// The stream the plugin plays: the server turns the track into 48 kHz stereo MP3 (one decoder on the console). It
+// carries the plugin's own token (session.gameToken), never Emberly's.
 std::string gameMusicStreamUrl(const jellyfin::Session& session, const std::string& itemId);
 
 struct GameMusicSnapshot {
@@ -22,6 +24,13 @@ struct GameMusicSnapshot {
     int volume = 100;
     double positionSeconds = 0;  // into the current track
 };
+
+// The certificates the plugin trusts (game-music-ca.pem): the server's own (read over a checked connection), then
+// the authorities Emberly trusts. The first line names the server, so Emberly writes it again for another one.
+inline constexpr const char* kGameMusicCaFile = "game-music-ca.pem";
+std::string gameMusicCaHeader(const std::string& baseUrl);
+std::string gameMusicCaText(const std::string& baseUrl, const std::vector<std::string>& serverChain,
+                            const std::string& authorities);
 
 // The file's text: the tracks in play order from the current one (all of them, wrapped, when the queue repeats).
 // USB files are left out (the plugin plays from the server). An empty queue: no tracks, nothing plays.

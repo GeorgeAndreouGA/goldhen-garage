@@ -28,6 +28,8 @@ attr_public uint32_t g_pluginVersion = 0x00000100;  // 1.00
 
 #define QUEUE_PATH "/data/Emberly/game-music.txt"
 #define STATE_PATH "/data/Emberly/game-music-state.txt"
+#define CA_PATH "/data/Emberly/game-music-ca.pem"
+#define MAX_CERTS 400
 #define EMBERLY_TITLE "EMBR00001"
 #define START_DELAY_MS 8000  // the game starts its own audio and network first
 #define PAD_DATA_SIZE 0x78   // ScePadData; buttons are its first 32 bits
@@ -49,7 +51,7 @@ static int (*p_sceHttpDeleteRequest)(int);
 static int (*p_sceHttpSendRequest)(int, const void*, size_t);
 static int (*p_sceHttpGetStatusCode)(int, int*);
 static int (*p_sceHttpReadData)(int, void*, unsigned int);
-static int (*p_sceHttpsDisableOption)(int, unsigned int);
+static int (*p_sceHttpsLoadCert)(int, int, const void**, const void*, const void*);
 static int (*p_sceHttpSetConnectTimeOut)(int, unsigned int);
 static int (*p_sceHttpSetRecvTimeOut)(int, unsigned int);
 static int (*p_sceHttpAddRequestHeader)(int, const char*, const char*, unsigned int);
@@ -94,7 +96,7 @@ static int find_all(void) {
     bad |= find("libSceHttp.sprx", "sceHttpSendRequest", &p_sceHttpSendRequest);
     bad |= find("libSceHttp.sprx", "sceHttpGetStatusCode", &p_sceHttpGetStatusCode);
     bad |= find("libSceHttp.sprx", "sceHttpReadData", &p_sceHttpReadData);
-    bad |= find("libSceHttp.sprx", "sceHttpsDisableOption", &p_sceHttpsDisableOption);
+    bad |= find("libSceHttp.sprx", "sceHttpsLoadCert", &p_sceHttpsLoadCert);
     bad |= find("libSceHttp.sprx", "sceHttpSetConnectTimeOut", &p_sceHttpSetConnectTimeOut);
     bad |= find("libSceHttp.sprx", "sceHttpSetRecvTimeOut", &p_sceHttpSetRecvTimeOut);
     bad |= find("libSceHttp.sprx", "sceHttpAddRequestHeader", &p_sceHttpAddRequestHeader);
@@ -108,6 +110,59 @@ static int find_all(void) {
 // ---- HTTP ----
 
 static int http_ctx = -1;
+static int trust_loaded = 0;  // the certificates Emberly handed over are in the HTTP library
+
+static char* c_read_file(const char* path, long* size);
+
+typedef struct {
+    const void* ptr;
+    size_t size;
+} ssl_data;  // SceSslData
+
+// The server's own certificates and the authorities Emberly trusts (game-music-ca.pem): HTTPS checks the server
+// against them, with the console's checks all on (its own list is too old for today's certificates).
+static void load_trust(void) {
+    long size = 0;
+    char* text = c_read_file(CA_PATH, &size);
+    if (text == NULL) {
+        bgm_log("no %s", CA_PATH);
+        return;
+    }
+    const char** starts = (const char**)calloc(MAX_CERTS, sizeof(char*));
+    size_t* lengths = (size_t*)calloc(MAX_CERTS, sizeof(size_t));
+    ssl_data* data = (ssl_data*)calloc(MAX_CERTS, sizeof(ssl_data));
+    const void** list = (const void**)calloc(MAX_CERTS, sizeof(void*));
+    uint8_t* der = (uint8_t*)malloc((size_t)size);
+    if (starts && lengths && data && list && der) {
+        const int count = bgm_split_pem(text, (size_t)size, starts, lengths, MAX_CERTS);
+        for (int i = 0; i < count; ++i) {
+            data[i].ptr = starts[i];
+            data[i].size = lengths[i];
+            list[i] = &data[i];
+        }
+        int ret = count > 0 ? p_sceHttpsLoadCert(http_ctx, count, list, NULL, NULL) : -1;
+        if (ret < 0 && count > 0) {
+            // the same certificates as DER, in case this firmware wants them so
+            size_t used = 0;
+            for (int i = 0; i < count; ++i) {
+                const size_t n = bgm_pem_to_der(starts[i], lengths[i], der + used, (size_t)size - used);
+                data[i].ptr = der + used;
+                data[i].size = n;
+                used += n;
+            }
+            ret = p_sceHttpsLoadCert(http_ctx, count, list, NULL, NULL);
+        }
+        bgm_log("%d certificates: %x", count, ret);
+        trust_loaded = ret >= 0;
+    }
+    // the HTTP library keeps its own copy once loaded
+    free(starts);
+    free(lengths);
+    free(data);
+    free(list);
+    free(der);
+    free(text);
+}
 
 static int http_ready(void) {
     if (http_ctx >= 0) {
@@ -126,6 +181,7 @@ static int http_ready(void) {
         http_ctx = -1;
         return -1;
     }
+    load_trust();
     return 0;
 }
 
@@ -145,6 +201,10 @@ static void* c_open(const char* url, int* status) {
     if (http_ready() != 0) {
         return NULL;
     }
+    if (strncmp(url, "https://", 8) == 0 && !trust_loaded) {
+        *status = BGM_STATUS_NO_TRUST;  // never a connection that is not checked
+        return NULL;
+    }
     http_stream* s = (http_stream*)malloc(sizeof(http_stream));
     if (s == NULL) {
         return NULL;
@@ -155,9 +215,6 @@ static void* c_open(const char* url, int* status) {
         http_free(s);
         return NULL;
     }
-    // the console's certificate list is old and cannot be updated: a valid Let's Encrypt or self-signed
-    // certificate of a home server would fail it (Emberly itself checks the server's certificate)
-    p_sceHttpsDisableOption(s->tmpl, 0x01 | 0x04 | 0x08 | 0x10 | 0x20);
     p_sceHttpSetConnectTimeOut(s->tmpl, 10 * 1000 * 1000);
     p_sceHttpSetRecvTimeOut(s->tmpl, 15 * 1000 * 1000);
     s->conn = p_sceHttpCreateConnectionWithURL(s->tmpl, url, 1);
@@ -173,7 +230,8 @@ static void* c_open(const char* url, int* status) {
     int code = 0;
     if (sent < 0 || p_sceHttpGetStatusCode(s->req, &code) < 0 || (code != 200 && code != 206)) {
         bgm_log("send %x status %d", sent, code);
-        *status = code;
+        // a failed certificate check (0x8095F0xx: the HTTPS errors) is reported as such
+        *status = sent < 0 && ((unsigned)sent & 0xFFFFFF00u) == 0x8095F000u ? BGM_STATUS_NO_TRUST : code;
         http_free(s);
         return NULL;
     }

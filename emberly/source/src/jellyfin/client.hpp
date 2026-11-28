@@ -25,6 +25,7 @@ struct Session {
     std::string deviceName;
     std::string token;       // empty before sign-in
     std::string userId;
+    std::string gameToken;   // the in-game music plugin's own sign-in (empty: none)
     bool emby = false;       // an Emby server: its /Users/{id}/… paths and X-Emby-* headers
     long connectTimeoutMs = 5000;
 };
@@ -119,6 +120,14 @@ public:
     core::Result<AuthResult> quickConnectFinish(const std::string& secret, const core::CancelToken& token = {}) const;
     core::Result<UserInfo> currentUser(const core::CancelToken& token = {}) const;
     core::Result<core::Unit> signOut(const core::CancelToken& token = {}) const;
+    // A second sign-in for the in-game music plugin, as its own device ("Emberly game music"): the server lists it
+    // apart and it can be revoked there alone. Its token.
+    core::Result<std::string> signInGameMusic(const std::string& user, const std::string& password,
+                                              const core::CancelToken& token = {}) const;
+    // Ends that sign-in on the server.
+    // The certificates the server sends, read over a checked connection (net::HttpClient::fetchCertificateChain).
+    core::Result<std::vector<std::string>> certificateChain(const core::CancelToken& token = {}) const;
+    core::Result<core::Unit> signOutGameMusic(const std::string& gameToken, const core::CancelToken& token = {}) const;
 
     core::Result<ItemPage> libraries(const core::CancelToken& token = {}) const;
     core::Result<ItemPage> latest(const std::string& libraryId, int limit, const core::CancelToken& token = {}) const;
