@@ -9,7 +9,7 @@ ref="${GITHUB_SHA:-main}"
 made=0
 skipped=0
 
-while IFS=$'\t' read -r tag name folder pkg summary extra; do
+while IFS=$'\t' read -r tag name folder files summary extra; do
   [[ -z "${tag// }" || "$tag" == \#* ]] && continue
 
   if gh release view "$tag" >/dev/null 2>&1; then
@@ -17,10 +17,17 @@ while IFS=$'\t' read -r tag name folder pkg summary extra; do
     skipped=$((skipped + 1))
     continue
   fi
-  if [[ ! -f "$folder/$pkg" ]]; then
-    echo "error: $folder/$pkg not found for $tag" >&2
-    exit 1
-  fi
+  # The files column can list several files, separated by spaces; the first is the PKG.
+  read -ra names <<< "$files"
+  pkg="${names[0]}"
+  assets=()
+  for f in "${names[@]}"; do
+    if [[ ! -f "$folder/$f" ]]; then
+      echo "error: $folder/$f not found for $tag" >&2
+      exit 1
+    fi
+    assets+=("$folder/$f")
+  done
 
   notes=$(mktemp)
   {
@@ -34,7 +41,7 @@ while IFS=$'\t' read -r tag name folder pkg summary extra; do
     echo "_Not yet tested on a real console._"
   } > "$notes"
 
-  gh release create "$tag" "$folder/$pkg" --title "$name" --notes-file "$notes" --target "$ref" --latest=false
+  gh release create "$tag" "${assets[@]}" --title "$name" --notes-file "$notes" --target "$ref" --latest=false
   echo "made  $tag"
   made=$((made + 1))
 done < "$manifest"

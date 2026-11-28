@@ -8,16 +8,12 @@ Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/
 
 | App | What it does | PKG to install | Title ID |
 | --- | --- | --- | --- |
-| [**Emberly**](emberly/) | A media client for Emby (and Jellyfin) servers: movies, TV and music, with search, a play queue and direct play up to 1080p. A fork of [Playfin](https://github.com/LowganDev/PlayfinPS4). | [`IV0001-EMBR00001_00-EMBERLYPS4000000.pkg`](emberly/IV0001-EMBR00001_00-EMBERLYPS4000000.pkg) | `EMBR00001` |
+| [**Emberly**](emberly/) | A media client for Emby (and Jellyfin) servers: movies, TV and music, with search, a play queue and direct play up to 1080p. Comes with an optional GoldHEN plugin that keeps your music playing in games. A fork of [Playfin](https://github.com/LowganDev/PlayfinPS4). | [`IV0001-EMBR00001_00-EMBERLYPS4000000.pkg`](emberly/IV0001-EMBR00001_00-EMBERLYPS4000000.pkg)<br>plugin: [`emberly_bgm.prx`](emberly/emberly_bgm.prx) | `EMBR00001` |
 | [**NetSave**](netsave/) | Finds SMB, FTP, SFTP and NFS shares on your home network, then backs up your game saves to one and restores them. | [`IV0000-NETS00001_00-PS4NETSAVE000000.pkg`](netsave/IV0000-NETS00001_00-PS4NETSAVE000000.pkg) | `NETS00001` |
 | [**Pad Tester**](pad-tester/) | Shows everything a controller reports, live: stick drift and range, trigger travel, every button, touchpad, motion, light bar and rumble. | [`IV0000-PADT00001_00-PADTESTER0000000.pkg`](pad-tester/IV0000-PADT00001_00-PADTESTER0000000.pkg) | `PADT00001` |
 | [**Ambient Frame**](ambient-frame/) | A clock, photo frame and ambient-music screen for when the PS4 is idle: photos from the web or your own, weather, night mode and eight generated soundscapes. | [`AmbientFrame_v1.02.pkg`](ambient-frame/AmbientFrame_v1.02.pkg) | `AMBF00001` |
 | [**Lumen**](lumen/) | Offline AI chat on the console's own GPU, with a choice of Qwen3.5 models (0.8B to 9B), voice chat and a Python runner. A fork of [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm). The PKG is the app alone; its README shows how to add models. | [`Lumen-1.00-app.pkg`](lumen/Lumen-1.00-app.pkg) | `LUMN00001` |
 | [**Platter**](platter/) | Checks your drives' health on the console: SMART data, a read-only surface scan and a plain verdict (Healthy, Watch it or Failing). | [`Platter_v1.00.pkg`](platter/Platter_v1.00.pkg) | `PLTR00001` |
-
-### On the way
-
-- **Emberly update:** a redesign, plus music that keeps playing while you game.
 
 ## Screens
 

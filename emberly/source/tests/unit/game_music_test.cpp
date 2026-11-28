@@ -1,0 +1,130 @@
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+#include "player/game_music.hpp"
+#include "player/queue.hpp"
+
+extern "C" {
+#include "../ps4/emberly_bgm/source/bgm_core.h"
+}
+
+using namespace playfin;
+using player::Queue;
+using player::Repeat;
+
+namespace {
+
+jellyfin::Session embySession() {
+    jellyfin::Session session;
+    session.baseUrl = "https://media.example.com:8443/emby";
+    session.token = "tok en";
+    session.deviceId = "dev1";
+    session.emby = true;
+    return session;
+}
+
+std::vector<jellyfin::Item> tracks(int count) {
+    std::vector<jellyfin::Item> out;
+    for (int i = 0; i < count; ++i) {
+        jellyfin::Item item;
+        item.id = "id" + std::to_string(i);
+        item.name = "Song\t" + std::to_string(i);
+        item.artists = {"Artist A", "B"};
+        item.runTimeTicks = (180 + i) * 10000000LL;
+        out.push_back(item);
+    }
+    return out;
+}
+
+// what the plugin reads out of the text
+bgm_queue parse(const std::string& text) {
+    bgm_queue queue;
+    REQUIRE(bgm_parse_queue(text.data(), text.size(), &queue) == 0);
+    return queue;
+}
+
+}  // namespace
+
+TEST_CASE("the game music stream asks the server for 48 kHz stereo MP3 with the token in the address") {
+    const std::string url = player::gameMusicStreamUrl(embySession(), "abc");
+    CHECK(url.rfind("https://media.example.com:8443/emby/Audio/abc/stream.mp3?", 0) == 0);
+    CHECK(url.find("AudioCodec=mp3") != std::string::npos);
+    CHECK(url.find("AudioSampleRate=48000") != std::string::npos);
+    CHECK(url.find("AudioChannels=2") != std::string::npos);
+    CHECK(url.find("api_key=tok%20en") != std::string::npos);
+    jellyfin::Session jelly = embySession();
+    jelly.emby = false;
+    const std::string jellyUrl = player::gameMusicStreamUrl(jelly, "abc");
+    CHECK(jellyUrl.find("ApiKey=tok%20en") != std::string::npos);
+    CHECK(jellyUrl.find("api_key") == std::string::npos);
+}
+
+TEST_CASE("the plugin reads the queue Emberly hands over, from the current track on") {
+    Queue queue(1);
+    queue.set(tracks(5), 2, false);
+    player::GameMusicSnapshot snapshot;
+    snapshot.stamp = 1732700000123ULL;
+    snapshot.playing = true;
+    snapshot.volume = 65;
+    snapshot.positionSeconds = 42.5;
+    bgm_queue read = parse(player::gameMusicText(embySession(), queue, snapshot));
+    CHECK(read.stamp == 1732700000123ULL);
+    CHECK(read.playing == 1);
+    CHECK(read.volume == 65);
+    CHECK(read.repeat == BGM_REPEAT_OFF);
+    CHECK(read.position_ms == 42500);
+    REQUIRE(read.count == 3);  // tracks 2, 3, 4
+    CHECK(std::string(read.tracks[0].title) == "Song 2");  // the tab is gone
+    CHECK(std::string(read.tracks[0].artist) == "Artist A, B");
+    CHECK(read.tracks[0].duration_ms == 182000);
+    CHECK(std::string(read.tracks[2].url).find("/Audio/id4/stream.mp3?") != std::string::npos);
+    bgm_free_queue(&read);
+}
+
+TEST_CASE("a repeating queue hands over every track, wrapped from the current one") {
+    Queue queue(1);
+    queue.set(tracks(4), 2, false);
+    queue.setRepeat(Repeat::All);
+    bgm_queue read = parse(player::gameMusicText(embySession(), queue, {}));
+    CHECK(read.repeat == BGM_REPEAT_ALL);
+    REQUIRE(read.count == 4);
+    CHECK(std::string(read.tracks[0].url).find("/id2/") != std::string::npos);
+    CHECK(std::string(read.tracks[3].url).find("/id1/") != std::string::npos);
+    CHECK(read.playing == 0);
+    bgm_free_queue(&read);
+}
+
+TEST_CASE("USB tracks are left out and an empty queue plays nothing") {
+    std::vector<jellyfin::Item> items = tracks(3);
+    items[0].localUrl = "/mnt/usb0/a.mp3";
+    Queue queue(1);
+    queue.set(items, 0, false);
+    player::GameMusicSnapshot snapshot;
+    snapshot.playing = true;
+    snapshot.positionSeconds = 30;
+    bgm_queue read = parse(player::gameMusicText(embySession(), queue, snapshot));
+    CHECK(read.count == 2);
+    CHECK(read.position_ms == 0);  // the position was the USB track's
+    bgm_free_queue(&read);
+
+    bgm_queue none = parse(player::gameMusicText(embySession(), Queue{}, snapshot));
+    CHECK(none.count == 0);
+    CHECK(none.playing == 0);
+    bgm_free_queue(&none);
+}
+
+TEST_CASE("a queue's play order from the current track") {
+    Queue queue(1);
+    queue.set(tracks(4), 1, false);
+    const auto rest = queue.fromCurrent(false, 10);
+    REQUIRE(rest.size() == 3);
+    CHECK(rest[0]->id == "id1");
+    CHECK(rest[2]->id == "id3");
+    const auto all = queue.fromCurrent(true, 10);
+    REQUIRE(all.size() == 4);
+    CHECK(all[3]->id == "id0");
+    CHECK(queue.fromCurrent(true, 2).size() == 2);
+    CHECK(Queue{}.fromCurrent(true, 5).empty());
+}

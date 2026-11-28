@@ -20,19 +20,38 @@ The main files are `src/jellyfin/client.{hpp,cpp}`, `src/jellyfin/models.*`, `sr
 
 ## Look
 
-Emberly has its own default theme, **Ember**:
-- warm charcoal with film grain and an ember-orange accent (dark text on it)
-- Commissioner typeface (with Greek and Cyrillic) and a lowercase "emberly" wordmark
-- the focused item's backdrop behind the screen, with a light frame on the focused card in place of a glow
-- on Home, a spotlight with the focused item's title, details and story, and Continue watching first
+The default theme, **Emby**, follows Emby's own apps:
+- near-black grey with a soft gradient
+- Emby green as the accent, with a green ring on the focused card and a green underline on the current tab
+- Noto Sans, and a lowercase "emberly" wordmark with a green "e"
+- Home starts with **My Media** (your libraries), then Continue watching, Next up and Latest
 
-Playfin's other themes are still in Settings › Theme.
+**Ember** (warm charcoal and orange, with a spotlight of the focused item) and Playfin's own themes are still in
+Settings › Theme.
+
+## Music while you play games
+
+Emberly comes with a GoldHEN plugin, `emberly_bgm.prx`. Leave Emberly with music playing, start a game, and the same
+queue plays on from the same spot. Hold **L3 + R3** in the game to control it:
+- let go to play or pause
+- D-pad right or left for the next or previous track
+- D-pad up or down for the volume
+
+To install it, copy `emberly_bgm.prx` to `/data/GoldHEN/plugins/` and add this to `/data/GoldHEN/plugins.ini`:
+
+```ini
+[default]
+/data/GoldHEN/plugins/emberly_bgm.prx
+```
+
+Details, limits and how it works are in `ps4/emberly_bgm/README.md` in the source.
 
 ## Install on the PS4
 
 1. Copy `IV0001-EMBR00001_00-EMBERLYPS4000000.pkg` to the console, either to a USB drive or by GoldHEN FTP (port 2121) into `/data/pkg/`.
 2. Go to **Settings › Debug Settings › Game › Package Installer** and install it.
-3. Start **Emberly**, choose to add a server, and enter your proxy address, for example `https://emby.example.com`. Then sign in with your Emby username and password.
+3. Optional: install the in-game music plugin (above).
+4. Start **Emberly**, choose to add a server, and enter your proxy address, for example `https://emby.example.com`. Then sign in with your Emby username and password.
 
 ## Build it yourself (Linux with Docker)
 

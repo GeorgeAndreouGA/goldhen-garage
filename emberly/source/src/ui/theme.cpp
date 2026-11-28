@@ -133,6 +133,30 @@ void surfaces(Theme& t, std::uint32_t background, std::uint32_t surface, std::ui
 std::vector<ThemeChoice> makeThemes() {
     const Color white = rgb(0xFFFFFF);
     std::vector<ThemeChoice> themes;
+    // Emby: the look of Emby's own apps, the default for an Emby server. Its dark greys, its green (a shade darker, so white reads on it), flat square-ish
+    // cards with a green outline when focused, the underlined header tabs, Noto Sans, no backdrop behind Home.
+    Theme emby;
+    emby.id = "emby";
+    emby.font = font("NotoSans", "NotoSans-Regular.ttf", "NotoSans-Bold.ttf", "NotoSans-Bold.ttf", true, true);
+    surfaces(emby, 0x101010, 0x1C1C1C, 0x262626, 0x303030, 0xEEEEEE, 0x9E9E9E, 0x262626);
+    emby.backgroundKind = BackgroundKind::Gradient;
+    emby.gradientTop = rgb(0x181818);
+    emby.gradientBottom = rgb(0x0B0B0B);
+    emby.backdropKind = BackdropKind::Shade;
+    emby.backdropBrightness = 0.55f;
+    emby.backdropFollowsFocus = false;
+    emby.focusStyle = FocusStyle::Ring;
+    emby.focusInAccent = true;
+    emby.focusRingWidth = 4;
+    emby.glowStrength = 0;
+    emby.cardShadow = 0.3f;
+    emby.radius = 3;
+    emby.tabStyle = TabStyle::Underline;
+    emby.scrim = {0, 0, 0, 0xC0};
+    emby.fontHeading = 28;
+    emby.fontDisplay = 80;
+    themes.push_back({"emby", "Emby", emby, {"theme", rgb(0x45A340), rgb(0xFFFFFF)}});
+
     // Ember: Emberly's own look, the default. Warm charcoal like a dim cinema, an ember-orange accent with dark
     // text on it, film grain, the focused item's backdrop behind the screen, tight corners and a plain light frame
     // around the focused card instead of a glow. Commissioner (with Greek and Cyrillic) for every text.

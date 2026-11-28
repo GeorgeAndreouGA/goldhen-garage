@@ -1,5 +1,6 @@
 file(GLOB PLAYFIN_UNIT_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/unit/*_test.cpp)
-add_executable(playfin_tests unit/main.cpp ${PLAYFIN_UNIT_TESTS})
+add_executable(playfin_tests unit/main.cpp ${PLAYFIN_UNIT_TESTS}
+    ${CMAKE_SOURCE_DIR}/ps4/emberly_bgm/source/bgm_core.c)  # the game music plugin's parser
 target_link_libraries(playfin_tests PRIVATE playfin_core doctest)
 target_include_directories(playfin_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(playfin_tests PRIVATE PLAYFIN_SOURCE_DIR="${CMAKE_SOURCE_DIR}"

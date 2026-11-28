@@ -1,0 +1,416 @@
+// Emberly in-game music: a GoldHEN plugin that goes on playing Emberly's music queue inside games.
+//
+// Emberly writes its queue to /data/Emberly/game-music.txt (the tracks as streams the server turns into MP3).
+// GoldHEN loads this plugin into the game; it streams those tracks over the console's own HTTP library, decodes
+// them (minimp3) and plays them on a background-music audio port. Hold L3 + R3:
+//   let go          play / pause
+//   + right / left  next / previous track
+//   + up / down     volume
+// Where it stopped goes to /data/Emberly/game-music-state.txt, so the next game goes on from there.
+//
+// Every system function is looked up at run time (sys_dynlib_load_prx + dlsym): the plugin links against no
+// module a game may not have loaded, and a missing one turns the plugin off instead of the game.
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "Common.h"
+#include "bgm_player.h"
+
+#define attr_public __attribute__((visibility("default")))
+#define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
+
+attr_public const char* g_pluginName = "emberly_bgm";
+attr_public const char* g_pluginDesc = "Emberly's music in your games (hold L3 + R3)";
+attr_public const char* g_pluginAuth = "Emberly";
+attr_public uint32_t g_pluginVersion = 0x00000100;  // 1.00
+
+#define QUEUE_PATH "/data/Emberly/game-music.txt"
+#define STATE_PATH "/data/Emberly/game-music-state.txt"
+#define EMBERLY_TITLE "EMBR00001"
+#define START_DELAY_MS 8000  // the game starts its own audio and network first
+#define PAD_DATA_SIZE 0x78   // ScePadData; buttons are its first 32 bits
+
+#define bgm_log(fmt, ...) klog("[emberly_bgm] " fmt "\n", ##__VA_ARGS__)
+
+// ---- system functions, found at run time ----
+
+static int (*p_sceNetInit)(void);
+static int (*p_sceNetPoolCreate)(const char*, int, int);
+static int (*p_sceSslInit)(size_t);
+static int (*p_sceHttpInit)(int, int, size_t);
+static int (*p_sceHttpCreateTemplate)(int, const char*, int, int);
+static int (*p_sceHttpDeleteTemplate)(int);
+static int (*p_sceHttpCreateConnectionWithURL)(int, const char*, int);
+static int (*p_sceHttpDeleteConnection)(int);
+static int (*p_sceHttpCreateRequestWithURL)(int, int, const char*, uint64_t);
+static int (*p_sceHttpDeleteRequest)(int);
+static int (*p_sceHttpSendRequest)(int, const void*, size_t);
+static int (*p_sceHttpGetStatusCode)(int, int*);
+static int (*p_sceHttpReadData)(int, void*, unsigned int);
+static int (*p_sceHttpsDisableOption)(int, unsigned int);
+static int (*p_sceHttpSetConnectTimeOut)(int, unsigned int);
+static int (*p_sceHttpSetRecvTimeOut)(int, unsigned int);
+static int (*p_sceHttpAddRequestHeader)(int, const char*, const char*, unsigned int);
+static int (*p_sceAudioOutInit)(void);
+static int (*p_sceAudioOutOpen)(int, int, int, unsigned int, unsigned int, unsigned int);
+static int (*p_sceAudioOutOutput)(int, const void*);
+static int (*p_sceAudioOutClose)(int);
+
+// the hooked ones: HOOK32 needs these names
+int (*scePadRead)(int, void*, int);
+int (*scePadReadState)(int, void*);
+HOOK_INIT(scePadRead);
+HOOK_INIT(scePadReadState);
+
+static int find(const char* module, const char* name, void* destination) {
+    int handle = 0;
+    if (sys_dynlib_load_prx(module, &handle) < 0 && handle == 0) {
+        bgm_log("cannot load %s", module);
+        return -1;
+    }
+    *(void**)destination = NULL;
+    sys_dynlib_dlsym(handle, name, destination);
+    if (*(void**)destination == NULL) {
+        bgm_log("%s has no %s", module, name);
+        return -1;
+    }
+    return 0;
+}
+
+static int find_all(void) {
+    int bad = 0;
+    bad |= find("libSceNet.sprx", "sceNetInit", &p_sceNetInit);
+    bad |= find("libSceNet.sprx", "sceNetPoolCreate", &p_sceNetPoolCreate);
+    bad |= find("libSceSsl.sprx", "sceSslInit", &p_sceSslInit);
+    bad |= find("libSceHttp.sprx", "sceHttpInit", &p_sceHttpInit);
+    bad |= find("libSceHttp.sprx", "sceHttpCreateTemplate", &p_sceHttpCreateTemplate);
+    bad |= find("libSceHttp.sprx", "sceHttpDeleteTemplate", &p_sceHttpDeleteTemplate);
+    bad |= find("libSceHttp.sprx", "sceHttpCreateConnectionWithURL", &p_sceHttpCreateConnectionWithURL);
+    bad |= find("libSceHttp.sprx", "sceHttpDeleteConnection", &p_sceHttpDeleteConnection);
+    bad |= find("libSceHttp.sprx", "sceHttpCreateRequestWithURL", &p_sceHttpCreateRequestWithURL);
+    bad |= find("libSceHttp.sprx", "sceHttpDeleteRequest", &p_sceHttpDeleteRequest);
+    bad |= find("libSceHttp.sprx", "sceHttpSendRequest", &p_sceHttpSendRequest);
+    bad |= find("libSceHttp.sprx", "sceHttpGetStatusCode", &p_sceHttpGetStatusCode);
+    bad |= find("libSceHttp.sprx", "sceHttpReadData", &p_sceHttpReadData);
+    bad |= find("libSceHttp.sprx", "sceHttpsDisableOption", &p_sceHttpsDisableOption);
+    bad |= find("libSceHttp.sprx", "sceHttpSetConnectTimeOut", &p_sceHttpSetConnectTimeOut);
+    bad |= find("libSceHttp.sprx", "sceHttpSetRecvTimeOut", &p_sceHttpSetRecvTimeOut);
+    bad |= find("libSceHttp.sprx", "sceHttpAddRequestHeader", &p_sceHttpAddRequestHeader);
+    bad |= find("libSceAudioOut.sprx", "sceAudioOutInit", &p_sceAudioOutInit);
+    bad |= find("libSceAudioOut.sprx", "sceAudioOutOpen", &p_sceAudioOutOpen);
+    bad |= find("libSceAudioOut.sprx", "sceAudioOutOutput", &p_sceAudioOutOutput);
+    bad |= find("libSceAudioOut.sprx", "sceAudioOutClose", &p_sceAudioOutClose);
+    return bad ? -1 : 0;
+}
+
+// ---- HTTP ----
+
+static int http_ctx = -1;
+
+static int http_ready(void) {
+    if (http_ctx >= 0) {
+        return 0;
+    }
+    p_sceNetInit();  // already done by most games: harmless
+    const int pool = p_sceNetPoolCreate("EmberlyNet", 64 * 1024, 0);
+    const int ssl = p_sceSslInit(256 * 1024);
+    if (pool < 0 || ssl < 0) {
+        bgm_log("net pool %x, ssl %x", pool, ssl);
+        return -1;
+    }
+    http_ctx = p_sceHttpInit(pool, ssl, 256 * 1024);
+    if (http_ctx < 0) {
+        bgm_log("http init %x", http_ctx);
+        http_ctx = -1;
+        return -1;
+    }
+    return 0;
+}
+
+typedef struct {
+    int tmpl, conn, req;
+} http_stream;
+
+static void http_free(http_stream* s) {
+    if (s->req >= 0) p_sceHttpDeleteRequest(s->req);
+    if (s->conn >= 0) p_sceHttpDeleteConnection(s->conn);
+    if (s->tmpl >= 0) p_sceHttpDeleteTemplate(s->tmpl);
+    free(s);
+}
+
+static void* c_open(const char* url, int* status) {
+    *status = 0;
+    if (http_ready() != 0) {
+        return NULL;
+    }
+    http_stream* s = (http_stream*)malloc(sizeof(http_stream));
+    if (s == NULL) {
+        return NULL;
+    }
+    s->tmpl = s->conn = s->req = -1;
+    s->tmpl = p_sceHttpCreateTemplate(http_ctx, "Emberly/1.0 (PlayStation 4; game music)", 2 /* HTTP/1.1 */, 1);
+    if (s->tmpl < 0) {
+        http_free(s);
+        return NULL;
+    }
+    // the console's certificate list is old and cannot be updated: a valid Let's Encrypt or self-signed
+    // certificate of a home server would fail it (Emberly itself checks the server's certificate)
+    p_sceHttpsDisableOption(s->tmpl, 0x01 | 0x04 | 0x08 | 0x10 | 0x20);
+    p_sceHttpSetConnectTimeOut(s->tmpl, 10 * 1000 * 1000);
+    p_sceHttpSetRecvTimeOut(s->tmpl, 15 * 1000 * 1000);
+    s->conn = p_sceHttpCreateConnectionWithURL(s->tmpl, url, 1);
+    if (s->conn >= 0) {
+        s->req = p_sceHttpCreateRequestWithURL(s->conn, 0 /* GET */, url, 0);
+    }
+    if (s->req < 0) {
+        bgm_log("request %x", s->req);
+        http_free(s);
+        return NULL;
+    }
+    const int sent = p_sceHttpSendRequest(s->req, NULL, 0);
+    int code = 0;
+    if (sent < 0 || p_sceHttpGetStatusCode(s->req, &code) < 0 || (code != 200 && code != 206)) {
+        bgm_log("send %x status %d", sent, code);
+        *status = code;
+        http_free(s);
+        return NULL;
+    }
+    *status = code;
+    return s;
+}
+
+static int c_read(void* stream, void* buf, int size) {
+    return p_sceHttpReadData(((http_stream*)stream)->req, buf, (unsigned int)size);
+}
+
+static void c_close(void* stream) { http_free((http_stream*)stream); }
+
+// ---- audio ----
+
+static int c_audio_open(void) {
+    p_sceAudioOutInit();  // the game's already did: harmless
+    // the background-music port first (the system lowers it under the game's sounds), else a main one
+    int port = p_sceAudioOutOpen(0xFF, 1 /* BGM */, 0, 256, BGM_RATE, 1 /* S16 stereo */);
+    if (port < 0) {
+        port = p_sceAudioOutOpen(0xFF, 0 /* MAIN */, 0, 256, BGM_RATE, 1);
+    }
+    if (port < 0) {
+        bgm_log("no audio port: %x", port);
+    }
+    return port;
+}
+
+static int c_audio_output(int port, const int16_t* frames) { return p_sceAudioOutOutput(port, frames); }
+static void c_audio_close(int port) { p_sceAudioOutClose(port); }
+
+// ---- the rest ----
+
+static void c_sleep(int ms) { sceKernelUsleep((unsigned int)ms * 1000); }
+static uint64_t c_now(void) { return sceKernelGetProcessTime() / 1000; }
+
+static void c_notify(const char* text) {
+    OrbisNotificationRequest request;
+    memset(&request, 0, sizeof(request));
+    request.type = NotificationRequest;
+    request.targetId = -1;
+    request.useIconImageUri = 1;
+    snprintf(request.message, sizeof(request.message), "%s", text);
+    snprintf(request.iconUri, sizeof(request.iconUri), "%s", "cxml://psnotification/tex_icon_system");
+    sceKernelSendNotificationRequest(0, &request, sizeof(request), 0);
+}
+
+static char* c_read_file(const char* path, long* size) {
+    FILE* f = fopen(path, "rb");
+    if (f == NULL) {
+        return NULL;
+    }
+    fseek(f, 0, SEEK_END);
+    long length = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (length < 0 || length > 4 * 1024 * 1024) {
+        fclose(f);
+        return NULL;
+    }
+    char* text = (char*)malloc((size_t)length + 1);
+    if (text == NULL) {
+        fclose(f);
+        return NULL;
+    }
+    length = (long)fread(text, 1, (size_t)length, f);
+    fclose(f);
+    text[length] = '\0';
+    *size = length;
+    return text;
+}
+
+static int c_write_file(const char* path, const char* text) {
+    char part[300];
+    snprintf(part, sizeof(part), "%s.part", path);
+    FILE* f = fopen(part, "wb");
+    if (f == NULL) {
+        return -1;
+    }
+    const size_t length = strlen(text);
+    const int ok = fwrite(text, 1, length, f) == length;
+    fclose(f);
+    if (!ok) {
+        return -1;
+    }
+    return sceKernelRename(part, path) < 0 ? -1 : 0;
+}
+
+typedef struct {
+    void (*main)(void*);
+    void* arg;
+    OrbisPthread thread;
+} c_thread;
+
+static void* c_thread_entry(void* arg) {
+    c_thread* t = (c_thread*)arg;
+    t->main(t->arg);
+    return NULL;
+}
+
+static void* c_thread_start(void (*main)(void*), void* arg, const char* name) {
+    c_thread* t = (c_thread*)calloc(1, sizeof(c_thread));
+    if (t == NULL) {
+        return NULL;
+    }
+    t->main = main;
+    t->arg = arg;
+    OrbisPthreadAttr attr;
+    scePthreadAttrInit(&attr);
+    scePthreadAttrSetstacksize(&attr, 256 * 1024);  // minimp3 decodes on the stack
+    const int err = scePthreadCreate(&t->thread, &attr, (void*)c_thread_entry, t, name);
+    scePthreadAttrDestroy(&attr);
+    if (err != 0) {
+        bgm_log("thread %s: %x", name, err);
+        free(t);
+        return NULL;
+    }
+    return t;
+}
+
+static void c_thread_join(void* thread) {
+    c_thread* t = (c_thread*)thread;
+    scePthreadJoin(t->thread, NULL);
+    free(t);
+}
+
+static const bgm_platform console = {
+    c_open,  c_read,  c_close,  c_audio_open, c_audio_output, c_audio_close,  c_sleep,
+    c_now,   c_notify, c_read_file, c_write_file, c_thread_start, c_thread_join,
+};
+
+// ---- the controller ----
+
+static bgm_player* player = NULL;
+
+typedef struct {
+    int handle;
+    bgm_chord chord;
+} pad_chord;
+static pad_chord chords[8];
+
+static void on_pad(int handle, uint32_t* buttons) {
+    pad_chord* slot = NULL;
+    for (int i = 0; i < 8; ++i) {
+        if (chords[i].handle == handle + 1) {
+            slot = &chords[i];
+            break;
+        }
+        if (slot == NULL && chords[i].handle == 0) {
+            slot = &chords[i];
+        }
+    }
+    if (slot == NULL) {
+        return;
+    }
+    if (slot->handle == 0) {
+        slot->handle = handle + 1;  // 0: a free slot
+    }
+    const bgm_command command = bgm_chord_feed(&slot->chord, buttons);
+    if (command != BGM_CMD_NONE) {
+        bgm_player_command(player, command);
+    }
+}
+
+int scePadReadState_hook(int handle, void* data) {
+    const int ret = HOOK_CONTINUE(scePadReadState, int (*)(int, void*), handle, data);
+    if (ret == 0 && data != NULL && player != NULL) {
+        on_pad(handle, (uint32_t*)data);
+    }
+    return ret;
+}
+
+int scePadRead_hook(int handle, void* data, int count) {
+    const int ret = HOOK_CONTINUE(scePadRead, int (*)(int, void*, int), handle, data, count);
+    if (ret > 0 && data != NULL && player != NULL) {
+        for (int i = 0; i < ret && i < count; ++i) {
+            on_pad(handle, (uint32_t*)((char*)data + (size_t)i * PAD_DATA_SIZE));
+        }
+    }
+    return ret;
+}
+
+// ---- GoldHEN ----
+
+static int hooked = 0;
+
+int32_t attr_public plugin_load(int32_t argc, const char* argv[]) {
+    (void)argc;
+    (void)argv;
+    struct proc_info info;
+    memset(&info, 0, sizeof(info));
+    if (sys_sdk_proc_info(&info) == 0 && strncmp(info.titleid, EMBERLY_TITLE, strlen(EMBERLY_TITLE)) == 0) {
+        bgm_log("inside Emberly: it plays its own music");
+        return 0;
+    }
+    bgm_log("v1.00 in %s (%s)", info.titleid, info.name);
+    if (find_all() != 0) {
+        bgm_log("a system function is missing: off");
+        return 0;
+    }
+    if (find("libScePad.sprx", "scePadRead", &scePadRead) != 0 ||
+        find("libScePad.sprx", "scePadReadState", &scePadReadState) != 0) {
+        return 0;
+    }
+    player = bgm_player_start(&console, QUEUE_PATH, STATE_PATH, START_DELAY_MS);
+    if (player == NULL) {
+        bgm_log("cannot start");
+        return 0;
+    }
+    HOOK32(scePadRead);
+    HOOK32(scePadReadState);
+    hooked = 1;
+    return 0;
+}
+
+int32_t attr_public plugin_unload(int32_t argc, const char* argv[]) {
+    (void)argc;
+    (void)argv;
+    if (hooked) {
+        UNHOOK(scePadRead);
+        UNHOOK(scePadReadState);
+        hooked = 0;
+    }
+    bgm_player* p = player;
+    player = NULL;
+    // the game is closing: a second at most (a stalled server must not hold it up)
+    bgm_player_detach(p, 1000);
+    return 0;
+}
+
+int32_t attr_module_hidden module_start(int64_t argc, const void* args) {
+    (void)argc;
+    (void)args;
+    return 0;
+}
+
+int32_t attr_module_hidden module_stop(int64_t argc, const void* args) {
+    (void)argc;
+    (void)args;
+    return 0;
+}

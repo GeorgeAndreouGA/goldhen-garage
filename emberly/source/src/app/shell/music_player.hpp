@@ -69,6 +69,8 @@ private:
     void failed(const char* why);
     jellyfin::PlaybackState playbackState() const;
     void send(player::ReportKind kind, const jellyfin::PlaybackState& state);
+    // The queue for the in-game music plugin (player/game_music.hpp), written when it changes and every 10 s.
+    void handOff();
     std::int64_t now() const;
 
     AppSession& session_;
@@ -87,6 +89,8 @@ private:
     unsigned changes_ = 0;
     unsigned notified_ = 0;
     std::vector<std::pair<const void*, std::function<void()>>> listeners_;
+    std::string handOffSignature_;
+    bool handedOff_ = false;
     long lastSecond_ = -1;
     bool lastPaused_ = false;
 };

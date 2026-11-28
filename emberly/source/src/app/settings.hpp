@@ -11,7 +11,7 @@ namespace playfin::app {
 
 // The user's choices, kept in settings.json in the data folder.
 struct Settings {
-    std::string theme = "ember";  // id in ui::themeChoices()
+    std::string theme = "emby";  // id in ui::themeChoices()
     std::string accent = "theme";      // "theme" (the theme's own) or an id in ui::accentPalette()
     std::int64_t maxBitrate = 40000000;  // bits/s, sent as MaxStreamingBitrate
     std::string language;                // UI language tag, "" = the console's

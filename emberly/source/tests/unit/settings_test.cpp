@@ -71,7 +71,7 @@ TEST_CASE("settings round trip") {
 TEST_CASE("missing settings give the defaults") {
     TempDir dir;
     const app::Settings settings = app::loadSettings(dir.path + "/settings.json");
-    CHECK(settings.theme == "ember");
+    CHECK(settings.theme == "emby");
     CHECK(settings.accent == "theme");
     CHECK(settings.maxBitrate == 40000000);
     CHECK(settings.language.empty());
@@ -170,7 +170,7 @@ TEST_CASE("a 2.1 settings file keeps its accent, on Projecteur") {
         out << R"({"version":1,"accent":"red","volume":80})";
     }
     const app::Settings settings = app::loadSettings(path);
-    CHECK(settings.theme == "ember");
+    CHECK(settings.theme == "emby");
     CHECK(settings.accent == "red");
 }
 
@@ -189,7 +189,7 @@ TEST_CASE("the theme round-trips; an unknown theme gives Projecteur") {
         out << R"({"version":1,"theme":"neon","accent":"green"})";
     }
     const app::Settings unknown = app::loadSettings(path);
-    CHECK(unknown.theme == "ember");
+    CHECK(unknown.theme == "emby");
     CHECK(unknown.accent == "green");
 }
 
@@ -204,8 +204,8 @@ TEST_CASE("the accent applies on top of the theme") {
     app::applyAppearance(settings);
     CHECK(ui::theme().accent.r == 0xBB);
     app::applyAppearance(app::Settings{});
-    CHECK(ui::theme().id == "ember");
-    CHECK(ui::theme().accent.r == 0xFF);
+    CHECK(ui::theme().id == "emby");
+    CHECK(ui::theme().accent.g == 0xA3);
 }
 
 // A film arrives in pieces of a few kilobytes: they are gathered into large writes (on the console every write

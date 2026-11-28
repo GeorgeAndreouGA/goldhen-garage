@@ -1,4 +1,4 @@
-# README screenshots (Emberly: Home starts on Continue watching, the libraries under it) (scripts/readme-shots.sh): sign in, then Home, details, the player, a library, a quick look,
+# README screenshots (Emberly's Emby theme: Home starts on My Media, Continue watching under it) (scripts/readme-shots.sh): sign in, then Home, details, the player, a library, a quick look,
 # search
 wait 20
 press Confirm
@@ -25,6 +25,8 @@ press Confirm
 wait 60
 wait 30
 screenshot home
+press Down
+wait 10
 press Confirm
 wait 60
 screenshot details
@@ -35,7 +37,7 @@ press Back
 wait 30
 press Back
 wait 20
-press Down
+press Up
 press Confirm
 wait 60
 screenshot library

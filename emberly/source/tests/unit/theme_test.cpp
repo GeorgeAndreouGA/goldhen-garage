@@ -125,11 +125,11 @@ struct ThemeGuard {
 };
 }  // namespace
 
-TEST_CASE("eight themes, in order, each a complete set of colours") {
+TEST_CASE("nine themes, in order, each a complete set of colours") {
     const auto& themes = themeChoices();
-    REQUIRE(themes.size() == 8);
-    const char* ids[] = {"ember", "projecteur", "slate", "chroma", "abyss", "mint", "violet", "daylight"};
-    const char* names[] = {"Ember", "Projecteur", "ElegantFin", "Ultrachromic", "Abyss", "Zesty", "Finimalism", "Plein jour"};
+    REQUIRE(themes.size() == 9);
+    const char* ids[] = {"emby", "ember", "projecteur", "slate", "chroma", "abyss", "mint", "violet", "daylight"};
+    const char* names[] = {"Emby", "Ember", "Projecteur", "ElegantFin", "Ultrachromic", "Abyss", "Zesty", "Finimalism", "Plein jour"};
     for (std::size_t i = 0; i < themes.size(); ++i) {
         CHECK(std::string(themes[i].id) == ids[i]);
         CHECK(std::string(themes[i].name) == names[i]);
@@ -138,14 +138,25 @@ TEST_CASE("eight themes, in order, each a complete set of colours") {
         CHECK(themes[i].tokens.surface.a == 255);
         REQUIRE(themes[i].tokens.font.family != nullptr);
     }
-    CHECK(std::string(themeById("nope").id) == "ember");
+    CHECK(std::string(themeById("nope").id) == "emby");
     CHECK(std::string(themeById("violet").tokens.font.family) == "Outfit");
+}
+
+TEST_CASE("Emby is the default: Emby's greys and green, Noto Sans, a green ring, no backdrop on Home") {
+    const ThemeChoice& emby = themeById("emby");
+    REQUIRE(std::string(emby.id) == "emby");
+    CHECK(&emby == &themeChoices().front());
+    CHECK(std::string(emby.tokens.font.family) == "NotoSans");
+    CHECK(emby.tokens.focusStyle == FocusStyle::Ring);
+    CHECK(emby.tokens.focusInAccent);
+    CHECK_FALSE(emby.tokens.backdropFollowsFocus);
+    CHECK(emby.accent.accent.g > emby.accent.accent.r);  // green
+    CHECK(contrastRatio(emby.accent.onAccent, emby.accent.accent) >= 3.0);
 }
 
 TEST_CASE("Ember is Emberly's own look: warm, grain, a light frame, Commissioner") {
     const ThemeChoice& ember = themeById("ember");
     REQUIRE(std::string(ember.id) == "ember");
-    CHECK(&ember == &themeChoices().front());
     CHECK(std::string(ember.tokens.font.family) == "Commissioner");
     CHECK(ember.tokens.font.cyrillic);
     CHECK(ember.tokens.backgroundKind == BackgroundKind::Grain);

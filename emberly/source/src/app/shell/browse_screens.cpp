@@ -269,8 +269,17 @@ private:
         auto open = [this](const jellyfin::Item& item) { openItem(session_, item); };
         const std::size_t firstRow = column_->children().size();
         bool any = false;
-        // what you were watching first (the first focus lands on it), then Next up, the libraries, what is on TV,
-        // the downloads and the latest additions
+        // Emby's order: My Media (the libraries), Continue watching, Next up, what is on TV, the downloads, the latest
+        // additions. With the spotlight (Ember) what you were watching comes first, under it.
+        std::vector<jellyfin::Item> libraries = data.libraries.value().items;
+        for (jellyfin::Item& card : driveCards(data.drives)) {
+            libraries.push_back(std::move(card));
+        }
+        const bool librariesFirst = !ui::theme().backdropFollowsFocus;
+        if (librariesFirst && !libraries.empty()) {
+            addItemRow(*column_, ui::tr("shell.home.libraries"), session_, libraries, true, open);
+            any = true;
+        }
         if (data.resume.ok() && !data.resume.value().items.empty()) {
             resumeRow_ = addItemRow(*column_, ui::tr("shell.home.resume"), session_, data.resume.value().items, true, open);
             any = true;
@@ -279,11 +288,7 @@ private:
             nextUpRow_ = addItemRow(*column_, ui::tr("shell.home.next_up"), session_, data.nextUp.value().items, true, open);
             any = true;
         }
-        std::vector<jellyfin::Item> libraries = data.libraries.value().items;
-        for (jellyfin::Item& card : driveCards(data.drives)) {
-            libraries.push_back(std::move(card));
-        }
-        if (!libraries.empty()) {
+        if (!librariesFirst && !libraries.empty()) {
             addItemRow(*column_, ui::tr("shell.home.libraries"), session_, libraries, true, open);
             any = true;
         }

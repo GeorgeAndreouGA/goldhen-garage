@@ -1547,6 +1547,42 @@ TEST_CASE("music plays an album from a track, reports it and skips to the next o
     CHECK(reported(server, "/Sessions/Playing/Stopped", tracks[3].id));
 }
 
+TEST_CASE("the music queue is handed to the in-game music plugin as it plays, pauses and stops") {
+    test::FakeJellyfin server;
+    Shell shell;
+    core::setDataRoot(shell.dir.path);
+    const std::string file = shell.dir.path + "/game-music.txt";
+    std::filesystem::remove(file);
+    signIn(shell, server);
+    app::MusicPlayer& music = shell.session.music();
+    music.update();
+    CHECK_FALSE(std::filesystem::exists(file));  // nothing played yet: the plugin keeps what it has
+    const auto tracks = albumTracks();
+    music.play(tracks, 1, false);
+    CHECK(pump(music, [&] { return reported(server, "/Sessions/Playing", tracks[1].id); }));
+    music.update();
+    const auto read = [&] {
+        std::ifstream in(file);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    std::string text = read();
+    CHECK(text.rfind("emberly-game-music 1\n", 0) == 0);
+    CHECK(text.find("playing 1") != std::string::npos);
+    CHECK(text.find("/Audio/" + tracks[1].id + "/stream.mp3?") != std::string::npos);
+    CHECK(text.find("/Audio/" + tracks[0].id + "/") == std::string::npos);  // before the current one
+    CHECK((std::filesystem::status(file).permissions() & std::filesystem::perms::others_read) !=
+          std::filesystem::perms::none);
+    music.togglePause();
+    music.update();
+    CHECK(read().find("playing 0") != std::string::npos);
+    music.stop();
+    music.update();
+    text = read();
+    CHECK(text.find("playing 0") != std::string::npos);
+    CHECK(text.find("track ") == std::string::npos);
+    core::setDataRoot({});
+}
+
 TEST_CASE("a track that ends hands over to the next one") {
     test::FakeJellyfin server;
     Shell shell;
@@ -3076,7 +3112,7 @@ TEST_CASE("the Theme row: choosing Zesty applies it with its own accent; an acce
     ThemeReset reset;
     SettingsShell s;
     CHECK(shows(*s.shell.application, "Theme"));
-    CHECK(shows(*s.shell.application, "Ember"));
+    CHECK(shows(*s.shell.application, "Emby"));
     pressAnywhere(s.shell, "Theme");
     REQUIRE(s.shell.application->hasModal());
     CHECK(shows(*s.shell.application, "ElegantFin"));
@@ -3276,7 +3312,7 @@ TEST_CASE("the Theme row: choosing the theme already used keeps the accent chose
     REQUIRE(s.shell.session.settings().accent == "red");
     pressAnywhere(s.shell, "Theme");
     REQUIRE(s.shell.application->hasModal());
-    pressAnywhere(s.shell, "Ember");
+    pressAnywhere(s.shell, "Emby");
     s.shell.frames(10);
     CHECK(s.shell.session.settings().accent == "red");
     CHECK(ui::theme().accent.r == 0xE5);

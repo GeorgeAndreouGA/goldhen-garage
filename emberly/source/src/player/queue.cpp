@@ -90,6 +90,15 @@ std::vector<const jellyfin::Item*> Queue::upcoming(std::size_t max) const {
     return out;
 }
 
+std::vector<const jellyfin::Item*> Queue::fromCurrent(bool wrap, std::size_t max) const {
+    std::vector<const jellyfin::Item*> out;
+    const std::size_t count = wrap ? order_.size() : order_.size() - std::min(position_, order_.size());
+    for (std::size_t i = 0; i < count && out.size() < max; ++i) {
+        out.push_back(&items_[order_[(position_ + i) % order_.size()]]);
+    }
+    return out;
+}
+
 void Queue::setShuffle(bool on) {
     if (order_.empty()) {
         shuffle_ = on;
