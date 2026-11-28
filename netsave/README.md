@@ -2,7 +2,7 @@
 
 PS4 NetSave is a GoldHEN homebrew app. It finds file servers on your home network (SMB/Samba, FTP, SFTP and NFS), and it backs up your PS4 game saves to one of them. It can also put a backup back onto the PS4.
 
-Version 0.1.0. This is the first build. It compiles, and its network code passes tests against real servers, but **it has not been run on a PS4 yet**. See "What has and hasn't been tested" below.
+Version 0.1.1. The first console run showed that 0.1.0 got past GoldHEN but then stopped with "Font missing", because the jailbreak hides the app's own files. 0.1.1 loads the fonts before the jailbreak. It compiles, and its network code passes tests against real servers, but **it has not yet run all the way through on a PS4**. See "What has and hasn't been tested" below.
 
 ![Home screen](screenshots/08c-home.png)
 *(Rendered by the Linux test build, not a console capture.)*

@@ -28,6 +28,9 @@ enum Button : uint32_t {
     BTN_L1 = 1 << 8, BTN_R1 = 1 << 9, BTN_OPTIONS = 1 << 10,
 };
 
+// Reads the font files into memory. On PS4 call this BEFORE the sandbox escape: once the process
+// takes init's root directory, /app0 (the app's own package) is no longer visible.
+bool ui_load_fonts(const std::string& font_dir, std::string& err);
 bool ui_init(const std::string& font_dir, std::string& err);
 void ui_shutdown();
 

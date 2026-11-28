@@ -351,14 +351,21 @@ void ui_end_frame()
     usleep(33000);
 }
 
-bool ui_init(const std::string& font_dir, std::string& err)
+bool ui_load_fonts(const std::string& font_dir, std::string& err)
 {
+    if (g_font[F_MONO].ok) return true;
     if (!load_font(g_font[F_MONO], path_join(font_dir, "IBMPlexMono-Regular.ttf"))) {
         err = "Font missing: " + path_join(font_dir, "IBMPlexMono-Regular.ttf");
         return false;
     }
     load_font(g_font[F_MONO_BOLD], path_join(font_dir, "IBMPlexMono-SemiBold.ttf"));
     load_font(g_font[F_DISPLAY], path_join(font_dir, "ArchivoBlack-Regular.ttf"));
+    return true;
+}
+
+bool ui_init(const std::string& font_dir, std::string& err)
+{
+    if (!ui_load_fonts(font_dir, err)) return false;
 #ifdef __PS4__
     if (SDL_Init(SDL_INIT_VIDEO) != 0) { err = std::string("SDL_Init: ") + SDL_GetError(); return false; }
     g_win = SDL_CreateWindow("netsave", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, SCREEN_W, SCREEN_H, 0);

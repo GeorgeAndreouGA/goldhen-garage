@@ -795,14 +795,17 @@ int main()
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     std::string err;
-    bool ok = platform_init(err);
-    log_init(path_join(platform_data_dir(), "log.txt"));
 #ifdef __PS4__
     const std::string fonts = "/app0/assets/fonts";
 #else
     const std::string fonts = "assets/fonts";
 #endif
+    // Fonts first: /app0 disappears from view once platform_init() escapes the sandbox.
     std::string uerr;
+    bool fonts_ok = ui_load_fonts(fonts, uerr);
+    bool ok = platform_init(err);
+    log_init(path_join(platform_data_dir(), "log.txt"));
+    if (!fonts_ok) logf("Font load before jailbreak failed: %s", uerr.c_str());
     if (!ui_init(fonts, uerr)) {
         logf("UI init failed: %s", uerr.c_str());
         platform_notify("PS4 NetSave: " + uerr);
