@@ -4,7 +4,7 @@
 # First run ./deps/build-deps.sh once.
 
 TITLE       := PS4 NetSave
-VERSION     := 1.04
+VERSION     := 1.05
 TITLE_ID    := NETS00001
 CONTENT_ID  := IV0000-NETS00001_00-PS4NETSAVE000000
 

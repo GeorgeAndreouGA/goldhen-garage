@@ -71,7 +71,7 @@ static void make_fake_console(const std::string& root)
     unlink((dbdir + "/savedata.db").c_str());
     sqlite3* db = nullptr;
     sqlite3_open((dbdir + "/savedata.db").c_str(), &db);
-    sqlite3_exec(db, "CREATE TABLE savedata (id INTEGER PRIMARY KEY, title_id TEXT, dir_name TEXT, main_title TEXT, size_kib INTEGER, mtime INTEGER, user_param BLOB);"
+    sqlite3_exec(db, "CREATE TABLE savedata (id INTEGER PRIMARY KEY, title_id TEXT, dir_name TEXT, main_title TEXT, sub_title TEXT, detail TEXT, tmp_dir_name TEXT, is_broken INTEGER, user_param BLOB, blocks INTEGER, free_blocks INTEGER, size_kib INTEGER, mtime INTEGER, fake_broken INTEGER, account_id INTEGER, user_id INTEGER, faked_owner INTEGER, cloud_icon_url TEXT, cloud_revision INTEGER, game_title_id TEXT);"
                      "INSERT INTO savedata (title_id, dir_name, main_title, size_kib, mtime, user_param) VALUES "
                      "('CUSA00001','SAVEDATA00','Test Game: One',5121,1764300000,x'00ff10'),"
                      "('CUSA00002','SAVE0001','Two',293,1764300001,NULL),('CUSA09999','X','Other',1,2,NULL);", nullptr, nullptr, nullptr);
@@ -185,6 +185,28 @@ int main()
     printf("== param.sfo ==\n");
     CHECK(game_name("CUSA00001") == "Test Game: One", "game name '%s'", game_name("CUSA00001").c_str());
     CHECK(sanitize_name("Test Game: One") == "Test Game_ One", "sanitize '%s'", sanitize_name("Test Game: One").c_str());
+
+    {
+        printf("\n== save list entry for an old backup (no stored rows) ==\n");
+        PsUser u; u.hex = USER_HEX; u.id = 0x1eb71bbd;
+        SaveDirInfo d; d.dir_name = "NEWDIR"; d.blocks = 160; d.has_details = true; d.main_title = "Main"; d.sub_title = "Sub"; d.detail = "Det"; d.user_param = 7;
+        std::string rep, err;
+        bool ok = savedb_register(u, "CUSA05555", {d}, "", root + "/data/netsave/undo/test", rep, err);
+        CHECK(ok, "register: %s %s", rep.c_str(), err.c_str());
+        sqlite3* db = nullptr;
+        sqlite3_open(savedb_path(u).c_str(), &db);
+        sqlite3_stmt* st = nullptr;
+        sqlite3_prepare_v2(db, "SELECT main_title, size_kib, user_param FROM savedata WHERE title_id='CUSA05555' AND dir_name='NEWDIR'", -1, &st, nullptr);
+        bool row = sqlite3_step(st) == SQLITE_ROW;
+        CHECK(row && std::string((const char*)sqlite3_column_text(st, 0)) == "Main" && sqlite3_column_int(st, 1) == 5120 && sqlite3_column_int(st, 2) == 7,
+              "new entry has the title, size and list param");
+        sqlite3_finalize(st);
+        sqlite3_close(db);
+        CHECK(local_exists(root + "/data/netsave/undo/test/savedata.db"), "safety copy of the database kept");
+        CHECK(!local_exists(root + "/data/netsave/savedata-work.db"), "work copy removed");
+        rep.clear();
+        CHECK(savedb_register(u, "CUSA05555", {d}, "", "", rep, err) && rep.find("already") != std::string::npos, "second run keeps the entry: %s", rep.c_str());
+    }
 
     std::string only = getenv("NETSAVE_TEST_ONLY") ? getenv("NETSAVE_TEST_ONLY") : "";
     auto want = [&](const char* p) { return only.empty() || only.find(p) != std::string::npos; };

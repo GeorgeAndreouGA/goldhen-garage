@@ -2,7 +2,7 @@
 
 PS4 NetSave is a GoldHEN homebrew app. It finds file servers on your home network (SMB/Samba, FTP, SFTP and NFS), and it backs up your PS4 game saves to one of them. It can also put a backup back onto the PS4.
 
-Version 0.1.4. The PS4 lists saves from its own save database (`/system_data/savedata/<user>/db/user/savedata.db`), not from the save folder, so a restored save could be on disk but invisible. Backups now also store the game's rows from that database, and a restore writes them back (after keeping a copy of the database in `/data/netsave/undo`). 0.1.3 added the browse screen. **It has not yet run all the way through on a PS4**. See "What has and hasn't been tested" below.
+Version 0.1.5. **Do not use 0.1.4**: it opened the PS4's live save database directly, which crashed a console. 0.1.5 restores saves the way [Apollo Save Tool](https://github.com/bucanero/apollo-ps4) does: the save files are copied back, the restored image is mounted to read its title and icon, and the save list entry is added to a private copy of `/system_data/savedata/<user>/db/user/savedata.db`, which is then written back in one go (with a safety copy in `/data/netsave/undo`). Restart the PS4 after a restore. **This has not yet run all the way through on a PS4**.
 
 ![Browse screen](screenshots/01-browse.png)
 *(Rendered by the Linux test build, not a console capture.)*
@@ -56,7 +56,7 @@ Moving saves between consoles or accounts means decrypting the save (mounting it
 
 ## What has and hasn't been tested
 
-Tested in the cloud build environment (`source/tests/hosttest.cpp`, 87 checks, all passing). This used the same backup and restore code, compiled for Linux, against real servers:
+Tested in the cloud build environment (`source/tests/hosttest.cpp`, 92 checks, all passing). This used the same backup and restore code, compiled for Linux, against real servers:
 
 | Server | Backup | List backups | Restore (byte-identical) | Wrong password rejected |
 |---|---|---|---|---|
@@ -78,7 +78,7 @@ These also pass: the SMB share list, the NFS export list, the network scan (it f
 **Guesses and known limits:**
 
 - The PS4 save layout (`/user/home/<id>/savedata/<TITLEID>/sdimg_* + *.bin`) comes from the homebrew community, not from Sony. The app copies every file in the title folder, so small differences shouldn't matter.
-- Writing the save database row back is new in 0.1.4 and only tested against a made-up copy of the database. Backups made with 0.1.3 or older have no database rows. To restore one of those, start the game, make any new save, close the game, then restore over it. If a restored save doesn't show straight away, restart the PS4.
+- The save list step (0.1.5) is tested only against a made-up copy of the database. It follows Apollo's method: an existing entry is kept, otherwise the entry stored in the backup (0.1.4 and later) is added, otherwise a fresh one is made. Restart the PS4 after a restore.
 - The scan covers the PS4's own /24 (up to 254 addresses, about 15 seconds). Bigger networks need Add by IP.
 - NFS: many servers only accept clients from ports below 1024. If the mount is refused, add `insecure` to the export.
 - SFTP accepts any host key. A fingerprint check is a to-do.

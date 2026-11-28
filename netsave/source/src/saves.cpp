@@ -437,7 +437,7 @@ void run_restore(const ServerConfig& cfg, const std::string& snapshot_path, cons
         for (auto& f : todo) unlink((path_join(ldir, f.name) + ".netsave-tmp").c_str());
         ok_count = 0;
     }
-    // Put the game's rows back into the system save database, or the PS4 won't list the save.
+    // Register the save with the system, or the PS4 won't list it (see savedb.h).
     std::string dbnote;
     if (all_ok) {
         prog.set("Updating the save list", title_id);
@@ -447,20 +447,40 @@ void run_restore(const ServerConfig& cfg, const std::string& snapshot_path, cons
             for (;;) { long n = r->read(b, sizeof(b)); if (n <= 0) break; dbtext.append(b, (size_t)n); }
             r->close_read();
         }
-        int rows = 0;
-        std::string dberr;
-        if (!dbtext.empty()) {
-            if (savedb_import(target, title_id, dbtext, undo, rows, dberr)) {
-                logf("Save database: wrote %d row(s) for %s", rows, title_id.c_str());
-                dbnote = " The PS4's save list was updated too. If the save doesn't show yet, restart the PS4.";
-            } else {
-                prog.add_error("Save files restored, but the save list could not be updated: " + dberr);
-                logf("Save database update failed: %s", dberr.c_str());
-            }
-        } else if (!savedb_has_title(target, title_id)) {
-            dbnote = " This backup was made before NetSave 0.1.4, so it has no save-list entry and the PS4 may not show it. "
-                     "Start the game, make any new save, close the game, then restore this backup again over it.";
-            logf("No save database rows in the backup, and none on the console for %s", title_id.c_str());
+        std::vector<SaveDirInfo> dirs;
+        for (auto& f : todo) {
+            if (f.name.compare(0, 6, "sdimg_") != 0) continue;
+            SaveDirInfo d;
+            d.dir_name = f.name.substr(6);
+            d.blocks = (uint32_t)(f.size >> 15);
+            // Mount the restored image to read its own title, details and icon.
+            std::string mnt = path_join(platform_data_dir(), "mount/" + d.dir_name);
+            std::string merr;
+            if (platform_save_mount(path_join(ldir, f.name), path_join(ldir, d.dir_name + ".bin"), mnt, merr)) {
+                std::string sfo = path_join(mnt, "sce_sys/param.sfo");
+                d.has_details = parse_sfo_string(sfo, "MAINTITLE", d.main_title);
+                parse_sfo_string(sfo, "SUBTITLE", d.sub_title);
+                parse_sfo_string(sfo, "DETAIL", d.detail);
+                std::string up;
+                if (parse_sfo_string(sfo, "SAVEDATA_LIST_PARAM", up) && up.size() >= 4)
+                    d.user_param = (uint8_t)up[0] | ((uint8_t)up[1] << 8) | ((uint8_t)up[2] << 16) | ((uint32_t)(uint8_t)up[3] << 24);
+                std::string icon_dir = path_join(path_join(platform_home_root(), target.hex), "savedata_meta/user/" + title_id);
+                std::string ierr;
+                if (local_exists(path_join(mnt, "sce_sys/icon0.png")) && local_mkdirs(icon_dir))
+                    local_copy_file(path_join(mnt, "sce_sys/icon0.png"), path_join(icon_dir, d.dir_name + "_icon0.png"), ierr);
+                platform_save_umount(mnt);
+                logf("Mounted %s: \"%s\" / \"%s\"", f.name.c_str(), d.main_title.c_str(), d.sub_title.c_str());
+            } else logf("Could not mount %s to read its details: %s", f.name.c_str(), merr.c_str());
+            dirs.push_back(d);
+        }
+        std::string report, dberr;
+        if (dirs.empty()) logf("No sdimg_ files in the backup, save list not touched");
+        else if (savedb_register(target, title_id, dirs, dbtext, undo, report, dberr)) {
+            logf("Save list: %s", report.c_str());
+            dbnote = " Restart the PS4 so it reloads its save list.";
+        } else {
+            prog.add_error("Save files restored, but the save list could not be updated: " + dberr);
+            logf("Save list update failed: %s", dberr.c_str());
         }
     }
     r->disconnect();

@@ -3,6 +3,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include <algorithm>
+#include <time.h>
+#include <unistd.h>
 #include "../third_party/sqlite/sqlite3.h"
 
 std::string savedb_path(const PsUser& u)
@@ -84,6 +86,17 @@ static bool read_layout(sqlite3* db, Layout& L, std::string& err)
     return false;
 }
 
+// Never open the live system database with SQLite: the system keeps it open, and SQLite's locks and journal
+// files next to it can crash the console (that is what 0.1.4 did). Reads use a private copy.
+static std::string private_copy(const std::string& live, std::string& err)
+{
+    std::string work = path_join(platform_data_dir(), "savedata-read.db");
+    unlink(work.c_str());
+    if (!local_exists(live)) { err = "save database not found: " + live; return ""; }
+    if (!local_copy_file(live, work, err)) return "";
+    return work;
+}
+
 static sqlite3* open_db(const std::string& path, bool write, std::string& err)
 {
     if (!local_exists(path)) { err = "save database not found: " + path; return nullptr; }
@@ -101,8 +114,10 @@ bool savedb_export(const PsUser& u, const std::string& title_id, std::string& te
 {
     text.clear();
     rows = 0;
-    sqlite3* db = open_db(savedb_path(u), false, err);
-    if (!db) return false;
+    std::string copy = private_copy(savedb_path(u), err);
+    if (copy.empty()) return false;
+    sqlite3* db = open_db(copy, false, err);
+    if (!db) { unlink(copy.c_str()); return false; }
     Layout L;
     bool ok = read_layout(db, L, err);
     if (ok) {
@@ -128,6 +143,7 @@ bool savedb_export(const PsUser& u, const std::string& title_id, std::string& te
         }
     }
     sqlite3_close(db);
+    unlink(copy.c_str());
     return ok;
 }
 
@@ -156,72 +172,157 @@ static std::vector<StoredRow> parse_rows(const std::string& text)
     return out;
 }
 
-bool savedb_import(const PsUser& u, const std::string& title_id, const std::string& text, const std::string& undo_dir,
-                   int& rows, std::string& err)
+static bool exec(sqlite3* db, const std::string& q, std::string& err)
 {
-    rows = 0;
-    std::vector<StoredRow> stored = parse_rows(text);
-    if (stored.empty()) { err = "the backup has no save database rows"; return false; }
-    std::string path = savedb_path(u);
+    char* m = nullptr;
+    if (sqlite3_exec(db, q.c_str(), nullptr, nullptr, &m) == SQLITE_OK) return true;
+    err = m ? m : sqlite3_errmsg(db);
+    sqlite3_free(m);
+    return false;
+}
+
+static bool has_col(const Layout& L, const std::string& n)
+{
+    for (auto& c : L.cols) if (lower_s(c.name) == n) return true;
+    return false;
+}
+
+// Insert values for the columns that exist. vals: column name -> (type, value).
+static bool insert_row(sqlite3* db, const Layout& L, const std::vector<std::pair<std::string, std::pair<char, std::string>>>& vals, std::string& err)
+{
+    std::string cols, qs;
+    std::vector<const std::pair<char, std::string>*> use;
+    for (auto& v : vals) {
+        const Col* c = nullptr;
+        for (auto& x : L.cols) if (lower_s(x.name) == lower_s(v.first)) c = &x;
+        if (!c || (c->pk && lower_s(c->type) == "integer")) continue;
+        cols += (cols.empty() ? "" : ",") + quote_id(c->name);
+        qs += qs.empty() ? "?" : ",?";
+        use.push_back(&v.second);
+    }
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, ("INSERT INTO " + quote_id(L.table) + " (" + cols + ") VALUES (" + qs + ")").c_str(), -1, &st, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db);
+        return false;
+    }
+    for (size_t k = 0; k < use.size(); k++) {
+        const std::string& v = use[k]->second;
+        int pi = (int)k + 1;
+        switch (use[k]->first) {
+        case 'i': sqlite3_bind_int64(st, pi, strtoll(v.c_str(), nullptr, 10)); break;
+        case 'f': sqlite3_bind_double(st, pi, strtod(v.c_str(), nullptr)); break;
+        case 'b': sqlite3_bind_blob(st, pi, v.data(), (int)v.size(), SQLITE_TRANSIENT); break;
+        case 'n': sqlite3_bind_null(st, pi); break;
+        default: sqlite3_bind_text(st, pi, v.data(), (int)v.size(), SQLITE_TRANSIENT); break;
+        }
+    }
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    if (!ok) err = sqlite3_errmsg(db);
+    sqlite3_finalize(st);
+    return ok;
+}
+
+static int count_rows(sqlite3* db, const Layout& L, const std::string& title_id, const std::string& dir)
+{
+    sqlite3_stmt* st = nullptr;
+    std::string q = "SELECT count(*) FROM " + quote_id(L.table) + " WHERE " + quote_id(L.cols[L.title_col].name) + "=?" +
+                    (L.dir_col >= 0 ? " AND " + quote_id(L.cols[L.dir_col].name) + "=?" : "");
+    if (sqlite3_prepare_v2(db, q.c_str(), -1, &st, nullptr) != SQLITE_OK) return -1;
+    sqlite3_bind_text(st, 1, title_id.c_str(), -1, SQLITE_TRANSIENT);
+    if (L.dir_col >= 0) sqlite3_bind_text(st, 2, dir.c_str(), -1, SQLITE_TRANSIENT);
+    int n = sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int(st, 0) : -1;
+    sqlite3_finalize(st);
+    return n;
+}
+
+bool savedb_register(const PsUser& u, const std::string& title_id, const std::vector<SaveDirInfo>& dirs,
+                     const std::string& stored_rows, const std::string& undo_dir, std::string& report, std::string& err)
+{
+    report.clear();
+    std::string live = savedb_path(u);
+    if (!local_exists(live)) { err = "save database not found: " + live; return false; }
     if (!undo_dir.empty()) {
         local_mkdirs(undo_dir);
-        if (!local_copy_file(path, path_join(undo_dir, "savedata.db"), err)) { err = "safety copy of the save database failed: " + err; return false; }
+        if (!local_copy_file(live, path_join(undo_dir, "savedata.db"), err)) { err = "safety copy of the save database failed: " + err; return false; }
     }
-    sqlite3* db = open_db(path, true, err);
+    // Work on a private copy, like Apollo's in-memory edit: no lock or journal files appear next to the live database.
+    std::string work = path_join(platform_data_dir(), "savedata-work.db");
+    unlink(work.c_str());
+    if (!local_copy_file(live, work, err)) return false;
+    sqlite3* db = open_db(work, true, err);
     if (!db) return false;
     Layout L;
-    if (!read_layout(db, L, err)) { sqlite3_close(db); return false; }
-    std::string T = quote_id(L.table), tcol = quote_id(L.cols[L.title_col].name);
-    bool ok = sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK;
-    if (!ok) err = std::string("database busy: ") + sqlite3_errmsg(db);
-    for (auto& r : stored) {
-        if (!ok) break;
-        // Remove the row this one replaces: same game and, if known, same save folder.
-        std::string dirv;
-        bool have_dir = false;
-        if (L.dir_col >= 0)
-            for (size_t i = 0; i < r.name.size(); i++)
-                if (lower_s(r.name[i]) == lower_s(L.cols[L.dir_col].name)) { dirv = r.val[i]; have_dir = true; }
+    bool ok = read_layout(db, L, err) && exec(db, "PRAGMA journal_mode=OFF", err);
+    std::vector<StoredRow> stored = parse_rows(stored_rows);
+    int changed = 0;
+
+    // account_id / user_id for a fresh row: copy them from another save of the same user.
+    std::string acct = "0";
+    if (ok && has_col(L, "account_id")) {
         sqlite3_stmt* st = nullptr;
-        std::string del = "DELETE FROM " + T + " WHERE " + tcol + " = ?" + (have_dir ? " AND " + quote_id(L.cols[L.dir_col].name) + " = ?" : "");
-        if (sqlite3_prepare_v2(db, del.c_str(), -1, &st, nullptr) != SQLITE_OK) { err = sqlite3_errmsg(db); ok = false; break; }
-        sqlite3_bind_text(st, 1, title_id.c_str(), -1, SQLITE_TRANSIENT);
-        if (have_dir) sqlite3_bind_text(st, 2, dirv.data(), (int)dirv.size(), SQLITE_TRANSIENT);
-        if (sqlite3_step(st) != SQLITE_DONE) { err = sqlite3_errmsg(db); ok = false; }
-        sqlite3_finalize(st);
-        if (!ok) break;
-        // Insert the columns the table still has. An INTEGER PRIMARY KEY gets a fresh value.
-        std::vector<size_t> use;
-        std::string cols, qs;
-        for (size_t i = 0; i < r.name.size(); i++) {
-            const Col* c = nullptr;
-            for (auto& x : L.cols) if (lower_s(x.name) == lower_s(r.name[i])) c = &x;
-            if (!c || (c->pk && lower_s(c->type) == "integer")) continue;
-            use.push_back(i);
-            cols += (cols.empty() ? "" : ",") + quote_id(c->name);
-            qs += qs.empty() ? "?" : ",?";
+        if (sqlite3_prepare_v2(db, ("SELECT account_id FROM " + quote_id(L.table) + " WHERE account_id IS NOT NULL AND account_id != 0 LIMIT 1").c_str(), -1, &st, nullptr) == SQLITE_OK) {
+            if (sqlite3_step(st) == SQLITE_ROW) acct = strf("%lld", (long long)sqlite3_column_int64(st, 0));
+            sqlite3_finalize(st);
         }
-        std::string ins = "INSERT INTO " + T + " (" + cols + ") VALUES (" + qs + ")";
-        if (sqlite3_prepare_v2(db, ins.c_str(), -1, &st, nullptr) != SQLITE_OK) { err = sqlite3_errmsg(db); ok = false; break; }
-        for (size_t k = 0; k < use.size(); k++) {
-            size_t i = use[k];
-            const std::string& v = r.val[i];
-            int pi = (int)k + 1;
-            switch (r.type[i]) {
-            case 'i': sqlite3_bind_int64(st, pi, strtoll(v.c_str(), nullptr, 10)); break;
-            case 'f': sqlite3_bind_double(st, pi, strtod(v.c_str(), nullptr)); break;
-            case 'b': sqlite3_bind_blob(st, pi, v.data(), (int)v.size(), SQLITE_TRANSIENT); break;
-            case 'n': sqlite3_bind_null(st, pi); break;
-            default: sqlite3_bind_text(st, pi, v.data(), (int)v.size(), SQLITE_TRANSIENT); break;
-            }
-        }
-        if (sqlite3_step(st) != SQLITE_DONE) { err = std::string("insert: ") + sqlite3_errmsg(db); ok = false; }
-        sqlite3_finalize(st);
-        if (ok) rows++;
     }
-    if (ok && sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr) != SQLITE_OK) { err = std::string("commit: ") + sqlite3_errmsg(db); ok = false; }
-    if (!ok) { sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr); rows = 0; }
+    for (auto& d : dirs) {
+        if (!ok) break;
+        int have = count_rows(db, L, title_id, d.dir_name);
+        if (have < 0) { err = sqlite3_errmsg(db); ok = false; break; }
+        if (have == 0) {
+            const StoredRow* sr = nullptr;
+            for (auto& r : stored)
+                for (size_t i = 0; i < r.name.size(); i++)
+                    if (L.dir_col >= 0 && lower_s(r.name[i]) == lower_s(L.cols[L.dir_col].name) && r.val[i] == d.dir_name) sr = &r;
+            std::vector<std::pair<std::string, std::pair<char, std::string>>> vals;
+            if (sr) {
+                for (size_t i = 0; i < sr->name.size(); i++) vals.push_back({sr->name[i], {sr->type[i], sr->val[i]}});
+                report += d.dir_name + ": added the save list entry stored in the backup. ";
+            } else {
+                // Same fields Apollo Save Tool writes for a new save.
+                time_t now = time(nullptr);
+                struct tm tmv;
+                gmtime_r(&now, &tmv);
+                char mt[40];
+                strftime(mt, sizeof(mt), "%Y-%m-%dT%H:%M:%S.00Z", &tmv);
+                std::string b = strf("%u", d.blocks);
+                vals = {{"title_id", {'t', title_id}}, {"dir_name", {'t', d.dir_name}}, {"main_title", {'t', d.main_title}},
+                        {"sub_title", {'t', d.sub_title}}, {"detail", {'t', d.detail}}, {"tmp_dir_name", {'t', ""}},
+                        {"is_broken", {'i', "0"}}, {"user_param", {'i', strf("%u", d.user_param)}}, {"blocks", {'i', b}},
+                        {"free_blocks", {'i', b}}, {"size_kib", {'i', strf("%u", d.blocks * 32)}}, {"mtime", {'t', mt}},
+                        {"fake_broken", {'i', "0"}}, {"account_id", {'i', acct}}, {"user_id", {'i', strf("%d", u.id)}},
+                        {"faked_owner", {'i', "0"}}, {"cloud_icon_url", {'t', ""}}, {"cloud_revision", {'i', "0"}},
+                        {"game_title_id", {'t', title_id}}};
+                report += d.dir_name + ": created a new save list entry. ";
+            }
+            if (!insert_row(db, L, vals, err)) { ok = false; break; }
+            changed++;
+        } else report += d.dir_name + ": the save list already had it. ";
+        if (d.has_details && L.dir_col >= 0 && has_col(L, "main_title")) {
+            sqlite3_stmt* st = nullptr;
+            bool hs = has_col(L, "sub_title"), hd = has_col(L, "detail"), hu = has_col(L, "user_param");
+            std::string q = "UPDATE " + quote_id(L.table) + " SET main_title=?" + (hs ? ", sub_title=?" : "") + (hd ? ", detail=?" : "") +
+                            (hu ? ", user_param=?" : "") + " WHERE " + quote_id(L.cols[L.title_col].name) + "=? AND " +
+                            quote_id(L.cols[L.dir_col].name) + "=?";
+            if (sqlite3_prepare_v2(db, q.c_str(), -1, &st, nullptr) != SQLITE_OK) { err = sqlite3_errmsg(db); ok = false; break; }
+            int i = 1;
+            sqlite3_bind_text(st, i++, d.main_title.c_str(), -1, SQLITE_TRANSIENT);
+            if (hs) sqlite3_bind_text(st, i++, d.sub_title.c_str(), -1, SQLITE_TRANSIENT);
+            if (hd) sqlite3_bind_text(st, i++, d.detail.c_str(), -1, SQLITE_TRANSIENT);
+            if (hu) sqlite3_bind_int64(st, i++, d.user_param);
+            sqlite3_bind_text(st, i++, title_id.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, i++, d.dir_name.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(st) != SQLITE_DONE) { err = sqlite3_errmsg(db); ok = false; }
+            sqlite3_finalize(st);
+            changed++;
+        }
+    }
     sqlite3_close(db);
+    if (ok && changed > 0) {
+        // Write the edited copy back over the live file in one go.
+        if (!local_copy_file(work, live, err)) { err = "writing the save database back failed: " + err; ok = false; }
+    }
+    unlink(work.c_str());
     return ok;
 }
 
@@ -235,7 +336,8 @@ bool savedb_has_title(const PsUser& u, const std::string& title_id)
 void savedb_log_schema(const PsUser& u)
 {
     std::string err;
-    sqlite3* db = open_db(savedb_path(u), false, err);
+    std::string copy = private_copy(savedb_path(u), err);
+    sqlite3* db = copy.empty() ? nullptr : open_db(copy, false, err);
     if (!db) {
         logf("savedata.db (%s): %s", u.hex.c_str(), err.c_str());
         // Show what is there, so the real location can be found from the log.
@@ -264,4 +366,5 @@ void savedb_log_schema(const PsUser& u)
         sqlite3_finalize(st);
     } else logf("savedata.db: %s", err.c_str());
     sqlite3_close(db);
+    unlink(copy.c_str());
 }
