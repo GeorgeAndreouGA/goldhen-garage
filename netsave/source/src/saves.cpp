@@ -477,7 +477,7 @@ void run_restore(const ServerConfig& cfg, const std::string& snapshot_path, cons
         if (dirs.empty()) logf("No sdimg_ files in the backup, save list not touched");
         else if (savedb_register(target, title_id, dirs, dbtext, undo, report, dberr)) {
             logf("Save list: %s", report.c_str());
-            dbnote = " Restart the PS4 so it reloads its save list.";
+            dbnote = " It is in the save list now. Start the game to check it.";
         } else {
             prog.add_error("Save files restored, but the save list could not be updated: " + dberr);
             logf("Save list update failed: %s", dberr.c_str());

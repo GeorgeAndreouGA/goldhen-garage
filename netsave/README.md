@@ -2,7 +2,7 @@
 
 PS4 NetSave is a GoldHEN homebrew app. It finds file servers on your home network (SMB/Samba, FTP, SFTP and NFS), and it backs up your PS4 game saves to one of them. It can also put a backup back onto the PS4.
 
-Version 0.1.5. **Do not use 0.1.4**: it opened the PS4's live save database directly, which crashed a console. 0.1.5 restores saves the way [Apollo Save Tool](https://github.com/bucanero/apollo-ps4) does: the save files are copied back, the restored image is mounted to read its title and icon, and the save list entry is added to a private copy of `/system_data/savedata/<user>/db/user/savedata.db`, which is then written back in one go (with a safety copy in `/data/netsave/undo`). Restart the PS4 after a restore. **This has not yet run all the way through on a PS4**.
+Version 0.1.5. **Do not use 0.1.4**: it opened the PS4's live save database directly, which crashed a console. 0.1.5 restores saves the way [Apollo Save Tool](https://github.com/bucanero/apollo-ps4) does: the save files are copied back, the restored image is mounted to read its title and icon, and the save list entry is added to a private copy of `/system_data/savedata/<user>/db/user/savedata.db`, which is then written back in one go (with a safety copy in `/data/netsave/undo`). **This has not yet run all the way through on a PS4**.
 
 ![Browse screen](screenshots/01-browse.png)
 *(Rendered by the Linux test build, not a console capture.)*
@@ -78,7 +78,7 @@ These also pass: the SMB share list, the NFS export list, the network scan (it f
 **Guesses and known limits:**
 
 - The PS4 save layout (`/user/home/<id>/savedata/<TITLEID>/sdimg_* + *.bin`) comes from the homebrew community, not from Sony. The app copies every file in the title folder, so small differences shouldn't matter.
-- The save list step (0.1.5) is tested only against a made-up copy of the database. It follows Apollo's method: an existing entry is kept, otherwise the entry stored in the backup (0.1.4 and later) is added, otherwise a fresh one is made. Restart the PS4 after a restore.
+- The save list step (0.1.5) is tested only against a made-up copy of the database. It follows Apollo's method: an existing entry is kept, otherwise the entry stored in the backup (0.1.4 and later) is added, otherwise a fresh one is made.
 - The scan covers the PS4's own /24 (up to 254 addresses, about 15 seconds). Bigger networks need Add by IP.
 - NFS: many servers only accept clients from ports below 1024. If the mount is refused, add `insecure` to the export.
 - SFTP accepts any host key. A fingerprint check is a to-do.
