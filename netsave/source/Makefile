@@ -4,7 +4,7 @@
 # First run ./deps/build-deps.sh once.
 
 TITLE       := PS4 NetSave
-VERSION     := 1.03
+VERSION     := 1.04
 TITLE_ID    := NETS00001
 CONTENT_ID  := IV0000-NETS00001_00-PS4NETSAVE000000
 
@@ -16,7 +16,8 @@ SRCS        := $(wildcard src/*.cpp)
 JBC_SRCS    := $(wildcard third_party/libjbc/*.c)
 
 INTDIR      := build/ps4
-OBJS        := $(patsubst src/%.cpp,$(INTDIR)/%.o,$(SRCS)) $(patsubst third_party/libjbc/%.c,$(INTDIR)/jbc_%.o,$(JBC_SRCS))
+OBJS        := $(patsubst src/%.cpp,$(INTDIR)/%.o,$(SRCS)) $(patsubst third_party/libjbc/%.c,$(INTDIR)/jbc_%.o,$(JBC_SRCS)) $(INTDIR)/sqlite3.o
+SQLITEDEFS  := -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_DEPRECATED
 
 TARGET      := --target=x86_64-pc-freebsd12-elf
 CXXFLAGS    := $(TARGET) -fPIC -funwind-tables -O2 -Wall -Wno-unused-function -D__PS4__ -D_DEFAULT_SOURCE -D_BSD_SOURCE -isysroot $(TOOLCHAIN) \
@@ -68,6 +69,11 @@ $(INTDIR)/jbc_%.o: third_party/libjbc/%.c
 	@mkdir -p $(INTDIR)
 	clang $(JBCFLAGS) -o $@ $<
 
+$(INTDIR)/sqlite3.o: third_party/sqlite/sqlite3.c
+	@mkdir -p $(INTDIR)
+	clang $(TARGET) -fPIC -funwind-tables -O2 -D__PS4__ -D_DEFAULT_SOURCE -D_BSD_SOURCE -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include \
+	      -include deps/ps4_errno.h $(SQLITEDEFS) -c -o $@ $<
+
 # ---- host test build
 
 HOSTFLAGS   := -O1 -g -Wall -Wno-unused-function -std=c++17 -I$(DEPS_HOST)/include
@@ -78,13 +84,17 @@ LIBSRCS     := $(filter-out src/main.cpp,$(SRCS))
 
 host: bin/netsave-host bin/hosttest
 
-bin/netsave-host: $(SRCS) src/*.h
+bin/sqlite3.o: third_party/sqlite/sqlite3.c
 	@mkdir -p bin
-	clang++ $(HOSTFLAGS) -o $@ $(SRCS) $(HOSTLIBS)
+	clang -O1 $(SQLITEDEFS) -c -o $@ $<
 
-bin/hosttest: tests/hosttest.cpp $(LIBSRCS) src/*.h
+bin/netsave-host: $(SRCS) src/*.h bin/sqlite3.o
 	@mkdir -p bin
-	clang++ $(HOSTFLAGS) -o $@ tests/hosttest.cpp $(LIBSRCS) $(HOSTLIBS)
+	clang++ $(HOSTFLAGS) -o $@ $(SRCS) bin/sqlite3.o $(HOSTLIBS)
+
+bin/hosttest: tests/hosttest.cpp $(LIBSRCS) src/*.h bin/sqlite3.o
+	@mkdir -p bin
+	clang++ $(HOSTFLAGS) -o $@ tests/hosttest.cpp $(LIBSRCS) bin/sqlite3.o $(HOSTLIBS)
 
 clean:
 	rm -rf build bin eboot.bin pkg.gp4 sce_sys/param.sfo *.pkg

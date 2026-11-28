@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <memory>
 
 #include "../src/common.h"
@@ -11,6 +12,8 @@
 #include "../src/remote.h"
 #include "../src/saves.h"
 #include "../src/scan.h"
+#include "../src/savedb.h"
+#include "../third_party/sqlite/sqlite3.h"
 
 static int g_fail = 0;
 #define CHECK(c, ...) do { if (c) printf("  ok   " __VA_ARGS__); else { printf("  FAIL " __VA_ARGS__); g_fail++; } printf("\n"); } while (0)
@@ -62,6 +65,39 @@ static void make_fake_console(const std::string& root)
     write_text_file(save_dir("CUSA00002") + "/sdimg_SAVE0001", random_bytes(300000, 3));
     write_text_file(save_dir("CUSA00002") + "/SAVE0001.bin", random_bytes(96, 4));
     write_text_file(root + "/user/appmeta/CUSA00001/param.sfo", make_sfo("Test Game: One"));
+    // A made-up save database in the shape the PS4 uses (the real columns are read at run time).
+    std::string dbdir = root + "/system_data/savedata/" + USER_HEX + "/db/user";
+    local_mkdirs(dbdir);
+    unlink((dbdir + "/savedata.db").c_str());
+    sqlite3* db = nullptr;
+    sqlite3_open((dbdir + "/savedata.db").c_str(), &db);
+    sqlite3_exec(db, "CREATE TABLE savedata (id INTEGER PRIMARY KEY, title_id TEXT, dir_name TEXT, main_title TEXT, size_kib INTEGER, mtime INTEGER, user_param BLOB);"
+                     "INSERT INTO savedata (title_id, dir_name, main_title, size_kib, mtime, user_param) VALUES "
+                     "('CUSA00001','SAVEDATA00','Test Game: One',5121,1764300000,x'00ff10'),"
+                     "('CUSA00002','SAVE0001','Two',293,1764300001,NULL),('CUSA09999','X','Other',1,2,NULL);", nullptr, nullptr, nullptr);
+    sqlite3_close(db);
+}
+
+static int db_count(const std::string& tid)
+{
+    PsUser u; u.hex = USER_HEX;
+    sqlite3* db = nullptr;
+    sqlite3_open(savedb_path(u).c_str(), &db);
+    sqlite3_stmt* st = nullptr;
+    sqlite3_prepare_v2(db, ("SELECT count(*) FROM savedata WHERE title_id='" + tid + "' AND mtime=1764300000 AND size_kib=5121 AND user_param=x'00ff10'").c_str(), -1, &st, nullptr);
+    int n = sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int(st, 0) : -1;
+    sqlite3_finalize(st);
+    sqlite3_close(db);
+    return n;
+}
+
+static void db_delete(const std::string& tid)
+{
+    PsUser u; u.hex = USER_HEX;
+    sqlite3* db = nullptr;
+    sqlite3_open(savedb_path(u).c_str(), &db);
+    sqlite3_exec(db, ("DELETE FROM savedata WHERE title_id='" + tid + "'").c_str(), nullptr, nullptr, nullptr);
+    sqlite3_close(db);
 }
 
 static bool same_file(const std::string& a, const std::string& b)
@@ -115,8 +151,18 @@ static void test_server(const char* label, ServerConfig cfg)
     std::vector<RemoteSnapshot> snaps = gi.snapshots;
     r->disconnect();
 
-    // Damage the local save, then restore it
+    std::vector<RemoteEntry> sl;
+    r->connect(cfg);
+    r->list(snaps[0].path, sl);
+    bool has_rows = false;
+    for (auto& e : sl) has_rows |= e.name == "savedata-db.txt";
+    r->disconnect();
+    CHECK(has_rows, "backup holds the save database rows");
+
+    // Damage the local save and drop it from the save list (like a deleted save), then restore it
     write_text_file(save_dir("CUSA00001") + "/sdimg_SAVEDATA00", "broken");
+    db_delete("CUSA00001");
+    CHECK(db_count("CUSA00001") == 0, "save list entry removed before restore");
     JobProgress rp;
     run_restore(cfg, snaps[0].path, si.title_id, u, rp);
     for (auto& e : rp.errors) printf("       error: %s\n", e.c_str());
@@ -124,6 +170,8 @@ static void test_server(const char* label, ServerConfig cfg)
     CHECK(same_file(orig + "/sdimg_SAVEDATA00", save_dir("CUSA00001") + "/sdimg_SAVEDATA00"), "restored image matches original");
     CHECK(same_file(orig + "/SAVEDATA00.bin", save_dir("CUSA00001") + "/SAVEDATA00.bin"), "restored key file matches original");
     CHECK(!local_exists(save_dir("CUSA00001") + "/netsave.txt"), "manifest not copied into the save folder");
+    CHECK(!local_exists(save_dir("CUSA00001") + "/savedata-db.txt"), "database rows not copied into the save folder");
+    CHECK(db_count("CUSA00001") == 1, "save list entry is back, with the same values (%d)", db_count("CUSA00001"));
 }
 
 int main()

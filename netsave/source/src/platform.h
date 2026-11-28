@@ -29,6 +29,8 @@ std::vector<PsUser> platform_users();
 std::string platform_home_root();
 // Folders that contain <TITLEID>/param.sfo for installed games.
 std::vector<std::string> platform_appmeta_roots();
+// "/system_data" on PS4 (holds the save database).
+std::string platform_system_data_root();
 // Writable app data folder. "/data/netsave" on PS4.
 std::string platform_data_dir();
 

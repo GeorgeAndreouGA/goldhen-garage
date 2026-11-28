@@ -114,6 +114,7 @@ bool platform_net_info(NetInfo& out)
 std::string platform_home_root() { return "/user/home"; }
 std::vector<std::string> platform_appmeta_roots() { return {"/user/appmeta", "/system_data/priv/appmeta"}; }
 std::string platform_data_dir() { return "/data/netsave"; }
+std::string platform_system_data_root() { return "/system_data"; }
 
 void platform_notify(const std::string& msg)
 {
@@ -175,6 +176,7 @@ bool platform_net_info(NetInfo& out)
 std::string platform_home_root() { return host_root() + "/user/home"; }
 std::vector<std::string> platform_appmeta_roots() { return {host_root() + "/user/appmeta"}; }
 std::string platform_data_dir() { return host_root() + "/data/netsave"; }
+std::string platform_system_data_root() { return host_root() + "/system_data"; }
 void platform_notify(const std::string& msg) { printf("[notify] %s\n", msg.c_str()); }
 int platform_initial_user() { return 0x10000000; }
 static std::string user_name(int) { return ""; }

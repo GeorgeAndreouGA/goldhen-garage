@@ -13,6 +13,7 @@
 #include "remote.h"
 #include "scan.h"
 #include "saves.h"
+#include "savedb.h"
 #include "config.h"
 
 static AppConfig g_cfg;
@@ -941,6 +942,7 @@ int main()
     }
     platform_net_info(g_net);
     config_load(g_cfg);
+    for (auto& u : platform_users()) if (u.id == platform_initial_user()) savedb_log_schema(u);
 
     int sel = 0;
     for (;;) {

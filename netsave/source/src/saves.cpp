@@ -1,4 +1,5 @@
 #include "saves.h"
+#include "savedb.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -11,6 +12,7 @@
 
 static const size_t CHUNK = 1 << 20;   // 1 MB transfer buffer
 static const char* MANIFEST = "netsave.txt";
+static const char* DBROWS = "savedata-db.txt";   // this game's rows from the system save database
 
 // ---------------------------------------------------------------- param.sfo
 
@@ -196,11 +198,20 @@ void run_backup(const ServerConfig& cfg, const PsUser& user, const std::vector<S
         bool ok = r->mkdir(tdir) && r->mkdir(sdir);
         if (!ok) err = "Could not create a folder in " + udir + " (does this login have write access there?): " + r->error();
         if (ok) ok = upload_dir(*r, t.local_dir, sdir, prog, buf, err, sent);
+        // The system lists saves from its database, so keep this game's rows with the files.
+        std::string dbtext, dberr;
+        int dbrows = 0;
+        if (ok) {
+            if (savedb_export(user, t.title_id, dbtext, dbrows, dberr) && dbrows > 0) {
+                ok = r->open_write(path_join(sdir, DBROWS)) && r->write(dbtext.data(), dbtext.size()) && r->close_write();
+                if (!ok) err = r->error();
+            } else logf("No save database rows for %s: %s", t.title_id.c_str(), dberr.empty() ? "none found" : dberr.c_str());
+        }
         if (ok) {
             std::string m = strf("PS4 NetSave %s backup\ntitle_id=%s\ntitle=%s\nuser=%s\nuser_id=%s\ncreated=%s\nfiles=%d\nbytes=%llu\n"
-                                 "note=Encrypted save files copied as-is. Restore on the same PS4 only.\n",
+                                 "savedb_rows=%d\nnote=Encrypted save files copied as-is. Restore on the same PS4 only.\n",
                                  APP_VERSION, t.title_id.c_str(), t.name.c_str(), user.name.c_str(), user.hex.c_str(),
-                                 ts.c_str(), t.files, (unsigned long long)t.bytes);
+                                 ts.c_str(), t.files, (unsigned long long)t.bytes, dbrows);
             ok = r->open_write(path_join(sdir, MANIFEST)) && r->write(m.data(), m.size()) && r->close_write();
             if (!ok) err = r->error();
         }
@@ -363,9 +374,11 @@ void run_restore(const ServerConfig& cfg, const std::string& snapshot_path, cons
         prog.finished = true;
         return;
     }
+    bool has_dbrows = false;
+    for (auto& f : files) if (!f.dir && f.name == DBROWS) has_dbrows = true;
     std::vector<RemoteEntry> todo;
     for (auto& f : files) {
-        if (f.dir || f.name == MANIFEST) continue;  // save folders have no subfolders; skip anything odd
+        if (f.dir || f.name == MANIFEST || f.name == DBROWS) continue;  // save folders have no subfolders; skip anything odd
         todo.push_back(f);
         prog.bytes_total += f.size;
     }
@@ -379,10 +392,10 @@ void run_restore(const ServerConfig& cfg, const std::string& snapshot_path, cons
 
     std::string ldir = path_join(path_join(path_join(platform_home_root(), target.hex), "savedata"), title_id);
     std::string err;
+    std::string undo = path_join(platform_data_dir(), "undo/" + target.hex + "/" + title_id + "/" + timestamp_now());
     // Safety copy of what is there now.
     if (local_is_dir(ldir)) {
         prog.set("Saving a safety copy", ldir);
-        std::string undo = path_join(platform_data_dir(), "undo/" + target.hex + "/" + title_id + "/" + timestamp_now());
         if (!copy_local_tree(ldir, undo, err)) {
             prog.add_error("Safety copy failed, nothing was changed: " + err);
             prog.summary = "Restore stopped.";
@@ -424,9 +437,35 @@ void run_restore(const ServerConfig& cfg, const std::string& snapshot_path, cons
         for (auto& f : todo) unlink((path_join(ldir, f.name) + ".netsave-tmp").c_str());
         ok_count = 0;
     }
+    // Put the game's rows back into the system save database, or the PS4 won't list the save.
+    std::string dbnote;
+    if (all_ok) {
+        prog.set("Updating the save list", title_id);
+        std::string dbtext;
+        if (has_dbrows && r->open_read(path_join(snapshot_path, DBROWS))) {
+            char b[8192];
+            for (;;) { long n = r->read(b, sizeof(b)); if (n <= 0) break; dbtext.append(b, (size_t)n); }
+            r->close_read();
+        }
+        int rows = 0;
+        std::string dberr;
+        if (!dbtext.empty()) {
+            if (savedb_import(target, title_id, dbtext, undo, rows, dberr)) {
+                logf("Save database: wrote %d row(s) for %s", rows, title_id.c_str());
+                dbnote = " The PS4's save list was updated too. If the save doesn't show yet, restart the PS4.";
+            } else {
+                prog.add_error("Save files restored, but the save list could not be updated: " + dberr);
+                logf("Save database update failed: %s", dberr.c_str());
+            }
+        } else if (!savedb_has_title(target, title_id)) {
+            dbnote = " This backup was made before NetSave 0.1.4, so it has no save-list entry and the PS4 may not show it. "
+                     "Start the game, make any new save, close the game, then restore this backup again over it.";
+            logf("No save database rows in the backup, and none on the console for %s", title_id.c_str());
+        }
+    }
     r->disconnect();
     prog.ok = all_ok && ok_count == (int)todo.size();
-    prog.summary = prog.ok ? strf("Restored %d files for %s. Start the game to check the save.", ok_count, title_id.c_str())
+    prog.summary = prog.ok ? strf("Restored %d files for %s.", ok_count, title_id.c_str()) + dbnote
                            : strf("Restore failed; the save on the PS4 was not changed. A safety copy is in %s/undo.",
                                   platform_data_dir().c_str());
     prog.finished = true;

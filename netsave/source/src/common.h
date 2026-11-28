@@ -7,7 +7,7 @@
 #include <vector>
 
 #define APP_NAME    "PS4 NetSave"
-#define APP_VERSION "0.1.3"
+#define APP_VERSION "0.1.4"
 
 // Logging: goes to stdout (GoldHEN klog on console) and to the log file.
 void log_init(const std::string& path);
