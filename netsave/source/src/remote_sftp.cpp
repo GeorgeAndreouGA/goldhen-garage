@@ -1,5 +1,5 @@
 // SFTP backend using libssh2 + mbedTLS. Password or keyboard-interactive login.
-// If no base folder is set, paths are relative to the login's home folder.
+// Paths are absolute; home() is the login's home folder.
 #include "remote.h"
 
 #include <string.h>
@@ -55,14 +55,15 @@ public:
         if (!ok) return fail(std::string("SSH login (server allows: ") + (auths ? auths : "?") + ")");
         sftp_ = libssh2_sftp_init(sess_);
         if (!sftp_) return fail("SFTP start");
+        // Paths are absolute. Remember the home folder so browsing starts there.
         prefix_.clear();
-        if (cfg.base.empty()) {
+        home_ = "/";
+        {
             char buf[1024];
             int n = libssh2_sftp_realpath(sftp_, ".", buf, sizeof(buf) - 1);
             if (n > 0) {
                 buf[n] = 0;
-                prefix_ = buf;
-                if (prefix_ == "/") prefix_.clear();
+                if (buf[0] == '/') home_ = buf;
             }
         }
         return true;

@@ -5,7 +5,8 @@
 //     <SAVEDIR>.bin     sealed key for that image (bound to this console)
 // We copy these files exactly as they are. That means a backup can be restored on the SAME console.
 //
-// Layout on the share:    <base>/PS4Saves/<UserName>_<userhex>/<TITLEID> - <Game Name>/<YYYY-MM-DD_HHMMSS>/
+// Layout on the share:    <folder the user picked>/<TITLEID> - <Game Name>/<YYYY-MM-DD_HHMMSS>/
+//                          with a netsave.txt manifest (title id, user id) next to the save files.
 #pragma once
 
 #include <pthread.h>
@@ -50,12 +51,10 @@ struct JobProgress {
     }
 };
 
-// Root folder for backups on the share: <base>/PS4Saves
-std::string backup_root(const ServerConfig& cfg);
-std::string user_folder_name(const PsUser& u);
-
-// Back up the given titles. Runs synchronously (call from a worker thread). Connects/disconnects itself.
-void run_backup(const ServerConfig& cfg, const PsUser& user, const std::vector<SaveTitle>& titles, JobProgress& prog);
+// Back up the given titles into dest_dir (an existing folder on the server). Runs synchronously (call from a
+// worker thread). Connects/disconnects itself. Never creates anything above dest_dir.
+void run_backup(const ServerConfig& cfg, const PsUser& user, const std::vector<SaveTitle>& titles,
+                const std::string& dest_dir, JobProgress& prog);
 
 // ---- restore
 
@@ -69,9 +68,21 @@ struct RemoteTitle {
     std::string path;
 };
 
-bool list_backup_users(Remote& r, const ServerConfig& cfg, std::vector<std::string>& folders, std::string& err);
-bool list_backup_titles(Remote& r, const std::string& user_path, std::vector<RemoteTitle>& out, std::string& err);
 bool list_snapshots(Remote& r, const std::string& title_path, std::vector<RemoteSnapshot>& out, std::string& err);
+
+bool is_title_id(const std::string& s);   // starts with CUSA12345-style id
+
+// What a folder on the server holds, for restoring from the browser.
+struct BackupInfo {
+    enum Kind { NONE, SNAPSHOT, GAME } kind = NONE;
+    std::string title_id;     // from the manifest, or from the folder names
+    std::string user_hex;     // from the manifest ("" if unknown)
+    std::vector<RemoteSnapshot> snapshots;   // GAME: its dated backups, newest first
+};
+// SNAPSHOT: the folder holds save files (sdimg_* or netsave.txt). GAME: it holds dated backup folders.
+bool inspect_backup_folder(Remote& r, const std::string& path, BackupInfo& out, std::string& err);
+// Reads title_id / user_id from a snapshot's netsave.txt, if it has one.
+void read_backup_manifest(Remote& r, const std::string& snapshot_path, BackupInfo& out);
 
 // Copies one snapshot back into /user/home/<user>/savedata/<TITLEID>/. Existing files are first
 // copied to <data_dir>/undo/... so a bad restore can be reversed.

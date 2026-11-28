@@ -2,9 +2,9 @@
 
 PS4 NetSave is a GoldHEN homebrew app. It finds file servers on your home network (SMB/Samba, FTP, SFTP and NFS), and it backs up your PS4 game saves to one of them. It can also put a backup back onto the PS4.
 
-Version 0.1.2. 0.1.1 started on a PS4 but could not connect to anything: the PS4 reports network errors with different numbers than the toolkit expects, so every connection looked like a failure ("File name too long") and the scan found nothing. 0.1.2 fixes that, makes X confirm on the keyboard, and also scans FTP port 2121 and SFTP port 2222. **It has not yet run all the way through on a PS4**. See "What has and hasn't been tested" below.
+Version 0.1.3. Adding a server no longer creates any folder (many logins can't write at the top of the server). Instead, a new **browse** screen shows your PS4 saves on the left and the server's folders on the right, and you back up into whatever folder you open. 0.1.2 fixed connections on real hardware. **It has not yet run all the way through on a PS4**. See "What has and hasn't been tested" below.
 
-![Home screen](screenshots/08c-home.png)
+![Browse screen](screenshots/01-browse.png)
 *(Rendered by the Linux test build, not a console capture.)*
 
 ## Install
@@ -15,27 +15,28 @@ Version 0.1.2. 0.1.1 started on a PS4 but could not connect to anything: the PS4
 
 ## Use
 
-- **Servers → Scan the network.** This checks every address on your subnet for ports 445 (SMB), 21 (FTP), 22 (SFTP) and 2049 (NFS). Pick a server and a protocol, then sign in:
+- **Servers → Scan the network.** This checks every address on your subnet for ports 445 (SMB), 21 and 2121 (FTP), 22 and 2222 (SFTP), and 2049 (NFS). Pick a server and a protocol, then sign in:
   - SMB: guest, or a user name and password. Pick a share from the list or type its name. `DOMAIN\user` works.
   - NFS: pick an export.
   - FTP / SFTP: user name and password. FTP also allows an anonymous login.
-  - Then choose where the `PS4Saves` folder should go. A connection test creates that folder and writes a small test file.
-- **Servers → Add a server by IP address.** Use this if the scan misses your server, or if the server uses a non-standard port.
-- **Back up saves.** Choose a user, tick games (✕ ticks one, □ ticks all or none), then press △ to start. The app checks the size of every uploaded file.
-- **Restore saves.** Choose a user folder, then a game, then a dated backup, then the PS4 user to restore into. The current save is copied to `/data/netsave/undo/...` first. New files are downloaded completely before any old file is replaced.
+  - The app only connects and reads the folder list. It writes nothing. Then the browse screen opens.
+- **Servers → Add a server by IP address.** Use this if the scan misses your server, or if the server uses another port.
+- **Browse** (from the home screen, or ✕ on a server in Servers). Your PS4 saves are on the left, and the server's folders are on the right. Use ← → to switch sides.
+  - Right side: ✕ opens a folder, ○ goes up, △ makes a new folder. You start in the login's home folder. The app remembers the last folder you used.
+  - Left side: ✕ ticks games, and □ backs up the ticked games (or the highlighted one) into the folder that is open on the right. △ switches PS4 user. The app checks the size of every uploaded file.
+  - Restore: on the right, highlight a game folder (`CUSA12345 - Game`) or a dated folder inside it, then press □. The current save is copied to `/data/netsave/undo/...` first. New files are downloaded completely before any old file is replaced.
 
 Close the game before you back up or restore it.
 
 Folder layout on the server:
 
 ```
-<share>/<folder you chose>/PS4Saves/
-  george_1eb71bbd/                       <user name>_<user id>
-    CUSA00419 - The Last of Us Remastered/
-      2026-11-27_221500/                 one folder per backup; older backups are kept
-        sdimg_SAVEDATA00                 encrypted save image
-        SAVEDATA00.bin                   sealed key for that image
-        netsave.txt                      what this backup is
+<the folder you opened>/
+  CUSA00419 - The Last of Us Remastered/
+    2026-11-27_221500/                 one folder per backup; older backups are kept
+      sdimg_SAVEDATA00                 encrypted save image
+      SAVEDATA00.bin                   sealed key for that image
+      netsave.txt                      what this backup is (title id, PS4 user id)
 ```
 
 ## About encryption (read this)
@@ -54,7 +55,7 @@ Moving saves between consoles or accounts means decrypting the save (mounting it
 
 ## What has and hasn't been tested
 
-Tested in the cloud build environment (`source/tests/hosttest.cpp`, 57 checks, all passing). This used the same backup and restore code, compiled for Linux, against real servers:
+Tested in the cloud build environment (`source/tests/hosttest.cpp`, 67 checks, all passing). This used the same backup and restore code, compiled for Linux, against real servers:
 
 | Server | Backup | List backups | Restore (byte-identical) | Wrong password rejected |
 |---|---|---|---|---|
@@ -110,7 +111,7 @@ All paths are inside `source/`.
 
 | File | What it does |
 |---|---|
-| `src/main.cpp` | Screens and flow: menus, scan, server setup, backup, restore, help |
+| `src/main.cpp` | Screens and flow: menus, scan, server setup, the two-pane browser (backup, restore, new folder), help |
 | `src/ui.*` | 1080p software framebuffer (SDL2), TrueType text (stb_truetype, IBM Plex Mono + Archivo Black), DualShock input, IME keyboard |
 | `src/scan.*` | Non-blocking TCP port scan of the subnet, plus NetBIOS name lookup |
 | `src/remote*.cpp` | One backend per protocol behind a common `Remote` interface |

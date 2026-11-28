@@ -15,7 +15,7 @@ struct ServerConfig {
     std::string host;        // IP address
     int port = 0;            // 0 = default for protocol
     std::string share;       // SMB share name, or NFS export path (e.g. /volume1/backup)
-    std::string base;        // folder inside the share where PS4Saves/ is created ("" = top level)
+    std::string base;        // last folder browsed to (absolute path on the server; "" = the login's start folder)
     std::string user;
     std::string pass;
     int effective_port() const { return port ? port : proto_default_port(proto); }
@@ -47,9 +47,12 @@ public:
     virtual bool close_read() = 0;
 
     const std::string& error() const { return err_; }
+    // Folder the login starts in (FTP/SFTP home folder), as an absolute path. "/" for SMB and NFS.
+    const std::string& home() const { return home_; }
 
 protected:
     std::string err_;
+    std::string home_ = "/";
 };
 
 Remote* remote_create(Proto p);

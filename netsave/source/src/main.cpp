@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <functional>
+#include <algorithm>
 #include <memory>
 
 #include "common.h"
@@ -290,19 +291,17 @@ static bool input(const std::string& title, std::string& value, bool password = 
 
 // ---------------------------------------------------------------- server setup
 
-// Connects, creates PS4Saves/ and writes a small test file. Returns true if the share is usable.
+static void browse_screen(int sidx);
+
+// Connects and reads the start folder. Writes nothing: many logins can't write at the top level, and the user
+// picks the backup folder later in the browser.
 static bool test_server(const ServerConfig& s, std::string& err)
 {
     std::unique_ptr<Remote> r(remote_create(s.proto));
     if (!r->connect(s)) { err = r->error(); return false; }
-    std::string root = backup_root(s);
-    if (!remote_mkdirs(*r, root)) { err = "Connected, but could not create " + root + ": " + r->error(); return false; }
-    std::string msg = "PS4 NetSave write test " + timestamp_now() + "\n";
-    std::string tp = path_join(root, ".netsave-test");
-    if (!r->open_write(tp) || !r->write(msg.data(), msg.size()) || !r->close_write()) {
-        err = "Connected, but could not write a file in " + root + ": " + r->error();
-        return false;
-    }
+    std::vector<RemoteEntry> l;
+    std::string start = s.base.empty() ? r->home() : s.base;
+    if (!r->list(start, l) && !r->list(r->home(), l)) { err = "Connected, but could not list " + start + ": " + r->error(); return false; }
     r->disconnect();
     return true;
 }
@@ -367,19 +366,10 @@ static void setup_server(ServerConfig s, const std::string& hostname)
         if (!ask_login(s, s.proto == Proto::FTP)) return;
     }
 
-    std::vector<Item> it(2);
-    it[0].text = "Put PS4Saves at the top level";
-    it[0].sub = s.proto == Proto::SFTP || s.proto == Proto::FTP ? "Inside the login's home folder" : "Inside the share";
-    it[1].text = "Choose a subfolder...";
-    it[1].sub = "For example backups/ps4";
-    int c = menu("Backup folder", "Where should the PS4Saves folder go?", it);
-    if (c < 0) return;
-    s.base.clear();
-    if (c == 1 && !input("Folder (inside the share), e.g. backups/ps4", s.base)) return;
-
     std::string name = hostname.empty() ? s.host : hostname;
     s.label = name + " " + proto_name(s.proto) + (s.share.empty() ? "" : " " + s.share);
 
+    s.base.clear();
     busy("Testing", "Connecting to " + server_desc(s) + "...");
     std::string err;
     bool works = test_server(s, err);
@@ -388,13 +378,13 @@ static void setup_server(ServerConfig s, const std::string& hostname)
     int idx = -1;
     for (size_t i = 0; i < g_cfg.servers.size(); i++) {
         auto& o = g_cfg.servers[i];
-        if (o.host == s.host && o.proto == s.proto && o.share == s.share && o.base == s.base) idx = (int)i;
+        if (o.host == s.host && o.proto == s.proto && o.share == s.share && o.port == s.port && o.user == s.user) idx = (int)i;
     }
     if (idx < 0) { g_cfg.servers.push_back(s); idx = (int)g_cfg.servers.size() - 1; }
     else g_cfg.servers[idx] = s;
     g_cfg.active = idx;
     config_save(g_cfg);
-    if (works) message("Connected", "Backups will go to " + server_desc(s) + "/PS4Saves\n\nThis server is now selected.", false, C_OK);
+    if (works) browse_screen(idx);
 }
 
 static bool pick_proto(const std::string& host, const bool* avail, Proto& out)
@@ -526,24 +516,31 @@ static void servers_screen()
             s.color = (int)i == g_cfg.active ? C_OK : C_TEXT;
             it.push_back(s);
         }
-        int c = menu("Servers", "", it, start);
-        if (c < 0) return;
+        int opt = -1;
+        int c = menu("Servers", g_cfg.servers.empty() ? "" : "x opens a server. triangle for more.", it, start,
+                     "x:open|t:options|o:back", [&](uint32_t b, int s) {
+            if ((b & BTN_TRIANGLE) && s >= 2) { opt = s; return true; }
+            return false;
+        });
+        if (c == -1) return;
+        if (c == -2) c = opt;
         start = c;
         if (c == 0) { scan_screen(); continue; }
         if (c == 1) { add_by_ip(); continue; }
         int idx = c - 2;
+        if (opt < 0) { g_cfg.active = idx; config_save(g_cfg); browse_screen(idx); continue; }
         std::vector<Item> act(4);
-        act[0].text = "Use this server";
+        act[0].text = "Open";
         act[1].text = "Test connection";
-        act[2].text = "Change login / folder";
+        act[2].text = "Change login";
         act[3].text = "Remove";
         act[3].color = C_ERR;
         int a = menu(g_cfg.servers[idx].label, server_desc(g_cfg.servers[idx]), act);
-        if (a == 0) { g_cfg.active = idx; config_save(g_cfg); return; }
+        if (a == 0) { g_cfg.active = idx; config_save(g_cfg); browse_screen(idx); continue; }
         if (a == 1) {
             busy("Testing", "Connecting to " + server_desc(g_cfg.servers[idx]) + "...");
             std::string err;
-            if (test_server(g_cfg.servers[idx], err)) message("Connection test", "Works. The PS4 can write to " + backup_root(g_cfg.servers[idx]) + ".", false, C_OK);
+            if (test_server(g_cfg.servers[idx], err)) message("Connection test", "Works. The PS4 connected and read the folder list.", false, C_OK);
             else message("Connection test failed", err, false, C_ERR);
         }
         if (a == 2) {
@@ -565,15 +562,7 @@ static void servers_screen()
     }
 }
 
-static bool need_server()
-{
-    if (active_server()) return true;
-    message("No server yet", "First choose where backups should go. The next screen can scan your network for shares.");
-    servers_screen();
-    return active_server() != nullptr;
-}
-
-// ---------------------------------------------------------------- backup
+// ---------------------------------------------------------------- browse: ps4 saves | server folders
 
 static bool pick_user(const std::string& title, const std::string& heading, PsUser& out)
 {
@@ -595,134 +584,260 @@ static bool pick_user(const std::string& title, const std::string& heading, PsUs
     return true;
 }
 
-static void backup_screen()
+static std::string nice_when(std::string w)
 {
-    if (!need_server()) return;
-    PsUser user;
-    if (!pick_user("Back up", "Whose saves?", user)) return;
-    busy("Back up", "Reading saves for " + user.name + "...");
-    std::vector<SaveTitle> titles = saves_for_user(user);
-    if (titles.empty()) { message("Back up", user.name + " has no save data on this PS4."); return; }
-    std::vector<bool> chk(titles.size(), true);
-    int sel = 0;
-    for (;;) {
-        std::vector<Item> it;
-        uint64_t total = 0;
-        int n = 0;
-        for (size_t i = 0; i < titles.size(); i++) {
-            Item x;
-            x.checkable = true;
-            x.checked = chk[i];
-            x.text = titles[i].name;
-            x.sub = titles[i].title_id + strf("  -  %d file(s)", titles[i].files);
-            x.right = human_size(titles[i].bytes);
-            it.push_back(x);
-            if (chk[i]) { total += titles[i].bytes; n++; }
-        }
-        std::string heading = strf("%s: %d of %d games selected (%s)", user.name.c_str(), n, (int)titles.size(), human_size(total).c_str());
-        std::string hints = "x:tick|s:all / none|t:start backup|o:back";
-        bool start = false;
-        int c = menu("Back up", heading, it, sel, hints, [&](uint32_t b, int s) {
-            sel = s;
-            if (b & BTN_SQUARE) {
-                bool any = false;
-                for (bool v : chk) any |= !v;
-                for (size_t i = 0; i < chk.size(); i++) chk[i] = any;
-                return true;
-            }
-            if (b & BTN_TRIANGLE) { start = true; return true; }
-            return false;
-        });
-        if (c == -1) return;
-        if (c >= 0) { chk[c] = !chk[c]; sel = c; continue; }
-        if (!start) continue;
-        std::vector<SaveTitle> pick;
-        for (size_t i = 0; i < titles.size(); i++) if (chk[i]) pick.push_back(titles[i]);
-        if (pick.empty()) { message("Back up", "Tick at least one game first."); continue; }
-        const ServerConfig s = *active_server();
-        if (!message("Back up", strf("Back up %d game(s), %s, to %s?\n\nClose any running game first, so its save is not changing while it is copied.",
-                                    (int)pick.size(), human_size(total).c_str(), server_desc(s).c_str()), true))
-            continue;
-        JobProgress prog;
-        run_job("Back up", prog, [&]() { run_backup(s, user, pick, prog); });
-        return;
-    }
+    // 2026-11-27_221500 -> 2026-11-27 22:15:00
+    if (w.size() == 17 && w[10] == '_') w = w.substr(0, 10) + "  " + w.substr(11, 2) + ":" + w.substr(13, 2) + ":" + w.substr(15, 2);
+    return w;
 }
 
-// ---------------------------------------------------------------- restore
+struct Browser {
+    ServerConfig s;
+    int sidx = -1;
+    std::unique_ptr<Remote> r;
+    PsUser user;
+    std::vector<SaveTitle> titles;
+    std::vector<bool> chk;
+    std::string cwd = "/";
+    std::vector<RemoteEntry> ents;    // dirs first; ents[0] is ".." unless cwd is "/"
+    std::string list_err;
+    int focus = 0;                    // 0 = ps4 (left), 1 = server (right)
+    int lsel = 0, lscroll = 0, rsel = 0, rscroll = 0;
 
-static void restore_screen()
+    bool reconnect()
+    {
+        r.reset(remote_create(s.proto));
+        return r->connect(s);
+    }
+    bool load(const std::string& dir)
+    {
+        std::vector<RemoteEntry> l;
+        if (!r->list(dir, l) && !(reconnect() && r->list(dir, l))) { list_err = r->error(); return false; }
+        cwd = dir.empty() ? "/" : dir;
+        list_err.clear();
+        std::vector<RemoteEntry> d, f;
+        for (auto& e : l) {
+            if (e.name.empty() || e.name[0] == '.') continue;   // ., .. and hidden files
+            (e.dir ? d : f).push_back(e);
+        }
+        auto by_name = [](const RemoteEntry& a, const RemoteEntry& b) { return lower(a.name) < lower(b.name); };
+        std::sort(d.begin(), d.end(), by_name);
+        std::sort(f.begin(), f.end(), by_name);
+        ents.clear();
+        if (cwd != "/") { RemoteEntry up; up.name = ".."; up.dir = true; ents.push_back(up); }
+        ents.insert(ents.end(), d.begin(), d.end());
+        ents.insert(ents.end(), f.begin(), f.end());
+        rsel = 0; rscroll = 0;
+        return true;
+    }
+    void load_saves()
+    {
+        titles = saves_for_user(user);
+        chk.assign(titles.size(), false);
+        lsel = 0; lscroll = 0;
+    }
+    void remember_folder()
+    {
+        if (sidx < 0 || sidx >= (int)g_cfg.servers.size()) return;
+        g_cfg.servers[sidx].base = cwd;
+        s.base = cwd;
+        config_save(g_cfg);
+    }
+};
+
+static void browse_backup(Browser& b)
 {
-    if (!need_server()) return;
-    const ServerConfig s = *active_server();
-    busy("Restore", "Connecting to " + server_desc(s) + "...");
-    std::unique_ptr<Remote> r(remote_create(s.proto));
-    if (!r->connect(s)) { message("Restore", "Could not connect: " + r->error(), false, C_ERR); return; }
-    std::vector<std::string> folders;
+    std::vector<SaveTitle> pick;
+    uint64_t total = 0;
+    for (size_t i = 0; i < b.titles.size(); i++) if (b.chk[i]) { pick.push_back(b.titles[i]); total += b.titles[i].bytes; }
+    if (pick.empty() && !b.titles.empty()) { pick.push_back(b.titles[b.lsel]); total = pick[0].bytes; }
+    if (pick.empty()) return;
+    std::string what = pick.size() == 1 ? pick[0].name : strf("%d games", (int)pick.size());
+    if (!message("Back up", strf("Back up %s (%s) into\n%s\n\nEach game gets its own folder there, with a dated folder inside for this backup. "
+                                 "Close any running game first.", what.c_str(), human_size(total).c_str(), b.cwd.c_str()), true))
+        return;
+    JobProgress prog;
+    ServerConfig s = b.s;
+    PsUser u = b.user;
+    std::string dest = b.cwd;
+    run_job("Back up", prog, [&]() { run_backup(s, u, pick, dest, prog); });
+    b.remember_folder();
+    std::fill(b.chk.begin(), b.chk.end(), false);
+    b.reconnect();
+    b.load(b.cwd);
+}
+
+static void browse_restore(Browser& b)
+{
+    std::string path = b.cwd;
+    if (!b.ents.empty() && b.ents[b.rsel].dir && b.ents[b.rsel].name != "..") path = path_join(b.cwd, b.ents[b.rsel].name);
+    busy("Restore", "Looking at " + path + "...");
+    BackupInfo info;
     std::string err;
-    if (!list_backup_users(*r, s, folders, err) || folders.empty()) {
-        message("Restore", folders.empty() && err.empty() ? "No backups on this server yet." : err);
+    if (!inspect_backup_folder(*b.r, path, info, err) && !(b.reconnect() && inspect_backup_folder(*b.r, path, info, err))) {
+        message("Restore", err, false, C_ERR);
         return;
     }
-    std::string ufolder;
-    if (folders.size() == 1) ufolder = folders[0];
-    else {
-        std::vector<Item> it;
-        for (auto& f : folders) { Item i; i.text = f; it.push_back(i); }
-        int c = menu("Restore", "Backups from which user?", it);
-        if (c < 0) return;
-        ufolder = folders[c];
+    if (info.kind == BackupInfo::NONE) {
+        message("Restore", "There is no NetSave backup in " + path + ".\n\nHighlight a game folder (like \"CUSA12345 - Game\") or one of the dated folders inside it, then press square.");
+        return;
     }
-    std::string upath = path_join(backup_root(s), ufolder);
-    busy("Restore", "Reading backups...");
-    std::vector<RemoteTitle> titles;
-    if (!list_backup_titles(*r, upath, titles, err)) { message("Restore", err, false, C_ERR); return; }
-    if (titles.empty()) { message("Restore", "No game backups in " + upath + "."); return; }
-    int tsel = 0;
-    for (;;) {
-        std::vector<Item> it;
-        for (auto& t : titles) {
-            Item i;
-            std::string installed = game_name(t.title_id);   // proper name if the game is installed
-            i.text = !installed.empty() ? installed : t.label.size() > 12 ? t.label.substr(12) : t.label;
-            i.sub = t.title_id;
-            it.push_back(i);
-        }
-        int c = menu("Restore", "Which game? (" + ufolder + ")", it, tsel);
-        if (c < 0) return;
-        tsel = c;
-        const RemoteTitle& t = titles[c];
-        std::vector<RemoteSnapshot> snaps;
-        busy("Restore", "Reading backups of " + t.label + "...");
-        if (!list_snapshots(*r, t.path, snaps, err)) { message("Restore", err, false, C_ERR); continue; }
-        if (snaps.empty()) { message("Restore", "This folder has no backups in it."); continue; }
+    std::string snap = path, when = path_basename(path);
+    if (info.kind == BackupInfo::GAME) {
         std::vector<Item> si;
-        for (size_t k = 0; k < snaps.size(); k++) {
+        for (size_t k = 0; k < info.snapshots.size(); k++) {
             Item i;
-            std::string w = snaps[k].when;
-            // 2026-11-27_221500 -> 2026-11-27 22:15:00
-            if (w.size() == 17 && w[10] == '_') w = w.substr(0, 10) + "  " + w.substr(11, 2) + ":" + w.substr(13, 2) + ":" + w.substr(15, 2);
-            i.text = w;
+            i.text = nice_when(info.snapshots[k].when);
             i.sub = k == 0 ? "Newest" : "";
             si.push_back(i);
         }
-        int sc = menu("Restore", "Which backup of " + it[c].text + "?", si);
-        if (sc < 0) continue;
-        PsUser target;
-        if (!pick_user("Restore", "Restore into which PS4 user?", target)) continue;
-        if (ufolder.size() < 8 || ufolder.substr(ufolder.size() - 8) != target.hex) {
-            if (!message("Restore", "This backup came from a different user (" + ufolder + "). Encrypted saves are tied to the user and console they came from, so the game will probably refuse it.\n\nRestore anyway?", true, C_WARN))
-                continue;
-        }
-        if (!message("Restore", "Replace " + target.name + "'s save for " + it[c].text + " with the backup from " + si[sc].text +
-                                    "?\n\nClose the game first. The current save is copied to " + platform_data_dir() + "/undo before anything changes.",
-                     true, C_WARN))
-            continue;
-        r->disconnect();
-        JobProgress prog;
-        std::string path = snaps[sc].path, tid = t.title_id;
-        run_job("Restore", prog, [&]() { run_restore(s, path, tid, target, prog); });
+        int c = menu("Restore", "Which backup of " + path_basename(path) + "?", si);
+        if (c < 0) return;
+        snap = info.snapshots[c].path;
+        when = info.snapshots[c].when;
+        BackupInfo m;
+        read_backup_manifest(*b.r, snap, m);
+        if (!m.user_hex.empty()) info.user_hex = m.user_hex;
+        if (info.title_id.empty()) info.title_id = m.title_id;
+    }
+    if (info.title_id.empty() || !is_title_id(info.title_id)) {
+        std::string t;
+        if (!input("Which game is this? Title ID, e.g. CUSA12345", t)) return;
+        info.title_id = trim(t);
+        if (!is_title_id(info.title_id)) { message("Restore", "That is not a title ID.", false, C_ERR); return; }
+    }
+    info.title_id = info.title_id.substr(0, 9);
+    std::string gname = game_name(info.title_id);
+    std::string label = gname.empty() ? info.title_id : gname;
+    if (!info.user_hex.empty() && info.user_hex != b.user.hex) {
+        if (!message("Restore", "This backup came from a different PS4 user (" + info.user_hex + "). Encrypted saves are tied to the user and console "
+                                "they came from, so the game will probably refuse it.\n\nRestore it into " + b.user.name + " anyway?", true, C_WARN))
+            return;
+    }
+    if (!message("Restore", "Replace " + b.user.name + "'s save for " + label + " with the backup from " + nice_when(when) +
+                            "?\n\nClose the game first. The current save is copied to " + platform_data_dir() + "/undo before anything changes.",
+                 true, C_WARN))
         return;
+    JobProgress prog;
+    ServerConfig s = b.s;
+    PsUser u = b.user;
+    std::string tid = info.title_id;
+    run_job("Restore", prog, [&]() { run_restore(s, snap, tid, u, prog); });
+    b.load_saves();
+    b.reconnect();
+}
+
+static void browse_new_folder(Browser& b)
+{
+    std::string name;
+    if (!input("New folder in " + b.cwd, name)) return;
+    name = sanitize_name(trim(name));
+    if (name.empty()) return;
+    std::string p = path_join(b.cwd, name);
+    if (!b.r->mkdir(p)) { message("New folder", "Could not create " + p + ": " + b.r->error(), false, C_ERR); return; }
+    b.load(b.cwd);
+    for (size_t i = 0; i < b.ents.size(); i++) if (b.ents[i].name == name) b.rsel = (int)i;
+}
+
+static void browse_screen(int sidx)
+{
+    Browser b;
+    b.sidx = sidx;
+    b.s = g_cfg.servers[sidx];
+    if (!pick_user("Browse", "Whose saves?", b.user)) return;
+    busy("Connecting", "Connecting to " + server_desc(b.s) + "...");
+    if (!b.reconnect()) { message("Could not connect", b.r->error(), false, C_ERR); return; }
+    std::string start = b.s.base.empty() ? b.r->home() : b.s.base;
+    if (start.empty() || start[0] != '/') start = "/" + start;
+    if (!b.load(start) && !b.load(b.r->home()) && !b.load("/")) { message("Could not read the server", b.list_err, false, C_ERR); return; }
+    busy("Browse", "Reading saves for " + b.user.name + "...");
+    b.load_saves();
+
+    const int GAP = 60, PW = (CONTENT_W - GAP) / 2, RX = MX + PW + GAP;
+    for (;;) {
+        std::vector<Item> li, ri;
+        int nchk = 0;
+        for (size_t i = 0; i < b.titles.size(); i++) {
+            Item x;
+            x.checkable = true;
+            x.checked = b.chk[i];
+            x.text = b.titles[i].name;
+            x.sub = b.titles[i].title_id;
+            x.right = human_size(b.titles[i].bytes);
+            li.push_back(x);
+            nchk += b.chk[i] ? 1 : 0;
+        }
+        for (auto& e : b.ents) {
+            Item x;
+            if (e.name == "..") { x.text = ".."; x.sub = "up one folder"; x.color = C_DIM; }
+            else if (e.dir) {
+                x.text = e.name + "/";
+                if (is_title_id(e.name)) { x.sub = "game backups"; x.color = C_ACCENT; }
+                else if (e.name.size() == 17 && e.name[10] == '_' && e.name[4] == '-') { x.sub = "backup " + nice_when(e.name); x.color = C_ACCENT; }
+            } else { x.text = e.name; x.right = human_size(e.size); x.color = C_DIM; }
+            ri.push_back(x);
+        }
+        std::string hints = b.focus == 0
+            ? (nchk ? "x:tick|s:back up ticked here|t:switch user|o:close" : "x:tick|s:back up this game here|t:switch user|o:close")
+            : "x:open|s:restore to ps4|t:new folder|o:up";
+        ui_begin_frame();
+        draw_chrome("Browse", hints);
+        // pane headers
+        int hy = BODY_Y - 40;
+        uint32_t lc = b.focus == 0 ? C_ACCENT : C_FAINT, rc = b.focus == 1 ? C_ACCENT : C_FAINT;
+        ui_text(MX, hy, "ps4", 22, lc, F_MONO_BOLD);
+        ui_text(MX, hy + 32, b.user.name + strf("  -  %d games%s", (int)b.titles.size(), nchk ? strf(", %d ticked", nchk).c_str() : ""), 26,
+                b.focus == 0 ? C_TEXT : C_DIM, F_MONO, PW);
+        ui_text(RX, hy, lower(proto_name(b.s.proto)) + " " + b.s.host, 22, rc, F_MONO_BOLD, PW);
+        ui_text(RX, hy + 32, b.cwd, 26, b.focus == 1 ? C_TEXT : C_DIM, F_MONO, PW);
+        ui_fill(MX, hy + 80, PW, b.focus == 0 ? 3 : 1, b.focus == 0 ? C_ACCENT : C_RULE);
+        ui_fill(RX, hy + 80, PW, b.focus == 1 ? 3 : 1, b.focus == 1 ? C_ACCENT : C_RULE);
+        ui_fill(MX + PW + GAP / 2, hy, 1, FOOT_Y - hy - 30, C_RULE);
+        int ly = hy + 100, lh = FOOT_Y - ly - 20;
+        if (li.empty()) ui_text(MX + 30, ly + 30, "no save data for this user.", 28, C_DIM);
+        draw_list(li, b.focus == 0 ? b.lsel : -1, b.lscroll, MX, ly, PW, lh);
+        if (!b.list_err.empty()) ui_text(RX + 30, ly + 30, b.list_err, 24, C_ERR, F_MONO, PW - 60);
+        else if (ri.empty()) ui_text(RX + 30, ly + 30, "empty folder.", 28, C_DIM);
+        draw_list(ri, b.focus == 1 ? b.rsel : -1, b.rscroll, RX, ly, PW, lh);
+        ui_end_frame();
+
+        uint32_t k = ui_buttons();
+        int& sel = b.focus == 0 ? b.lsel : b.rsel;
+        int n = b.focus == 0 ? (int)li.size() : (int)ri.size();
+        if (k & BTN_LEFT) b.focus = 0;
+        if (k & BTN_RIGHT) b.focus = 1;
+        if (n > 0) {
+            if (k & BTN_UP) sel = (sel + n - 1) % n;
+            if (k & BTN_DOWN) sel = (sel + 1) % n;
+            if (k & BTN_L1) sel = std::max(0, sel - 8);
+            if (k & BTN_R1) sel = std::min(n - 1, sel + 8);
+        }
+        if (b.focus == 0) {
+            if (k & BTN_CIRCLE) { b.remember_folder(); return; }
+            if (k & BTN_CROSS && n > 0) b.chk[b.lsel] = !b.chk[b.lsel];
+            if (k & BTN_SQUARE) browse_backup(b);
+            if (k & BTN_TRIANGLE) {
+                PsUser u;
+                if (pick_user("Browse", "Whose saves?", u)) { b.user = u; busy("Browse", "Reading saves for " + u.name + "..."); b.load_saves(); }
+            }
+        } else {
+            bool up = (k & BTN_CIRCLE) || (k & BTN_CROSS && n > 0 && b.ents[b.rsel].name == "..");
+            if (up) {
+                if (b.cwd == "/") { if (k & BTN_CIRCLE) b.focus = 0; }
+                else {
+                    std::string from = path_basename(b.cwd);
+                    busy("Browse", "Opening " + path_dirname(b.cwd) + "...");
+                    if (b.load(path_dirname(b.cwd)))
+                        for (size_t i = 0; i < b.ents.size(); i++) if (b.ents[i].name == from) b.rsel = (int)i;
+                }
+            } else if (k & BTN_CROSS && n > 0 && b.ents[b.rsel].dir) {
+                std::string to = path_join(b.cwd, b.ents[b.rsel].name);
+                busy("Browse", "Opening " + to + "...");
+                if (!b.load(to)) { message("Could not open the folder", b.list_err, false, C_ERR); b.list_err.clear(); }
+            }
+            if (k & BTN_SQUARE) browse_restore(b);
+            if (k & BTN_TRIANGLE) browse_new_folder(b);
+        }
     }
 }
 
@@ -733,7 +848,9 @@ static void help_screen()
     message("Help",
             "How it works\n"
             "PS4 NetSave copies the save files from /user/home/<user>/savedata on this PS4 to a network share "
-            "(SMB, FTP, SFTP or NFS). Each backup goes into its own dated folder, so older backups are kept.\n"
+            "(SMB, FTP, SFTP or NFS). Open a server from browse: your saves are on the left, the server's folders on the right. "
+            "Go into the folder you want, then press square on a game to back it up there. Each backup goes into its own dated "
+            "folder, so older backups are kept. To restore, highlight a game folder or a dated folder on the right and press square.\n"
             "\n"
             "Encryption\n"
             "PS4 saves are encrypted, and the key file is sealed to this console. The files are copied exactly as they are, "
@@ -753,13 +870,13 @@ static void help_screen()
 static int home_menu(int sel)
 {
 #ifdef __PS4__
-    const int n = 4;   // leave with the PS button
+    const int n = 3;   // leave with the PS button
 #else
-    const int n = 5;
+    const int n = 4;
 #endif
-    const char* names[5] = {"back up", "restore", "servers", "help", "exit"};
-    const char* subs[5] = {"copy saves from this ps4 to the server", "put a backup back on this ps4",
-                           "find a share on your network, or add one", "how it works, and what it can't do", "quit"};
+    const char* names[4] = {"browse", "servers", "help", "exit"};
+    const char* subs[4] = {"ps4 saves on the left, the server on the right", "find a share on your network, or add one",
+                           "how it works, and what it can't do", "quit"};
     std::vector<PsUser> users = platform_users();
     for (;;) {
         ui_begin_frame();
@@ -829,11 +946,16 @@ int main()
     for (;;) {
         int c = home_menu(sel);
         if (c >= 0) sel = c;
-        if (c == 0) backup_screen();
-        else if (c == 1) restore_screen();
-        else if (c == 2) servers_screen();
-        else if (c == 3) help_screen();
-        else if (c == 4) break;
+        if (c == 0) {
+            if (active_server()) browse_screen(g_cfg.active);
+            else {
+                message("No server yet", "First pick a server. The next screen can scan your network for shares.");
+                servers_screen();
+            }
+        }
+        else if (c == 1) servers_screen();
+        else if (c == 2) help_screen();
+        else if (c == 3) break;
         platform_net_info(g_net);
     }
     ui_shutdown();

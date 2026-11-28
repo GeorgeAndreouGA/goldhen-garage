@@ -92,20 +92,7 @@ std::vector<SaveTitle> saves_for_user(const PsUser& u)
 
 // ---------------------------------------------------------------- helpers
 
-std::string backup_root(const ServerConfig& cfg)
-{
-    std::string b = trim(cfg.base);
-    while (!b.empty() && b.back() == '/') b.pop_back();
-    if (!b.empty() && b[0] != '/') b = "/" + b;
-    return b + "/PS4Saves";
-}
 
-std::string user_folder_name(const PsUser& u)
-{
-    // "george_1eb71bbd". The hex id at the end is what restore uses to match users.
-    if (u.name.empty() || u.name == "User " + u.hex) return u.hex;
-    return sanitize_name(u.name) + "_" + u.hex;
-}
 
 static bool upload_file(Remote& r, const std::string& local, const std::string& remote, JobProgress& prog,
                         std::vector<char>& buf, std::string& err)
@@ -177,7 +164,8 @@ static bool verify_sizes(Remote& r, const std::vector<std::pair<std::string, uin
 
 // ---------------------------------------------------------------- backup
 
-void run_backup(const ServerConfig& cfg, const PsUser& user, const std::vector<SaveTitle>& titles, JobProgress& prog)
+void run_backup(const ServerConfig& cfg, const PsUser& user, const std::vector<SaveTitle>& titles,
+                const std::string& dest_dir, JobProgress& prog)
 {
     pthread_mutex_lock(&prog.lock);
     prog.items_total = (int)titles.size();
@@ -194,16 +182,9 @@ void run_backup(const ServerConfig& cfg, const PsUser& user, const std::vector<S
         return;
     }
     std::string ts = timestamp_now();
-    std::string udir = path_join(backup_root(cfg), user_folder_name(user));
+    std::string udir = dest_dir.empty() ? "/" : dest_dir;
     std::vector<char> buf(CHUNK);
     int ok_count = 0;
-
-    if (!remote_mkdirs(*r, udir)) {
-        prog.add_error(r->error());
-        prog.summary = "Could not create the backup folder on the server. Check that the login can write there.";
-        prog.finished = true;
-        return;
-    }
 
     for (auto& t : titles) {
         if (prog.cancel) break;
@@ -213,7 +194,7 @@ void run_backup(const ServerConfig& cfg, const PsUser& user, const std::vector<S
         std::vector<std::pair<std::string, uint64_t>> sent;
         logf("Backup %s (%s) -> %s", t.title_id.c_str(), t.name.c_str(), sdir.c_str());
         bool ok = r->mkdir(tdir) && r->mkdir(sdir);
-        if (!ok) err = r->error();
+        if (!ok) err = "Could not create a folder in " + udir + " (does this login have write access there?): " + r->error();
         if (ok) ok = upload_dir(*r, t.local_dir, sdir, prog, buf, err, sent);
         if (ok) {
             std::string m = strf("PS4 NetSave %s backup\ntitle_id=%s\ntitle=%s\nuser=%s\nuser_id=%s\ncreated=%s\nfiles=%d\nbytes=%llu\n"
@@ -246,38 +227,11 @@ void run_backup(const ServerConfig& cfg, const PsUser& user, const std::vector<S
 
 // ---------------------------------------------------------------- restore
 
-static bool is_title_id(const std::string& s)
+bool is_title_id(const std::string& s)
 {
     if (s.size() < 9) return false;
     for (int i = 0; i < 4; i++) if (s[i] < 'A' || s[i] > 'Z') return false;
     for (int i = 4; i < 9; i++) if (s[i] < '0' || s[i] > '9') return false;
-    return true;
-}
-
-bool list_backup_users(Remote& r, const ServerConfig& cfg, std::vector<std::string>& folders, std::string& err)
-{
-    std::vector<RemoteEntry> l;
-    folders.clear();
-    if (!r.list(backup_root(cfg), l)) { err = "No PS4Saves folder found on this share yet. (" + r.error() + ")"; return false; }
-    for (auto& e : l) if (e.dir) folders.push_back(e.name);
-    std::sort(folders.begin(), folders.end());
-    return true;
-}
-
-bool list_backup_titles(Remote& r, const std::string& user_path, std::vector<RemoteTitle>& out, std::string& err)
-{
-    std::vector<RemoteEntry> l;
-    out.clear();
-    if (!r.list(user_path, l)) { err = r.error(); return false; }
-    for (auto& e : l) {
-        if (!e.dir || !is_title_id(e.name)) continue;
-        RemoteTitle t;
-        t.title_id = e.name.substr(0, 9);
-        t.label = e.name;
-        t.path = path_join(user_path, e.name);
-        out.push_back(t);
-    }
-    std::sort(out.begin(), out.end(), [](const RemoteTitle& a, const RemoteTitle& b) { return a.label < b.label; });
     return true;
 }
 
@@ -292,6 +246,65 @@ bool list_snapshots(Remote& r, const std::string& title_path, std::vector<Remote
     }
     // Newest first (timestamps sort as text)
     std::sort(out.begin(), out.end(), [](const RemoteSnapshot& a, const RemoteSnapshot& b) { return a.when > b.when; });
+    return true;
+}
+
+void read_backup_manifest(Remote& r, const std::string& snapshot_path, BackupInfo& out)
+{
+    if (!r.open_read(path_join(snapshot_path, MANIFEST))) return;
+    std::string text;
+    char b[4096];
+    for (;;) {
+        long n = r.read(b, sizeof(b));
+        if (n <= 0 || text.size() > 65536) break;
+        text.append(b, (size_t)n);
+    }
+    r.close_read();
+    size_t p = 0;
+    while (p < text.size()) {
+        size_t e = text.find('\n', p);
+        if (e == std::string::npos) e = text.size();
+        std::string line = trim(text.substr(p, e - p));
+        p = e + 1;
+        if (line.compare(0, 9, "title_id=") == 0) out.title_id = trim(line.substr(9));
+        else if (line.compare(0, 8, "user_id=") == 0) out.user_hex = trim(line.substr(8));
+    }
+}
+
+static bool is_snapshot_listing(const std::vector<RemoteEntry>& l)
+{
+    for (auto& e : l)
+        if (!e.dir && (e.name == MANIFEST || e.name.compare(0, 6, "sdimg_") == 0)) return true;
+    return false;
+}
+
+bool inspect_backup_folder(Remote& r, const std::string& path, BackupInfo& out, std::string& err)
+{
+    out = BackupInfo();
+    std::vector<RemoteEntry> l;
+    if (!r.list(path, l)) { err = r.error(); return false; }
+    std::string base = path_basename(path), parent = path_basename(path_dirname(path));
+    if (is_snapshot_listing(l)) {
+        out.kind = BackupInfo::SNAPSHOT;
+        read_backup_manifest(r, path, out);
+        if (out.title_id.empty() && is_title_id(parent)) out.title_id = parent.substr(0, 9);
+        if (out.title_id.empty() && is_title_id(base)) out.title_id = base.substr(0, 9);
+        return true;
+    }
+    // A game folder: dated subfolders that hold save files.
+    std::vector<RemoteSnapshot> snaps;
+    if (!list_snapshots(r, path, snaps, err)) return false;
+    for (auto& s : snaps) {
+        std::vector<RemoteEntry> sl;
+        if (r.list(s.path, sl) && is_snapshot_listing(sl)) out.snapshots.push_back(s);
+    }
+    if (out.snapshots.empty()) return true;   // NONE
+    out.kind = BackupInfo::GAME;
+    if (is_title_id(base)) out.title_id = base.substr(0, 9);
+    BackupInfo m;
+    read_backup_manifest(r, out.snapshots[0].path, m);
+    if (out.title_id.empty()) out.title_id = m.title_id;
+    out.user_hex = m.user_hex;
     return true;
 }
 

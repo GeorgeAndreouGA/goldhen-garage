@@ -26,12 +26,13 @@ public:
         if (code != 230 && code != 202) return fail("Login");
         if (cmd("TYPE I") != 200) return fail("TYPE I");
         epsv_ok_ = true;
-        // No base folder set: work relative to the login's start folder (often its home folder).
+        // Paths are absolute. Remember the login's start folder (often its home folder) so browsing starts there.
         prefix_.clear();
-        if (cfg.base.empty() && cmd("PWD") == 257) {
+        home_ = "/";
+        if (cmd("PWD") == 257) {
             size_t a = last_reply_.find('"'), b = last_reply_.rfind('"');
-            if (a != std::string::npos && b > a) prefix_ = last_reply_.substr(a + 1, b - a - 1);
-            if (prefix_ == "/") prefix_.clear();
+            if (a != std::string::npos && b > a) home_ = last_reply_.substr(a + 1, b - a - 1);
+            if (home_.empty() || home_[0] != '/') home_ = "/";
         }
         return true;
     }

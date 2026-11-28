@@ -85,32 +85,40 @@ static void test_server(const char* label, ServerConfig cfg)
     std::string orig = "/tmp/netsave-orig";
     if (system(("rm -rf " + orig + " && cp -r " + save_dir("CUSA00001") + " " + orig).c_str()) != 0) {}
 
+    // The user browses to a folder (here: <home>/<base>, created like the browser's "new folder") and backs up into it.
+    std::unique_ptr<Remote> r(remote_create(cfg.proto));
+    if (!r->connect(cfg)) { CHECK(false, "connect: %s", r->error().c_str()); return; }
+    std::string dest = cfg.base.empty() ? r->home() : path_join(r->home(), cfg.base);
+    printf("       home %s, backing up into %s\n", r->home().c_str(), dest.c_str());
+    CHECK(remote_mkdirs(*r, dest), "create %s: %s", dest.c_str(), r->error().c_str());
+    r->disconnect();
+
     JobProgress bp;
-    run_backup(cfg, u, titles, bp);
+    run_backup(cfg, u, titles, dest, bp);
     for (auto& e : bp.errors) printf("       error: %s\n", e.c_str());
     CHECK(bp.ok, "backup: %s", bp.summary.c_str());
     CHECK(bp.bytes_done == bp.bytes_total, "uploaded %llu of %llu bytes", (unsigned long long)bp.bytes_done, (unsigned long long)bp.bytes_total);
 
-    std::unique_ptr<Remote> r(remote_create(cfg.proto));
     if (!r->connect(cfg)) { CHECK(false, "reconnect: %s", r->error().c_str()); return; }
-    std::vector<std::string> users;
     std::string err;
-    CHECK(list_backup_users(*r, cfg, users, err) && !users.empty(), "list users: %s", users.empty() ? err.c_str() : users[0].c_str());
-    if (users.empty()) return;
-    std::vector<RemoteTitle> rts;
-    list_backup_titles(*r, path_join(backup_root(cfg), users[0]), rts, err);
-    CHECK(rts.size() == 2, "list titles (%d): %s", (int)rts.size(), rts.empty() ? err.c_str() : rts[0].label.c_str());
-    if (rts.empty()) return;
-    std::vector<RemoteSnapshot> snaps;
-    list_snapshots(*r, rts[0].path, snaps, err);
-    CHECK(!snaps.empty(), "list snapshots: %s", snaps.empty() ? err.c_str() : snaps[0].when.c_str());
-    if (snaps.empty()) return;
+    std::string game = path_join(dest, "CUSA00001 - Test Game_ One");
+    BackupInfo gi;
+    CHECK(inspect_backup_folder(*r, game, gi, err) && gi.kind == BackupInfo::GAME && !gi.snapshots.empty(),
+          "game folder is recognised (kind %d, %d backups) %s", (int)gi.kind, (int)gi.snapshots.size(), err.c_str());
+    if (gi.snapshots.empty()) return;
+    CHECK(gi.title_id == "CUSA00001" && gi.user_hex == USER_HEX, "game folder ids: %s %s", gi.title_id.c_str(), gi.user_hex.c_str());
+    BackupInfo si;
+    CHECK(inspect_backup_folder(*r, gi.snapshots[0].path, si, err) && si.kind == BackupInfo::SNAPSHOT && si.title_id == "CUSA00001",
+          "dated folder is recognised (kind %d, %s)", (int)si.kind, si.title_id.c_str());
+    BackupInfo none;
+    CHECK(inspect_backup_folder(*r, dest, none, err) && none.kind == BackupInfo::NONE, "the parent folder is not taken for a backup");
+    std::vector<RemoteSnapshot> snaps = gi.snapshots;
     r->disconnect();
 
     // Damage the local save, then restore it
     write_text_file(save_dir("CUSA00001") + "/sdimg_SAVEDATA00", "broken");
     JobProgress rp;
-    run_restore(cfg, snaps[0].path, rts[0].title_id, u, rp);
+    run_restore(cfg, snaps[0].path, si.title_id, u, rp);
     for (auto& e : rp.errors) printf("       error: %s\n", e.c_str());
     CHECK(rp.ok, "restore: %s", rp.summary.c_str());
     CHECK(same_file(orig + "/sdimg_SAVEDATA00", save_dir("CUSA00001") + "/sdimg_SAVEDATA00"), "restored image matches original");

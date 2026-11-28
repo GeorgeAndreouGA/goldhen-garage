@@ -20,7 +20,7 @@ Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/
 <table>
   <tr>
     <td width="50%"><a href="emberly/"><img src="emberly/screenshots/1-home.jpg" alt="Emberly home screen"></a><br><b>Emberly</b></td>
-    <td width="50%"><a href="netsave/"><img src="netsave/screenshots/08c-home.png" alt="NetSave main menu"></a><br><b>NetSave</b></td>
+    <td width="50%"><a href="netsave/"><img src="netsave/screenshots/01-browse.png" alt="NetSave browse screen"></a><br><b>NetSave</b></td>
   </tr>
   <tr>
     <td><a href="pad-tester/"><img src="pad-tester/preview.png" alt="Pad Tester live view"></a><br><b>Pad Tester</b></td>
