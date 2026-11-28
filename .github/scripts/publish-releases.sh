@@ -13,6 +13,12 @@ while IFS=$'\t' read -r tag name folder files summary extra; do
   [[ -z "${tag// }" || "$tag" == \#* ]] && continue
 
   if gh release view "$tag" >/dev/null 2>&1; then
+    # A file in .github/release-notes/<tag>.md replaces that release's title and notes on every run.
+    if [[ -f ".github/release-notes/$tag.md" ]]; then
+      gh release edit "$tag" --title "$name" --notes-file ".github/release-notes/$tag.md"
+      echo "notes $tag (updated from .github/release-notes/$tag.md)"
+      continue
+    fi
     echo "skip  $tag (already released)"
     skipped=$((skipped + 1))
     continue
@@ -30,7 +36,7 @@ while IFS=$'\t' read -r tag name folder files summary extra; do
   done
 
   notes=$(mktemp)
-  {
+  if [[ -f ".github/release-notes/$tag.md" ]]; then cp ".github/release-notes/$tag.md" "$notes"; else {
     echo "$summary"
     echo
     if [[ -n "${extra:-}" ]]; then echo "$extra"; echo; fi
@@ -39,7 +45,7 @@ while IFS=$'\t' read -r tag name folder files summary extra; do
     echo "Controls, settings and what's still untested: [$folder/README.md]($repo_url/blob/$ref/$folder/README.md). Source: [$folder/source]($repo_url/tree/$ref/$folder/source)."
     echo
     echo "_Not yet tested on a real console._"
-  } > "$notes"
+  } > "$notes"; fi
 
   gh release create "$tag" "${assets[@]}" --title "$name" --notes-file "$notes" --target "$ref" --latest=false
   echo "made  $tag"
