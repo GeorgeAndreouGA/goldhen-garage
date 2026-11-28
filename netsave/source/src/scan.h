@@ -10,6 +10,7 @@ struct FoundHost {
     std::string ip_str;
     std::string name;          // NetBIOS name if the host answered, else ""
     bool svc[4] = {false, false, false, false};   // indexed by Proto
+    int port[4] = {0, 0, 0, 0};                   // port that answered, per Proto
 };
 
 struct ScanState {

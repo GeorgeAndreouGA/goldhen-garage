@@ -91,7 +91,7 @@ public:
         const char* p = (const char*)buf;
         while (len > 0) {
             ssize_t n = send(data_, p, len, 0);
-            if (n <= 0) { err_ = strf("FTP data send: %s", strerror(errno)); return false; }
+            if (n <= 0) { err_ = strf("FTP data send: %s", sys_err(errno)); return false; }
             p += n;
             len -= (size_t)n;
         }
@@ -101,7 +101,7 @@ public:
     long read(void* buf, size_t len) override
     {
         ssize_t n = recv(data_, buf, len, 0);
-        if (n < 0) { err_ = strf("FTP data recv: %s", strerror(errno)); return -1; }
+        if (n < 0) { err_ = strf("FTP data recv: %s", sys_err(errno)); return -1; }
         return (long)n;
     }
 

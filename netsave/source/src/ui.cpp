@@ -443,7 +443,6 @@ static std::string from_utf16(const uint16_t* s)
 
 bool ui_text_input(const std::string& title, std::string& value, bool password, bool numeric)
 {
-    (void)password;
 #ifdef __PS4__
     const int MAXLEN = 255;
     // The PS4 IME works in UTF-16; wchar_t in this toolchain is 32-bit, so use uint16_t buffers.
@@ -465,6 +464,9 @@ bool ui_text_input(const std::string& title, std::string& value, bool password, 
     p.horizontalAlignment = ORBIS_H_CENTER;
     p.verticalAlignment = ORBIS_V_CENTER;
     p.enterLabel = ORBIS_BUTTON_LABEL_DEFAULT;
+    // Option bits (the OpenOrbis headers only expose the raw field): 0x02 no auto-capitalisation,
+    // 0x04 password, 0x20 don't learn the text. Password needs the BASIC_LATIN type.
+    p.option = 0x02 | 0x20 | (password && !numeric ? 0x04 : 0);
     int rc = sceImeDialogInit(&p, NULL);
     if (rc < 0) {
         logf("sceImeDialogInit failed: 0x%08x", rc);
@@ -488,7 +490,7 @@ bool ui_text_input(const std::string& title, std::string& value, bool password, 
     if (ok) value = password ? from_utf16(buf) : trim(from_utf16(buf));
     return ok;
 #else
-    (void)title; (void)numeric;
+    (void)title; (void)numeric; (void)password;
     script_next_text();
     if (g_injected_text.empty()) return false;
     value = g_injected_text.front();

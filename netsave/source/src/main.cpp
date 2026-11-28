@@ -435,7 +435,11 @@ static void scan_screen()
             Item i;
             i.text = h.name.empty() ? h.ip_str : h.name + "  (" + h.ip_str + ")";
             std::string svcs;
-            for (int p = 0; p < 4; p++) if (h.svc[p]) svcs += std::string(svcs.empty() ? "" : "  ") + lower(proto_name((Proto)p));
+            for (int p = 0; p < 4; p++) {
+                if (!h.svc[p]) continue;
+                svcs += std::string(svcs.empty() ? "" : "  ") + lower(proto_name((Proto)p));
+                if (h.port[p] && h.port[p] != proto_default_port((Proto)p)) svcs += strf(":%d", h.port[p]);
+            }
             i.right = svcs;
             items.push_back(i);
         }
@@ -472,6 +476,8 @@ static void scan_screen()
             ServerConfig s;
             s.host = h.ip_str;
             if (!pick_proto(h.ip_str, h.svc, s.proto)) continue;
+            int hp = h.port[(int)s.proto];
+            if (hp && hp != proto_default_port(s.proto)) s.port = hp;
             pthread_join(th, nullptr);
             setup_server(s, h.name);
             return;

@@ -82,12 +82,12 @@ int tcp_connect(const std::string& host, int port, int timeout_ms, std::string& 
         return -1;
     }
     int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) { err = strf("socket: %s", strerror(errno)); return -1; }
+    if (fd < 0) { err = strf("socket: %s", sys_err(errno)); return -1; }
     int fl = fcntl(fd, F_GETFL, 0);
     fcntl(fd, F_SETFL, fl | O_NONBLOCK);
     int rc = ::connect(fd, (struct sockaddr*)&sa, sizeof(sa));
     if (rc != 0 && errno != EINPROGRESS) {
-        err = strf("connect %s:%d: %s", host.c_str(), port, strerror(errno));
+        err = strf("connect %s:%d: %s", host.c_str(), port, sys_err(errno));
         close(fd);
         return -1;
     }
@@ -103,7 +103,7 @@ int tcp_connect(const std::string& host, int port, int timeout_ms, std::string& 
         socklen_t l = sizeof(soerr);
         getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &l);
         if (soerr) {
-            err = strf("connect %s:%d: %s", host.c_str(), port, strerror(soerr));
+            err = strf("connect %s:%d: %s", host.c_str(), port, sys_err(soerr));
             close(fd);
             return -1;
         }

@@ -111,13 +111,13 @@ static bool upload_file(Remote& r, const std::string& local, const std::string& 
                         std::vector<char>& buf, std::string& err)
 {
     int fd = open(local.c_str(), O_RDONLY);
-    if (fd < 0) { err = strf("Cannot read %s: %s", local.c_str(), strerror(errno)); return false; }
+    if (fd < 0) { err = strf("Cannot read %s: %s", local.c_str(), sys_err(errno)); return false; }
     if (!r.open_write(remote)) { err = r.error(); close(fd); return false; }
     bool ok = true;
     for (;;) {
         if (prog.cancel) { err = "Cancelled"; ok = false; break; }
         ssize_t n = ::read(fd, buf.data(), buf.size());
-        if (n < 0) { err = strf("Read error on %s: %s", local.c_str(), strerror(errno)); ok = false; break; }
+        if (n < 0) { err = strf("Read error on %s: %s", local.c_str(), sys_err(errno)); ok = false; break; }
         if (n == 0) break;
         if (!r.write(buf.data(), (size_t)n)) { err = r.error(); ok = false; break; }
         pthread_mutex_lock(&prog.lock);
@@ -301,19 +301,19 @@ static bool download_file(Remote& r, const std::string& remote, const std::strin
     std::string tmp = local + ".netsave-tmp";
     if (!r.open_read(remote)) { err = r.error(); return false; }
     int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (fd < 0) { err = strf("Cannot write %s: %s", tmp.c_str(), strerror(errno)); r.close_read(); return false; }
+    if (fd < 0) { err = strf("Cannot write %s: %s", tmp.c_str(), sys_err(errno)); r.close_read(); return false; }
     bool ok = true;
     for (;;) {
         if (prog.cancel) { err = "Cancelled"; ok = false; break; }
         long n = r.read(buf.data(), buf.size());
         if (n < 0) { err = r.error(); ok = false; break; }
         if (n == 0) break;
-        if (::write(fd, buf.data(), (size_t)n) != n) { err = strf("Write error: %s", strerror(errno)); ok = false; break; }
+        if (::write(fd, buf.data(), (size_t)n) != n) { err = strf("Write error: %s", sys_err(errno)); ok = false; break; }
         pthread_mutex_lock(&prog.lock);
         prog.bytes_done += (uint64_t)n;
         pthread_mutex_unlock(&prog.lock);
     }
-    if (close(fd) != 0 && ok) { err = strf("Write error: %s", strerror(errno)); ok = false; }
+    if (close(fd) != 0 && ok) { err = strf("Write error: %s", sys_err(errno)); ok = false; }
     if (!r.close_read() && ok) { err = r.error(); ok = false; }
     if (!ok) unlink(tmp.c_str());
     return ok;
@@ -403,7 +403,7 @@ void run_restore(const ServerConfig& cfg, const std::string& snapshot_path, cons
         for (auto& f : todo) {
             std::string dst = path_join(ldir, f.name);
             if (rename((dst + ".netsave-tmp").c_str(), dst.c_str()) != 0) {
-                prog.add_error(strf("%s: rename failed: %s", f.name.c_str(), strerror(errno)));
+                prog.add_error(strf("%s: rename failed: %s", f.name.c_str(), sys_err(errno)));
                 all_ok = false;
             }
         }

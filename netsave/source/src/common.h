@@ -7,7 +7,7 @@
 #include <vector>
 
 #define APP_NAME    "PS4 NetSave"
-#define APP_VERSION "0.1.1"
+#define APP_VERSION "0.1.2"
 
 // Logging: goes to stdout (GoldHEN klog on console) and to the log file.
 void log_init(const std::string& path);
@@ -22,6 +22,7 @@ std::string path_dirname(const std::string& p);
 // Replace characters that are unsafe on SMB/FTP/NFS servers.
 std::string sanitize_name(const std::string& s);
 std::string trim(const std::string& s);
+const char* sys_err(int e);   // strerror() that is correct on PS4
 std::string human_size(uint64_t bytes);
 std::string timestamp_now();   // 2026-11-27_221500
 

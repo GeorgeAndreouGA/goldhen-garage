@@ -4,7 +4,7 @@
 # First run ./deps/build-deps.sh once.
 
 TITLE       := PS4 NetSave
-VERSION     := 1.01
+VERSION     := 1.02
 TITLE_ID    := NETS00001
 CONTENT_ID  := IV0000-NETS00001_00-PS4NETSAVE000000
 
@@ -20,7 +20,7 @@ OBJS        := $(patsubst src/%.cpp,$(INTDIR)/%.o,$(SRCS)) $(patsubst third_part
 
 TARGET      := --target=x86_64-pc-freebsd12-elf
 CXXFLAGS    := $(TARGET) -fPIC -funwind-tables -O2 -Wall -Wno-unused-function -D__PS4__ -D_DEFAULT_SOURCE -D_BSD_SOURCE -isysroot $(TOOLCHAIN) \
-               -isystem $(TOOLCHAIN)/include/c++/v1 -isystem $(TOOLCHAIN)/include -I$(DEPS_PS4)/include -std=c++17 -c
+               -isystem $(TOOLCHAIN)/include/c++/v1 -isystem $(TOOLCHAIN)/include -I$(DEPS_PS4)/include -include deps/ps4_errno.h -std=c++17 -c
 # libjbc is freestanding C with its own minimal declarations
 JBCFLAGS    := $(TARGET) -fPIC -funwind-tables -O2 -ffreestanding -nostdlibinc -c
 
@@ -47,7 +47,7 @@ sce_sys/param.sfo: Makefile
 	$(PKGTOOL) sfo_new $@
 	$(PKGTOOL) sfo_setentry $@ APP_TYPE --type Integer --maxsize 4 --value 1
 	$(PKGTOOL) sfo_setentry $@ APP_VER --type Utf8 --maxsize 8 --value '$(VERSION)'
-	$(PKGTOOL) sfo_setentry $@ ATTRIBUTE --type Integer --maxsize 4 --value 0
+	$(PKGTOOL) sfo_setentry $@ ATTRIBUTE --type Integer --maxsize 4 --value 2
 	$(PKGTOOL) sfo_setentry $@ CATEGORY --type Utf8 --maxsize 4 --value 'gd'
 	$(PKGTOOL) sfo_setentry $@ CONTENT_ID --type Utf8 --maxsize 48 --value '$(CONTENT_ID)'
 	$(PKGTOOL) sfo_setentry $@ DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0

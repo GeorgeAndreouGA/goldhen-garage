@@ -11,6 +11,43 @@
 #include <sys/stat.h>
 #include <pthread.h>
 
+// strerror() that understands the PS4's errno numbers (FreeBSD, see deps/ps4_errno.h).
+// OpenOrbis's libc is musl, whose strerror table uses Linux numbers, so ask it only for 1-34 (identical in both).
+const char* sys_err(int e)
+{
+#ifdef __PS4__
+    switch (e) {
+    case 11: return "Resource deadlock avoided";
+    case EAGAIN: return "Resource temporarily unavailable";
+    case EINPROGRESS: return "Operation now in progress";
+    case EALREADY: return "Operation already in progress";
+    case ENOTSOCK: return "Not a socket";
+    case EMSGSIZE: return "Message too long";
+    case EADDRINUSE: return "Address already in use";
+    case EADDRNOTAVAIL: return "Address not available";
+    case ENETDOWN: return "Network is down";
+    case ENETUNREACH: return "Network unreachable";
+    case ENETRESET: return "Connection reset by network";
+    case ECONNABORTED: return "Connection aborted";
+    case ECONNRESET: return "Connection reset by peer";
+    case ENOBUFS: return "No buffer space available";
+    case EISCONN: return "Already connected";
+    case ENOTCONN: return "Not connected";
+    case ETIMEDOUT: return "Connection timed out";
+    case ECONNREFUSED: return "Connection refused (nothing is listening on that port)";
+    case ELOOP: return "Too many symbolic links";
+    case ENAMETOOLONG: return "File name too long";
+    case EHOSTDOWN: return "Host is down";
+    case EHOSTUNREACH: return "Host unreachable";
+    case ENOTEMPTY: return "Directory not empty";
+    case EDQUOT: return "Disk quota exceeded";
+    case ENOSYS: return "Function not implemented";
+    }
+    if (e > 34) { static thread_local char b[32]; snprintf(b, sizeof(b), "error %d", e); return b; }
+#endif
+    return strerror(e);
+}
+
 static FILE* g_log = nullptr;
 static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -159,19 +196,19 @@ bool local_list(const std::string& path, std::vector<LocalEntry>& out)
 bool local_copy_file(const std::string& src, const std::string& dst, std::string& err)
 {
     int in = open(src.c_str(), O_RDONLY);
-    if (in < 0) { err = strf("open %s: %s", src.c_str(), strerror(errno)); return false; }
+    if (in < 0) { err = strf("open %s: %s", src.c_str(), sys_err(errno)); return false; }
     int out = open(dst.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (out < 0) { err = strf("create %s: %s", dst.c_str(), strerror(errno)); close(in); return false; }
+    if (out < 0) { err = strf("create %s: %s", dst.c_str(), sys_err(errno)); close(in); return false; }
     std::vector<char> buf(1 << 20);
     bool ok = true;
     for (;;) {
         ssize_t n = read(in, buf.data(), buf.size());
-        if (n < 0) { err = strf("read %s: %s", src.c_str(), strerror(errno)); ok = false; break; }
+        if (n < 0) { err = strf("read %s: %s", src.c_str(), sys_err(errno)); ok = false; break; }
         if (n == 0) break;
-        if (write(out, buf.data(), (size_t)n) != n) { err = strf("write %s: %s", dst.c_str(), strerror(errno)); ok = false; break; }
+        if (write(out, buf.data(), (size_t)n) != n) { err = strf("write %s: %s", dst.c_str(), sys_err(errno)); ok = false; break; }
     }
     close(in);
-    if (close(out) != 0 && ok) { err = strf("close %s: %s", dst.c_str(), strerror(errno)); ok = false; }
+    if (close(out) != 0 && ok) { err = strf("close %s: %s", dst.c_str(), sys_err(errno)); ok = false; }
     return ok;
 }
 

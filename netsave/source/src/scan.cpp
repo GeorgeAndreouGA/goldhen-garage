@@ -24,7 +24,7 @@ static std::string ip_to_str(uint32_t ip)
     return buf;
 }
 
-struct Probe { uint32_t ip; int proto; int fd; };
+struct Probe { uint32_t ip; int proto; int port; int fd; };
 
 static int start_connect(uint32_t ip, int port)
 {
@@ -93,7 +93,10 @@ static void netbios_names(std::vector<FoundHost>& hosts)
 
 void run_scan(ScanState& st)
 {
-    static const int ports[4] = {445, 21, 22, 2049};  // SMB, FTP, SFTP, NFS (same order as Proto)
+    // Standard ports plus the usual alternates for FTP and SFTP servers that don't run as root.
+    struct Svc { int proto; int port; };
+    static const Svc svcs[] = {{0, 445}, {1, 21}, {1, 2121}, {2, 22}, {2, 2222}, {3, 2049}};  // proto = Proto order
+    const int NSVC = (int)(sizeof(svcs) / sizeof(svcs[0]));
     NetInfo ni;
     if (!platform_net_info(ni) || !ni.ok) {
         st.error = "The PS4 is not connected to a network.";
@@ -110,13 +113,13 @@ void run_scan(ScanState& st)
 
     pthread_mutex_lock(&st.lock);
     st.range = ip_to_str(net + 1) + " - " + ip_to_str(bcast - 1);
-    st.total = (int)ips.size() * 4;
+    st.total = (int)ips.size() * NSVC;
     pthread_mutex_unlock(&st.lock);
     logf("Scanning %s (PS4 is %s/%s)", st.range.c_str(), ni.ip_str.c_str(), ni.mask_str.c_str());
 
     std::vector<Probe> all;
     for (uint32_t ip : ips)
-        for (int p = 0; p < 4; p++) all.push_back({ip, p, -1});
+        for (int p = 0; p < NSVC; p++) all.push_back({ip, svcs[p].proto, svcs[p].port, -1});
 
     std::map<uint32_t, FoundHost> found;
     for (size_t i = 0; i < all.size() && !st.cancel; i += BATCH) {
@@ -125,7 +128,7 @@ void run_scan(ScanState& st)
         std::vector<Probe*> owners;
         for (size_t k = 0; k < n; k++) {
             Probe& pr = all[i + k];
-            pr.fd = start_connect(pr.ip, ports[pr.proto]);
+            pr.fd = start_connect(pr.ip, pr.port);
             if (pr.fd < 0) continue;
             struct pollfd p = {pr.fd, POLLOUT, 0};
             pfds.push_back(p);
@@ -147,6 +150,8 @@ void run_scan(ScanState& st)
                     FoundHost& h = found[pr->ip];
                     h.ip = pr->ip;
                     h.ip_str = ip_to_str(pr->ip);
+                    // Keep the standard port if both answer.
+                    if (!h.svc[pr->proto] || pr->port < h.port[pr->proto]) h.port[pr->proto] = pr->port;
                     h.svc[pr->proto] = true;
                 }
                 close(pfds[k].fd);
