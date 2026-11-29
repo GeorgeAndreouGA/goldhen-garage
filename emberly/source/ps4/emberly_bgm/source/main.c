@@ -11,6 +11,7 @@
 // Every system function is looked up at run time (sys_dynlib_load_prx + dlsym): the plugin links against no
 // module a game may not have loaded, and a missing one turns the plugin off instead of the game.
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,7 +25,7 @@
 attr_public const char* g_pluginName = "emberly_bgm";
 attr_public const char* g_pluginDesc = "Emberly's music in your games (hold L3 + R3)";
 attr_public const char* g_pluginAuth = "Emberly";
-attr_public uint32_t g_pluginVersion = 0x00000100;  // 1.00
+attr_public uint32_t g_pluginVersion = 0x00000101;  // 1.01
 
 #define QUEUE_PATH "/data/Emberly/game-music.txt"
 #define STATE_PATH "/data/Emberly/game-music-state.txt"
@@ -34,7 +35,25 @@ attr_public uint32_t g_pluginVersion = 0x00000100;  // 1.00
 #define START_DELAY_MS 8000  // the game starts its own audio and network first
 #define PAD_DATA_SIZE 0x78   // ScePadData; buttons are its first 32 bits
 
-#define bgm_log(fmt, ...) klog("[emberly_bgm] " fmt "\n", ##__VA_ARGS__)
+#define LOG_PATH "/data/Emberly/game-music-log.txt"
+
+// to the kernel log and to LOG_PATH (readable over FTP, for when it goes wrong on a console)
+static void bgm_logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+#define bgm_log(fmt, ...) bgm_logf("[emberly_bgm] " fmt "\n", ##__VA_ARGS__)
+
+static void bgm_logf(const char* fmt, ...) {
+    char line[512];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+    klog("%s", line);
+    FILE* f = fopen(LOG_PATH, "a");
+    if (f != NULL) {
+        fprintf(f, "%llu %s", (unsigned long long)(sceKernelGetProcessTime() / 1000), line);
+        fclose(f);
+    }
+}
 
 // ---- system functions, found at run time ----
 
@@ -68,6 +87,11 @@ HOOK_INIT(scePadReadState);
 
 static int find(const char* module, const char* name, void* destination) {
     int handle = 0;
+    char path[256];
+    if (strchr(module, '/') == NULL) {  // a system module: from the game's sandbox, as GoldHEN's plugins do
+        snprintf(path, sizeof(path), "/%s/common/lib/%s", sceKernelGetFsSandboxRandomWord(), module);
+        module = path;
+    }
     if (sys_dynlib_load_prx(module, &handle) < 0 && handle == 0) {
         bgm_log("cannot load %s", module);
         return -1;
@@ -417,38 +441,79 @@ int scePadRead_hook(int handle, void* data, int count) {
 
 static int hooked = 0;
 
+static int is_game(const char* title) {
+    static const char* const prefixes[] = {"CUSA", "PLAS", "PCAS", "PCJS", "PLJS", "PCKS", "PLJM", "PLKS", "PCJM"};
+    if (strncmp(title, EMBERLY_TITLE, strlen(EMBERLY_TITLE)) == 0) {
+        return 0;
+    }
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); ++i) {
+        if (strncmp(title, prefixes[i], 4) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+static volatile int unloading = 0;
+static void* starter = NULL;
+
+// Everything that loads system modules, starts the player or patches the game waits here, on a thread of its
+// own, until the game is up: done inside plugin_load (while the game is still being loaded) it can hang the
+// game's start.
+static void start_main(void* arg) {
+    (void)arg;
+    for (int waited = 0; waited < START_DELAY_MS && !unloading; waited += 100) {
+        sceKernelUsleep(100 * 1000);
+    }
+    if (unloading) {
+        return;
+    }
+    bgm_log("starting");
+    if (find_all() != 0) {
+        bgm_log("a system function is missing: off");
+        return;
+    }
+    bgm_player* started = bgm_player_start(&console, QUEUE_PATH, STATE_PATH, 0);
+    if (started == NULL) {
+        bgm_log("cannot start");
+        return;
+    }
+    player = started;  // the controller hooks act from now on
+    bgm_log("ready: hold L3 + R3");
+}
+
 int32_t attr_public plugin_load(int32_t argc, const char* argv[]) {
     (void)argc;
     (void)argv;
     struct proc_info info;
     memset(&info, 0, sizeof(info));
-    if (sys_sdk_proc_info(&info) == 0 && strncmp(info.titleid, EMBERLY_TITLE, strlen(EMBERLY_TITLE)) == 0) {
-        bgm_log("inside Emberly: it plays its own music");
+    // games only (CUSA, PLAS, PCAS... and their Asian/Japanese twins): never Emberly or another app
+    if (sys_sdk_proc_info(&info) != 0 || !is_game(info.titleid)) {
         return 0;
     }
-    bgm_log("v1.00 in %s (%s)", info.titleid, info.name);
-    if (find_all() != 0) {
-        bgm_log("a system function is missing: off");
+    bgm_log("v1.01 in %s (%s)", info.titleid, info.name);
+    // the controller the way GoldHEN's own gamepad plugin does it: the module from the sandbox, hooked now
+    if (find("libScePad.sprx", "scePadRead", &scePadRead) == 0 &&
+        find("libScePad.sprx", "scePadReadState", &scePadReadState) == 0) {
+        HOOK32(scePadRead);
+        HOOK32(scePadReadState);
+        hooked = 1;
+    }
+    if (!hooked) {
+        bgm_log("no controller functions: off");
         return 0;
     }
-    if (find("libScePad.sprx", "scePadRead", &scePadRead) != 0 ||
-        find("libScePad.sprx", "scePadReadState", &scePadReadState) != 0) {
-        return 0;
-    }
-    player = bgm_player_start(&console, QUEUE_PATH, STATE_PATH, START_DELAY_MS);
-    if (player == NULL) {
-        bgm_log("cannot start");
-        return 0;
-    }
-    HOOK32(scePadRead);
-    HOOK32(scePadReadState);
-    hooked = 1;
+    starter = c_thread_start(start_main, NULL, "EmberlyStart");
     return 0;
 }
 
 int32_t attr_public plugin_unload(int32_t argc, const char* argv[]) {
     (void)argc;
     (void)argv;
+    unloading = 1;
+    if (starter != NULL) {
+        c_thread_join(starter);  // at most a tenth of a second while it waits, more while it starts
+        starter = NULL;
+    }
     if (hooked) {
         UNHOOK(scePadRead);
         UNHOOK(scePadReadState);

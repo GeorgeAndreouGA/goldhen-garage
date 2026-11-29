@@ -8,3 +8,4 @@ lumen-v1.00
 lumen-v1.10
 lumen-v1.20
 emberly-v2.4.0
+emberly-v2.4.1
