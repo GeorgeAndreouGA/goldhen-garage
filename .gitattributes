@@ -7,4 +7,3 @@
 
 # Keep GitHub's language stats about our code, not bundled libraries
 **/third_party/**              linguist-vendored
-netsave/source/deps/**         linguist-vendored

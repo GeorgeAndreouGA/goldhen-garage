@@ -8,6 +8,24 @@ repo_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-${GH_REP
 ref="${GITHUB_SHA:-main}"
 made=0
 skipped=0
+removed=0
+
+# .github/releases-removed.txt lists tags of apps taken out of this repo, one per line.
+# Their release (with its files) and their tag are deleted. Already-gone ones are skipped.
+if [[ -f .github/releases-removed.txt ]]; then
+  while read -r gone _; do
+    [[ -z "${gone// }" || "$gone" == \#* ]] && continue
+    if gh release view "$gone" >/dev/null 2>&1; then
+      gh release delete "$gone" --cleanup-tag -y
+      echo "gone  $gone (release and tag deleted)"
+      removed=$((removed + 1))
+    elif git ls-remote --exit-code --tags origin "refs/tags/$gone" >/dev/null 2>&1; then
+      git push origin ":refs/tags/$gone"
+      echo "gone  $gone (tag deleted)"
+      removed=$((removed + 1))
+    fi
+  done < .github/releases-removed.txt
+fi
 
 while IFS=$'\t' read -r tag name folder files summary extra; do
   [[ -z "${tag// }" || "$tag" == \#* ]] && continue
@@ -58,7 +76,7 @@ while IFS=$'\t' read -r tag name folder files summary extra; do
   made=$((made + 1))
 done < "$manifest"
 
-echo "Done: $made made, $skipped already released."
+echo "Done: $made made, $skipped already released, $removed removed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-  echo "Publish releases: $made made, $skipped already released." >> "$GITHUB_STEP_SUMMARY"
+  echo "Publish releases: $made made, $skipped already released, $removed removed." >> "$GITHUB_STEP_SUMMARY"
 fi
