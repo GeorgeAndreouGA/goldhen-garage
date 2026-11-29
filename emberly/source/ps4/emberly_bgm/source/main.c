@@ -25,7 +25,7 @@
 attr_public const char* g_pluginName = "emberly_bgm";
 attr_public const char* g_pluginDesc = "Emberly's music in your games (hold L3 + R3)";
 attr_public const char* g_pluginAuth = "Emberly";
-attr_public uint32_t g_pluginVersion = 0x00000107;  // 1.07
+attr_public uint32_t g_pluginVersion = 0x00000108;  // 1.08
 
 #define QUEUE_PATH "/data/Emberly/game-music.txt"
 #define STATE_PATH "/data/Emberly/game-music-state.txt"
@@ -83,6 +83,8 @@ int (*scePadRead)(int, void*, int);
 int (*scePadReadState)(int, void*);
 HOOK_INIT(scePadRead);
 HOOK_INIT(scePadReadState);
+int scePadRead_hook(int handle, void* data, int count);
+int scePadReadState_hook(int handle, void* data);
 
 // The modules already looked up: one load each.
 typedef struct {
@@ -127,23 +129,50 @@ static void sandbox_path(char* out, size_t size, const char* module) {
     }
 }
 
-// For the controller hooks in plugin_load, while the game is still loading: only a lookup in what the game's
-// loader has already mapped (libScePad is one of the game's own imports), nothing started.
-static int find_loaded(const char* module, const char* name, void* destination) {
-    int handle = 0;
-    char path[256];
-    sandbox_path(path, sizeof(path), module);
-    if (sys_dynlib_load_prx(path, &handle) < 0 && handle == 0) {
-        bgm_log("cannot load %s", path);
+// A module the game has already loaded, by its file name: its handle, or -1. Never loads it: a system module
+// loaded by the plugin before the game would be there unstarted, and the game's own load of it then finds it so
+// (1.00 to 1.07 loaded libScePad that way: games that load it themselves never got past their loading screen).
+static int game_module(const char* name) {
+    OrbisKernelModule list[256];
+    size_t count = 0;
+    if (sceKernelGetModuleList(list, sizeof(list) / sizeof(list[0]), &count) != 0) {
         return -1;
     }
-    *(void**)destination = NULL;
-    sys_dynlib_dlsym(handle, name, destination);
-    if (*(void**)destination == NULL) {
-        bgm_log("%s has no %s", path, name);
+    for (size_t i = 0; i < count && i < sizeof(list) / sizeof(list[0]); ++i) {
+        OrbisKernelModuleInfo info;
+        memset(&info, 0, sizeof(info));
+        info.size = sizeof(info);
+        if (sceKernelGetModuleInfo(list[i], &info) == 0 && strncmp(info.name, name, strlen(name)) == 0) {
+            return (int)list[i];
+        }
+    }
+    return -1;
+}
+
+static int hooked = 0;
+
+// The controller hooks, once the game has libScePad: 1 when they are in.
+static int hook_pad(void) {
+    if (hooked) {
+        return 1;
+    }
+    const int handle = game_module("libScePad.");  // libScePad.sprx, never libScePadTracker
+    if (handle < 0) {
+        return 0;
+    }
+    scePadRead = NULL;
+    scePadReadState = NULL;
+    sys_dynlib_dlsym(handle, "scePadRead", &scePadRead);
+    sys_dynlib_dlsym(handle, "scePadReadState", &scePadReadState);
+    if (scePadRead == NULL || scePadReadState == NULL) {
+        bgm_log("libScePad has no scePadRead");
         return -1;
     }
-    return 0;
+    HOOK32(scePadRead);
+    HOOK32(scePadReadState);
+    hooked = 1;
+    bgm_log("controller hooked");
+    return 1;
 }
 
 static int find(const char* module, const char* name, void* destination) {
@@ -581,8 +610,6 @@ int scePadRead_hook(int handle, void* data, int count) {
 
 // ---- GoldHEN ----
 
-static int hooked = 0;
-
 static int is_game(const char* title) {
     static const char* prefixes[] = {"CUSA", "PLAS", "PCAS", "PCJS", "PLJS", "PCKS", "PLJM", "PLKS", "PCJM"};
     if (strncmp(title, EMBERLY_TITLE, strlen(EMBERLY_TITLE)) == 0) {
@@ -605,6 +632,9 @@ static void start_main(void* arg) {
     (void)arg;
     for (int waited = 0; waited < START_DELAY_MS && !unloading; waited += 100) {
         sceKernelUsleep(100 * 1000);
+        if (waited % 500 == 0) {
+            hook_pad();
+        }
     }
     if (unloading) {
         return;
@@ -622,11 +652,13 @@ static void start_main(void* arg) {
     player = started;  // the controller hooks act from now on
     bgm_log("ready: hold L3 + R3");
     // for the log: is the game still running (reading its controller) while the music plays? For three minutes.
-    for (int second = 1; second <= 180 && !unloading; ++second) {
+    // (and the controller hooks go in once the game has loaded its controller library)
+    for (int second = 1; (second <= 180 || !hooked) && !unloading; ++second) {
         for (int step = 0; step < 10 && !unloading; ++step) {
             sceKernelUsleep(100 * 1000);
         }
-        if (second % 15 == 0) {
+        hook_pad();
+        if (second % 15 == 0 && second <= 180) {
             bgm_log("%d s: the game read its controller %u times", second, (unsigned)pad_reads);
         }
     }
@@ -641,17 +673,11 @@ int32_t attr_public plugin_load(int32_t argc, const char* argv[]) {
     if (sys_sdk_proc_info(&info) != 0 || !is_game(info.titleid)) {
         return 0;
     }
-    bgm_log("v1.07 in %s (%s)", info.titleid, info.name);
-    // the controller the way GoldHEN's own gamepad plugin does it: the module from the sandbox, hooked now
-    if (find_loaded("libScePad.sprx", "scePadRead", &scePadRead) == 0 &&
-        find_loaded("libScePad.sprx", "scePadReadState", &scePadReadState) == 0) {
-        HOOK32(scePadRead);
-        HOOK32(scePadReadState);
-        hooked = 1;
-    }
-    if (!hooked) {
-        bgm_log("no controller functions: off");
-        return 0;
+    bgm_log("v1.08 in %s (%s)", info.titleid, info.name);
+    // the controller: hooked now when the game already has libScePad, else as soon as it loads it (never loaded
+    // by the plugin)
+    if (hook_pad() == 0) {
+        bgm_log("the game has no controller library yet: hooked once it loads it");
     }
     starter = c_thread_start(start_main, NULL, "EmberlyStart");
     return 0;
