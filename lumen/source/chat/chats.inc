@@ -130,11 +130,11 @@ static int restore_ids(uint32_t* ids, int n, int max) {
     }
     for (int i = first; i < n_msgs; i++) {
         if (msgs[i].who == MSG_NOTE) continue;
-        ids[n++] = IM_START;
-        n = encode_into(ids, n, max - 16, msgs[i].who == MSG_USER ? "user\n" : "assistant\n");
+        const char* role = msgs[i].who == MSG_USER ? "user" : "assistant";
+        n = tpl_open(ids, n, max - 16, role);
+        if (msgs[i].who != MSG_USER) n = think_skip(ids, n, max - 16);   // (as the answer was given: no reasoning)
         n = encode_into(ids, n, max - 16, msgs[i].text);
-        ids[n++] = IM_END;
-        n = encode_into(ids, n, max, "\n");
+        n = tpl_close(ids, n, max, role);
     }
     say("chats: %d earlier messages read into the context (%d tokens so far)", n_msgs - first, n);
     return n;

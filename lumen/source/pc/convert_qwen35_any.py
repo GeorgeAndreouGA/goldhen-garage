@@ -34,11 +34,9 @@ MAX_SEQ = 8192                                               # MAX_SEQ of shader
 class Checkpoint:
     def __init__(self, d):
         self.d = Path(d)
-        idx = self.d / "model.safetensors.index.json"
-        if idx.exists():
-            self.wmap = json.loads(idx.read_text())["weight_map"]
-        else:
-            self.wmap = {k: "model.safetensors" for k in self._header("model.safetensors")[1] if k != "__metadata__"}
+        self.wmap = {}   # from the shards' own headers (some uploads ship an index that does not match them)
+        for shard in sorted(p.name for p in self.d.glob("*.safetensors")):
+            self.wmap.update({k: shard for k in self._header(shard)[1] if k != "__metadata__"})
         self.headers = {}
 
     def _header(self, shard):

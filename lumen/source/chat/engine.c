@@ -52,6 +52,8 @@ int sceKernelIsNeoMode(void);
 #define SWAR_SPLIT_ROWS 12416   // split-K (partial sums) only for matrices up to this many rows
 
 void say(const char* fmt, ...);   // main.c
+// layer i is full attention (a dense model: every layer; a Qwen3.5 model: its full_mask bit)
+#define FULL(e, i) ((e)->dense || ((i) < 32 && ((e)->full_mask >> (i) & 1)))
 static void mm_tune(Engine* e);   // (after engine_run)
 static void swar_tune(Engine* e);
 static uint64_t pf_a_floats, pf_h_floats;   // sizes of the batched prompt's buffers (swar_tune uses them)
@@ -178,6 +180,11 @@ static int load_kernels(Engine* e, const char* dir) {
     char path[256];
     size_t size;
     snprintf(path, sizeof(path), "%s/kernels.bin", dir);
+    if (engine_model_dir) {   // Lumen 1.20: a model with kernels of its own shape (dense.cl) has them in its folder
+        char own[256];
+        snprintf(own, sizeof(own), "%s/kernels.bin", engine_model_dir);
+        if (access(own, R_OK) == 0) memcpy(path, own, sizeof(path));
+    }
     uint8_t* d = read_file(path, &size);
     if (!d || memcmp(d, "PKRN", 4)) {
         fail(e, "cannot read %s", path);
@@ -266,7 +273,7 @@ static int load_kernels(Engine* e, const char* dir) {
     static const char* pf_names[7] = {"mm_q4i_rows", "mm_q3i_rows", "rmsnorm_rows", "silu_mul_rows",
                                       "mul_sigmoid_rows", "conv_silu_rows", "delta_rows"};
     const GpuKernel** pf_k[7] = {&e->k_mm4r, &e->k_mm3r, &e->k_rmsr, &e->k_silur, &e->k_sigr, &e->k_convr, &e->k_deltar};
-    e->pf = e->qwen35 && (e->cpu_embed || e->k_embed);
+    e->pf = (e->qwen35 || e->dense) && (e->cpu_embed || e->k_embed);
     for (int j = 0; j < 7; j++) {
         *pf_k[j] = NULL;
         for (int i = 0; i < e->nk; i++)
@@ -279,6 +286,18 @@ static int load_kernels(Engine* e, const char* dir) {
         if (sw && fs && sw[0] == '0') e->pf = 0;
         free(sw);
     }
+    if (e->dense && e->gemma) {
+        e->k_gelu = kernel(e, "gelu_mul");
+        e->k_gelur = kernel(e, "gelu_mul_rows");
+        e->k_addn = kernel(e, "add_rmsnorm");
+        if (!e->k_gelu || !e->k_gelur || !e->k_addn) return -1;
+    }
+    if (e->dense && e->local_mask) {
+        e->k_qk_loc = kernel(e, "qk_rope_cache_loc");
+        e->k_attn_loc = kernel(e, "attn_part_loc");
+        e->k_comb_loc = kernel(e, "attn_combine_loc");
+        if (!e->k_qk_loc || !e->k_attn_loc || !e->k_comb_loc) return -1;
+    }
     return e->k_embed && e->k_rmsnorm && e->k_qk && e->k_attn && e->k_attn_comb && e->k_silu && e->k_add && e->k_mv && e->k_sample ? 0 : -1;
 }
 
@@ -287,11 +306,12 @@ static int load_index(Engine* e, const char* dir) {
     size_t size;
     snprintf(path, sizeof(path), "%s/model.idx", engine_model_dir ? engine_model_dir : dir);
     uint8_t* d = read_file(path, &size);
-    if (!d || (memcmp(d, "PMDL", 4) && memcmp(d, "PMQ5", 4))) {
+    if (!d || (memcmp(d, "PMDL", 4) && memcmp(d, "PMQ5", 4) && memcmp(d, "PMD3", 4))) {
         fail(e, "cannot read %s", path);
         return -1;
     }
     e->qwen35 = !memcmp(d, "PMQ5", 4);
+    e->dense = !memcmp(d, "PMD3", 4);
     uint32_t v[10];
     memcpy(v, d + 4, 40);
     e->n_layers = v[0], e->hidden = v[1], e->inter = v[2], e->n_heads = v[3], e->n_kv = v[4];
@@ -313,6 +333,21 @@ static int load_index(Engine* e, const char* dir) {
         e->cpu_embed = (x[7] >> 1) & 1;
         vocab_map = (x[7] >> 2) & 1;   // lm_head trimmed, an "ids" record (row -> token id) after it
         rec0 = 224;
+    } else if (e->dense) {   // "<4IfI2I": rope_dim, flags, window, local_mask (0..31), scale, bos, local_mask (32..)
+        uint32_t x[8];
+        memcpy(x, d + 192, 32);
+        e->rope_dim = x[0];
+        e->cpu_embed = (x[1] >> 1) & 1;
+        e->qk_norm = (x[1] >> 3) & 1;
+        e->gemma = (x[1] >> 4) & 1;
+        e->window = x[2];
+        e->local_mask = x[3] | (uint64_t)x[6] << 32;
+        memcpy(&e->attn_scale, &x[4], 4);
+        e->bos = x[5];
+        e->has_head = 1;
+        e->full_mask = 0xFFFFFFFFu;
+        e->im_start = NO_TOKEN;
+        rec0 = 224;
     } else {
         e->rope_dim = e->head_dim;
         e->full_mask = 0xFFFFFFFFu;
@@ -320,9 +355,12 @@ static int load_index(Engine* e, const char* dir) {
     }
     e->im_end = e->eos;
     e->layer_base = calloc(e->n_layers, sizeof(uint32_t));
+    if (e->dense) {   // embed, final_norm, rope_freqs, rope_freqs_local, then 8 tensors per layer (Gemma 10)
+        for (uint32_t i = 0; i < e->n_layers; i++) e->layer_base[i] = 4 + i * (e->gemma ? 10 : 8);
+    } else
     for (uint32_t i = 0, b = 2; i < e->n_layers; i++) {   // full attention 8 tensors per layer, DeltaNet 10
         e->layer_base[i] = b;
-        b += (e->full_mask >> i & 1) ? 8 : 10;
+        b += FULL(e, i) ? 8 : 10;
     }
     e->t = calloc(e->n_tensors, sizeof(Tensor));
     for (uint32_t i = 0; i < e->n_tensors; i++) {
@@ -390,14 +428,36 @@ int engine_init(Engine* e, const char* dir, ProgressFn progress, void* user) {
     uint32_t half = e->rope_dim / 2;
     e->rope = gpu_alloc(e, (uint64_t)e->max_seq * e->rope_dim * 4);
     float* rope = (float*)(uintptr_t)e->rope;
-    for (uint32_t p = 0; p < e->max_seq; p++)
+    for (uint32_t p = 0; p < e->max_seq && !e->dense; p++)
         for (uint32_t i = 0; i < half; i++) {
             double ang = p * pow((double)e->rope_theta, -2.0 * i / e->rope_dim);
             rope[(uint64_t)p * e->rope_dim + i] = (float)cos(ang);
             rope[(uint64_t)p * e->rope_dim + half + i] = (float)sin(ang);
         }
+    if (e->dense) {   // the model's own frequencies (its RoPE scaling), records 2 and 3 (the local ones: Gemma)
+        float inv[2][256];
+        int f = open(e->weights_path, O_RDONLY), ok = f >= 0 && half <= 256;
+        for (int k = 0; ok && k < 2; k++)
+            ok = e->t[2 + k].size >= half * 4 && pread(f, inv[k], half * 4, (off_t)e->t[2 + k].off) == (ssize_t)(half * 4);
+        if (f >= 0) close(f);
+        if (!ok) {
+            fail(e, "cannot read the RoPE frequencies");
+            return -1;
+        }
+        e->rope_loc = e->local_mask ? gpu_alloc(e, (uint64_t)e->max_seq * e->rope_dim * 4) : e->rope;
+        for (int k = 0; k < (e->local_mask ? 2 : 1); k++) {
+            float* r = (float*)(uintptr_t)(k ? e->rope_loc : e->rope);
+            for (uint32_t p = 0; r && p < e->max_seq; p++)
+                for (uint32_t i = 0; i < half; i++) {
+                    double ang = (double)p * inv[k][i];
+                    r[(uint64_t)p * e->rope_dim + i] = (float)cos(ang);
+                    r[(uint64_t)p * e->rope_dim + half + i] = (float)sin(ang);
+                }
+        }
+    }
 
-    if (e->head_dim != (e->qwen35 ? 256u : 128u) || e->n_heads / e->n_kv > 4 || e->max_seq % ATT_BLOCK) {
+    if ((e->dense ? e->head_dim != 128u && e->head_dim != 256u : e->head_dim != (e->qwen35 ? 256u : 128u)) ||
+        e->n_heads / e->n_kv > 4 || e->max_seq % ATT_BLOCK || (e->local_mask && e->window % ATT_BLOCK)) {
         fail(e, "model shape not supported by the kernels (max_seq %u, head_dim %u)", e->max_seq, e->head_dim);
         return -1;
     }
@@ -419,7 +479,7 @@ int engine_init(Engine* e, const char* dir, ProgressFn progress, void* user) {
         // lending it shortens the context to 8192 (lend_ctx); with 8K, lending it leaves the context whole.
         static const uint32_t tab[40] = {TQ_TABLE};
         uint64_t kb = (uint64_t)e->n_kv * 8192 * (e->head_dim / 2 + 4), n_full = 0;
-        for (uint32_t i = 0; i < e->n_layers; i++) n_full += e->full_mask >> i & 1;
+        for (uint32_t i = 0; i < e->n_layers; i++) n_full += FULL(e, i);
         uint64_t all = gpu_alloc(e, n_full * 2 * kb);
         e->kv_split = n_full * (4096ull * e->n_kv * e->head_dim * 2 + 4096ull * e->n_kv * (e->head_dim + 4));
         // Lumen: voice mode lends this block to S3Gen's weights (95 MiB). The 4B and 9B make it 96.5 MiB; the 0.8B
@@ -439,7 +499,7 @@ int engine_init(Engine* e, const char* dir, ProgressFn progress, void* user) {
         e->tq_tab = gpu_alloc(e, 256);
         if (e->tq_tab) memcpy((void*)(uintptr_t)e->tq_tab, tab, sizeof(tab));
         for (uint32_t i = 0, j = 0; all && e->tq_tab && i < e->n_layers; i++) {
-            if (e->full_mask >> i & 1) {
+            if FULL(e, i) {
                 e->kc[i] = all + j * 2 * kb;
                 e->vc[i] = e->kc[i] + kb;
                 j++;
@@ -453,18 +513,45 @@ int engine_init(Engine* e, const char* dir, ProgressFn progress, void* user) {
                  "context %u, %u while lent)\n", (unsigned)(n_full * 2 * kb >> 20), (unsigned)(e->kv_split >> 20),
                  e->max_seq, e->lend_ctx);
         sceKernelDebugOutText(0, line);
+    } else if (e->dense) {
+        // as Qwen3.5 without TurboQuant (fp16 k, int8 v, two halves: shaders/dense.cl), for every layer; a
+        // sliding-window layer has a ring of `window` positions of its own (kernels *_loc: MAX_SEQ = window)
+        uint64_t khalf = e->layer_cache / 2, vhalf = (uint64_t)e->max_seq / 2 * e->n_kv * (e->head_dim + 4), n_glob = 0;
+        for (uint32_t i = 0; i < e->n_layers; i++) n_glob += !(e->local_mask >> i & 1);
+        e->kv_split = n_glob * (khalf + vhalf);
+        uint64_t lo = gpu_alloc(e, e->kv_split);
+        // voice mode lends kv_hi to S3Gen's weights (95 MiB): at least 100 MiB (the context is halved meanwhile)
+        e->kv_hi_size = e->kv_split < (100ull << 20) ? 100ull << 20 : 0;
+        e->kv_hi = gpu_alloc(e, e->kv_hi_size ? e->kv_hi_size : e->kv_split);
+        if (lo && e->kv_hi && e->kv_hi != lo + e->kv_split) e->kv_hi = 0;
+        uint64_t lk = (uint64_t)e->window * e->n_kv * e->head_dim * 2, lv = (uint64_t)e->window * e->n_kv * (e->head_dim + 4);
+        for (uint32_t i = 0, j = 0; lo && e->kv_hi && i < e->n_layers; i++) {
+            if (e->local_mask >> i & 1) {
+                e->kc[i] = gpu_alloc(e, lk);
+                e->vc[i] = gpu_alloc(e, lv);
+            } else {
+                e->kc[i] = lo + j * (khalf + vhalf);
+                e->vc[i] = e->kc[i] + khalf;
+                j++;
+            }
+        }
+        char line[160];
+        snprintf(line, sizeof(line), "[ps4ai] dense KV cache: %u MiB for %u positions (+%u MiB of rings, window %u)\n",
+                 (unsigned)(2 * e->kv_split >> 20), e->max_seq,
+                 (unsigned)((e->n_layers - n_glob) * (lk + lv) >> 20), e->window);
+        sceKernelDebugOutText(0, line);
     } else if (e->qwen35) {
         // values in int8 + a float scale per (position, kv head) (V_INT8 in shaders/qwen35.cl); each full layer's
         // k and v in two halves of max_seq / 2 positions (ATTN_SPLIT): the first halves of all the layers in one
         // block, the second halves in the next, kv_split bytes further
         uint64_t khalf = e->layer_cache / 2, vhalf = (uint64_t)e->max_seq / 2 * e->n_kv * (e->head_dim + 4), n_full = 0;
-        for (uint32_t i = 0; i < e->n_layers; i++) n_full += e->full_mask >> i & 1;
+        for (uint32_t i = 0; i < e->n_layers; i++) n_full += FULL(e, i);
         e->kv_split = n_full * (khalf + vhalf);
         uint64_t lo = gpu_alloc(e, e->kv_split);
         e->kv_hi = gpu_alloc(e, e->kv_split);
         if (lo && e->kv_hi && e->kv_hi != lo + e->kv_split) e->kv_hi = 0;   // (gpu_alloc rounds to 256 bytes)
         for (uint32_t i = 0, j = 0; lo && e->kv_hi && i < e->n_layers; i++) {
-            if (e->full_mask >> i & 1) {
+            if FULL(e, i) {
                 e->kc[i] = lo + j * (khalf + vhalf);
                 e->vc[i] = e->kc[i] + khalf;
                 j++;
@@ -475,7 +562,7 @@ int engine_init(Engine* e, const char* dir, ProgressFn progress, void* user) {
         }
     } else {
         for (uint32_t i = 0; i < e->n_layers; i++) {
-            int full = e->full_mask >> i & 1;
+            int full = FULL(e, i);
             e->kc[i] = gpu_alloc(e, full ? e->layer_cache : e->conv_n * 12);
             e->vc[i] = gpu_alloc(e, full ? e->layer_cache : e->state_bytes);
         }
@@ -524,7 +611,7 @@ int engine_init(Engine* e, const char* dir, ProgressFn progress, void* user) {
     // the batched prompt: q4i / q3i matrices (rows in tiles of 64), and e->pf_rows rows of each buffer
     uint64_t pf_wa = 0, pf_wh = 0;
     for (uint32_t i = 0; e->pf && i < e->n_layers; i++) {
-        uint32_t b = e->layer_base[i], full = e->full_mask >> i & 1;
+        uint32_t b = e->layer_base[i], full = FULL(e, i);
         uint32_t m[4] = {b + (full ? 4 : 2), b + (full ? 5 : 7), b + (full ? 6 : 8), b + (full ? 7 : 9)};
         for (int j = 0; j < 4; j++) {
             const Tensor* t = &e->t[m[j]];
@@ -541,7 +628,8 @@ int engine_init(Engine* e, const char* dir, ProgressFn progress, void* user) {
         e->pf_xn = gpu_alloc(e, (uint64_t)e->pf_rows * e->hidden * 4);
         e->pf_a = gpu_alloc(e, e->pf_rows * pf_wa * 4);
         e->pf_h = gpu_alloc(e, e->pf_rows * pf_wh * 4);
-        if (!e->pf_h) e->pf = 0;
+        if (e->gemma) e->pf_t = gpu_alloc(e, (uint64_t)e->pf_rows * e->hidden * 4);
+        if (!e->pf_h || (e->gemma && !e->pf_t)) e->pf = 0;
     }
     e->model = gpu_alloc(e, e->weights_size);
     if (!e->model) {
@@ -627,15 +715,15 @@ static int fetch_row(Engine* e, uint32_t tok, float* dst) {
 uint64_t engine_kv_lend(Engine* e, uint64_t* size) {
     if (!e->kv_hi) return *size = 0, 0;
     e->ctx_limit = e->lend_ctx;
-    *size = e->kv_split;
+    *size = e->kv_hi_size > e->kv_split ? e->kv_hi_size : e->kv_split;
     return e->kv_hi;
 }
 
 void engine_kv_return(Engine* e) { e->ctx_limit = e->max_seq; }
 
 void engine_reset(Engine* e) {
-    for (uint32_t i = 0; i < e->n_layers; i++)
-        if (!(e->full_mask >> i & 1)) {
+    for (uint32_t i = 0; i < e->n_layers && !e->dense; i++)
+        if (!FULL(e, i)) {
             memset((void*)(uintptr_t)e->kc[i], 0, e->conv_n * 12);
             memset((void*)(uintptr_t)e->vc[i], 0, e->state_bytes);
         }
@@ -829,7 +917,7 @@ static void step(Engine* e, uint32_t pos, uint32_t forced, uint32_t slot, int sa
         // full attention: attn_norm, mlp_norm, q_norm, k_norm, wqkv, wo, wgu, wdown
         // Gated DeltaNet:  attn_norm, mlp_norm, w_in, conv, A, dt_bias, gnorm, wout, wgu, wdown
         uint32_t b = e->layer_base[i];
-        int full = e->full_mask >> i & 1;
+        int full = FULL(e, i);
         uint32_t mlp = b + (full ? 6 : 8);
         uint64_t kc = e->kc[i], vc = e->vc[i];
         dispatch(e, e->k_rmsnorm, args(e, "pppuf", e->x, W(e, b), e->xn, e->hidden, (double)e->eps), 1, 256);
@@ -951,7 +1039,7 @@ static void prefill(Engine* e, uint64_t stage, const uint32_t* tokens, uint32_t 
     }
     for (uint32_t i = 0; i < e->n_layers; i++) {
         uint32_t b = e->layer_base[i];
-        int full = e->full_mask >> i & 1;
+        int full = FULL(e, i);
         uint32_t mlp = b + (full ? 6 : 8);
         uint64_t kc = e->kc[i], vc = e->vc[i];
         dispatch(e, e->k_rmsr, args(e, "pppuf", e->pf_x, W(e, b), e->pf_xn, H, (double)e->eps), n, 256);
@@ -1020,6 +1108,121 @@ static void prefill(Engine* e, uint64_t stage, const uint32_t* tokens, uint32_t 
                                       min_gap),
                  1, 256);
     }
+}
+
+
+// ---- Lumen 1.20: dense decoders (Llama 3, Qwen3 / DeepSeek, Gemma 3; shaders/dense.cl) ---------------------------
+// The same operations as step() / prefill() for a model whose every layer is full attention + MLP: no DeltaNet, no
+// output gate; Gemma adds an RMS norm on the attention output and on the MLP output before each residual add, and
+// GELU-tanh instead of SiLU. A sliding-window layer (Gemma) keeps the last `window` positions in a ring: position p
+// goes to slot p % window, with the RoPE row of p (the table is passed from row p - slot, so the kernels' row "slot"
+// is p's), and attention runs over the slots in use as if they were positions 0..count-1 (softmax does not depend on
+// the order).
+
+// q | k | v of one token at qkv (heads of head_dim) -> the cache of layer i, then its attention output at out.
+static void attn_dense(Engine* e, uint32_t i, uint64_t qkv, uint64_t out, uint32_t pos) {
+    uint32_t b = e->layer_base[i], nh = e->n_heads, nkv = e->n_kv;
+    uint64_t kc = e->kc[i], vc = e->vc[i];
+    double sc = e->attn_scale;
+    if (e->local_mask >> i & 1) {
+        uint32_t w = e->window, slot = pos % w, cnt = pos + 1 < w ? pos + 1 : w, blocks = (cnt - 1) / ATT_BLOCK + 1;
+        uint64_t rope = e->rope_loc + (uint64_t)(pos - slot) * e->rope_dim * 4;
+        dispatch(e, e->k_qk_loc, args(e, "ppppppuuuf", qkv, W(e, b + 2), W(e, b + 3), rope, kc, vc, slot, nh, nkv,
+                                      (double)e->eps), nh + 2 * nkv, 64);
+        dispatch(e, e->k_attn_loc, args(e, "pppppuuuf", qkv, kc, vc, e->attn_part, out, cnt - 1, nh, nkv, sc),
+                 blocks * nkv, 256);
+        if (blocks > 1) dispatch(e, e->k_comb_loc, args(e, "ppuu", e->attn_part, out, nh, blocks), nh, e->head_dim);
+        return;
+    }
+    uint32_t blocks = pos / ATT_BLOCK + 1;
+    dispatch(e, e->k_qk, args(e, "ppppppuuufp", qkv, W(e, b + 2), W(e, b + 3), e->rope, kc, vc, pos, nh, nkv,
+                              (double)e->eps, e->kv_split), nh + 2 * nkv, 64);
+    dispatch(e, e->k_attn, args(e, "pppppuuufp", qkv, kc, vc, e->attn_part, out, pos, nh, nkv, sc, e->kv_split),
+             blocks * nkv, 256);
+    if (blocks > 1) dispatch(e, e->k_attn_comb, args(e, "ppuu", e->attn_part, out, nh, blocks), nh, e->head_dim);
+}
+
+// x (+)= the residual branch y of `rows` rows: Gemma normalises it first (norm weights w), the others add it.
+static void residual_dense(Engine* e, uint64_t x, uint64_t y, uint64_t w, uint32_t rows) {
+    if (e->gemma)
+        dispatch(e, e->k_addn, args(e, "pppuf", x, y, w, e->hidden, (double)e->eps), rows, 256);
+    else
+        dispatch(e, e->k_add, args(e, "ppu", x, y, e->hidden * rows), (e->hidden * rows + 255) / 256, 256);
+}
+
+static void sample_dense(Engine* e, uint64_t xl, float inv_temp, uint32_t seed) {
+    dispatch(e, e->k_rmsnorm, args(e, "pppuf", xl, W(e, 1), e->xn, e->hidden, (double)e->eps), 1, 256);
+    matvec(e, e->head_idx, e->xn, e->logits);
+    double min_gap = inv_temp > 0.0f ? 2.9957 / inv_temp : 0.0;   // min-p 0.05, as step()
+    dispatch(e, e->k_sample, args(e, "pufuppuf", e->logits, e->vocab, (double)inv_temp, seed, e->last, e->history, 0,
+                                  min_gap), 1, 256);
+}
+
+static void step_dense(Engine* e, uint32_t pos, uint32_t forced, uint32_t slot, int sample, float inv_temp,
+                       uint32_t seed) {
+    if (e->cpu_embed) {
+        uint64_t src = e->staging + (uint64_t)slot * e->hidden * 4;
+        dispatch(e, e->k_copy, args(e, "ppu", src, e->x, e->hidden), (e->hidden + 255) / 256, 256);
+    } else {
+        uint64_t emb = W(e, 0);
+        dispatch(e, e->k_embed, args(e, "pppupu", emb, emb + e->t[0].scales, e->last, forced, e->x, e->hidden),
+                 1, 256);
+    }
+    for (uint32_t i = 0; i < e->n_layers; i++) {
+        // attn_norm, mlp_norm, q_norm, k_norm, wqkv, wo, wgu, wdown (Gemma: + post_attn_norm, post_mlp_norm)
+        uint32_t b = e->layer_base[i];
+        dispatch(e, e->k_rmsnorm, args(e, "pppuf", e->x, W(e, b), e->xn, e->hidden, (double)e->eps), 1, 256);
+        matvec(e, b + 4, e->xn, e->qkv);
+        attn_dense(e, i, e->qkv, e->attn, pos);
+        matvec(e, b + 5, e->attn, e->o);
+        residual_dense(e, e->x, e->o, e->gemma ? W(e, b + 8) : 0, 1);
+        dispatch(e, e->k_rmsnorm, args(e, "pppuf", e->x, W(e, b + 1), e->xn, e->hidden, (double)e->eps), 1, 256);
+        matvec(e, b + 6, e->xn, e->gu);
+        dispatch(e, e->gemma ? e->k_gelu : e->k_silu, args(e, "ppu", e->gu, e->hmlp, e->inter), (e->inter + 255) / 256,
+                 256);
+        matvec(e, b + 7, e->hmlp, e->down);
+        residual_dense(e, e->x, e->down, e->gemma ? W(e, b + 9) : 0, 1);
+    }
+    if (sample) sample_dense(e, e->x, inv_temp, seed);
+}
+
+static void prefill_dense(Engine* e, uint64_t stage, const uint32_t* tokens, uint32_t n, uint32_t pos0, int sample,
+                          float inv_temp, uint32_t seed) {
+    uint32_t H = e->hidden;
+    if (e->cpu_embed) {
+        dispatch(e, e->k_copy, args(e, "ppu", stage, e->pf_x, n * H), (n * H + 255) / 256, 256);
+    } else {
+        uint64_t emb = W(e, 0);
+        for (uint32_t r = 0; r < n; r++)
+            dispatch(e, e->k_embed, args(e, "pppupu", emb, emb + e->t[0].scales, e->last, tokens[r],
+                                         e->pf_x + (uint64_t)r * H * 4, H), 1, 256);
+    }
+    for (uint32_t i = 0; i < e->n_layers; i++) {
+        uint32_t b = e->layer_base[i], ld = e->t[b + 4].rows, nq = e->n_heads * e->head_dim;
+        dispatch(e, e->k_rmsr, args(e, "pppuf", e->pf_x, W(e, b), e->pf_xn, H, (double)e->eps), n, 256);
+        mmr(e, b + 4, e->pf_xn, e->pf_a, n, 0);
+        // token by token, each one's k / v into the cache and then its attention (a ring must not be overwritten by
+        // the batch's later tokens before an earlier one has read it)
+        for (uint32_t r = 0; r < n; r++)
+            attn_dense(e, i, e->pf_a + (uint64_t)r * ld * 4, e->pf_h + (uint64_t)r * nq * 4, pos0 + r);
+        if (e->gemma) {
+            mmr(e, b + 5, e->pf_h, e->pf_t, n, 0);
+            residual_dense(e, e->pf_x, e->pf_t, W(e, b + 8), n);
+        } else {
+            mmr(e, b + 5, e->pf_h, e->pf_x, n, 1);
+        }
+        dispatch(e, e->k_rmsr, args(e, "pppuf", e->pf_x, W(e, b + 1), e->pf_xn, H, (double)e->eps), n, 256);
+        mmr(e, b + 6, e->pf_xn, e->pf_a, n, 0);
+        dispatch(e, e->gemma ? e->k_gelur : e->k_silur, args(e, "ppuu", e->pf_a, e->pf_h, e->inter, n),
+                 (n * e->inter + 255) / 256, 256);
+        if (e->gemma) {
+            mmr(e, b + 7, e->pf_h, e->pf_t, n, 0);
+            residual_dense(e, e->pf_x, e->pf_t, W(e, b + 9), n);
+        } else {
+            mmr(e, b + 7, e->pf_h, e->pf_x, n, 1);
+        }
+    }
+    if (sample) sample_dense(e, e->pf_x + (uint64_t)(n - 1) * H * 4, inv_temp, seed);
 }
 
 // submit = submit_go (the command buffer to the GPU) + submit_wait (until its end-of-pipe label); between the two the
@@ -1166,8 +1369,9 @@ static int gpu_selftest(Engine* e) {
 // position: main.c takes a turn's reasoning out of the history this way ("Pensar"). 50.25 MiB for the 9B.
 uint64_t engine_state_size(const Engine* e) {
     uint64_t n = 0;
+    if (e->dense) return 0;   // (no recurrent state: the KV cache is position-addressed)
     for (uint32_t i = 0; i < e->n_layers; i++)
-        if (!(e->full_mask >> i & 1)) n += ((e->conv_n * 12 + 255) & ~255ull) + ((e->state_bytes + 255) & ~255ull);
+        if (!FULL(e, i)) n += ((e->conv_n * 12 + 255) & ~255ull) + ((e->state_bytes + 255) & ~255ull);
 #ifdef GARLIC_SPEC
     if (spec_carry()) n += (uint64_t)e->hidden * 4;   // the MTP head's carry (h before the next token)
 #endif
@@ -1175,11 +1379,12 @@ uint64_t engine_state_size(const Engine* e) {
 }
 
 int engine_state_copy(Engine* e, uint64_t buf, int save) {
+    if (e->dense) return 0;   // (nothing to copy: the KV cache is addressed by position)
     if (!e->qwen35 || !e->k_copy) return -1;
     begin(e);
     uint64_t p = buf;
     for (uint32_t i = 0; i < e->n_layers; i++) {
-        if (e->full_mask >> i & 1) continue;
+        if FULL(e, i) continue;
         const uint64_t part[2][2] = {{e->kc[i], e->conv_n * 12}, {e->vc[i], e->state_bytes}};
         for (int j = 0; j < 2; j++) {
             uint32_t n = (uint32_t)(part[j][1] / 4);
@@ -1223,8 +1428,8 @@ int engine_run(Engine* e, const uint32_t* tokens, int n, int pos0, float tempera
             k = PF_SIZE(i0);
             int i1 = i0 + k, k1 = i1 < n ? PF_SIZE(i1) : 0;
             begin(e);
-            prefill(e, e->staging + (uint64_t)c * e->pf_rows * rowb, tokens + i0, (uint32_t)k, (uint32_t)(pos0 + i0),
-                    i0 + k == n, inv_temp, seed);
+            (e->dense ? prefill_dense : prefill)(e, e->staging + (uint64_t)c * e->pf_rows * rowb, tokens + i0,
+                                                 (uint32_t)k, (uint32_t)(pos0 + i0), i0 + k == n, inv_temp, seed);
 #ifdef GARLIC_SPEC
             if (spec_active(e)) spec_prefill(e, e->staging + (uint64_t)c * e->pf_rows * rowb, (uint32_t)k, (uint32_t)(pos0 + i0));
 #endif
@@ -1252,7 +1457,8 @@ int engine_run(Engine* e, const uint32_t* tokens, int n, int pos0, float tempera
             for (int i = i0; i < i1; i++)
                 if (fetch_row(e, tokens[i], (float*)(uintptr_t)(e->staging + (uint64_t)(i - i0) * e->hidden * 4)))
                     return -1;
-        for (int i = i0; i < i1; i++) step(e, pos0 + i, tokens[i], (uint32_t)(i - i0), i == n - 1, inv_temp, seed);
+        for (int i = i0; i < i1; i++)
+            (e->dense ? step_dense : step)(e, pos0 + i, tokens[i], (uint32_t)(i - i0), i == n - 1, inv_temp, seed);
         if (submit(e)) return -1;
         gpu += e->last_gpu_seconds;
     }
@@ -1272,7 +1478,7 @@ static void mm_tune(Engine* e) {
     e->pf_nmm = 0;
     if (!e->pf) return;
     for (uint32_t i = 0; i < e->n_layers && e->pf_nmm < 8; i++) {
-        uint32_t b = e->layer_base[i], full = e->full_mask >> i & 1;
+        uint32_t b = e->layer_base[i], full = FULL(e, i);
         uint32_t m[4] = {b + (full ? 4 : 2), b + (full ? 5 : 7), b + (full ? 6 : 8), b + (full ? 7 : 9)};
         for (int j = 0; j < 4 && e->pf_nmm < 8; j++) {
             const Tensor* t = &e->t[m[j]];

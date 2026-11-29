@@ -14,3 +14,9 @@ typedef struct {
 // Searches for query (lang "es", "en", "pt" or "ru" picks Wikipedia's language) and writes a numbered list of
 // results into out ("[1] title (site): snippet"). Returns how many results, 0 = none, < 0 = no network (error code).
 int web_search(const char* query, const char* lang, char* out, int max, WebSources* src);
+
+// Lumen 1.20 (addons.c): plain GET into buf (< 0 = error or -HTTP status), the address a link redirects to, and a
+// download appended to an open file from a byte offset (Range), which *stop ends early; 0 = complete.
+int web_get(const char* url, char* buf, int max);
+int web_resolve(const char* url, char* out, int max);
+int web_fetch_to(const char* url, int fd, unsigned long long from, volatile unsigned long long* got, volatile int* stop);

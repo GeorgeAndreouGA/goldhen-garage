@@ -226,6 +226,16 @@ typedef struct {
     T3 t3;
     S3G s3;
     int voice_style;            // Lumen: 0 = the built-in voice, 1 = "Airy" (if its files are there)
+    // Lumen 1.20: dense decoders (model.idx "PMD3", pc/convert_dense.py; kernels: shaders/dense.cl in the model's
+    // folder): every layer full attention + MLP, no output gate. Llama 3, Qwen3 / DeepSeek-R1-0528-Qwen3, Gemma 3.
+    int dense, gemma, qk_norm;  // gemma: RMS norms after attention and after the MLP too, GELU-tanh MLP
+    uint32_t window, bos;       // Gemma's sliding-window layers keep the last `window` positions (a ring); bos token
+    uint64_t local_mask;        // bit i: layer i is a sliding-window layer (its own RoPE table, rope_loc)
+    float attn_scale;           // q.k scale
+    uint64_t rope_loc;
+    uint64_t kv_hi_size;        // kv_hi's size when it is larger than kv_split (lent whole to S3Gen)
+    uint64_t pf_t;              // Gemma: rows of the attention / MLP output before their norm (batched prompt)
+    const GpuKernel *k_gelu, *k_gelur, *k_addn, *k_qk_loc, *k_attn_loc, *k_comb_loc;
 } Engine;
 
 // Direct memory engine_init leaves to the system (MiB; main.c sets it before engine_init).

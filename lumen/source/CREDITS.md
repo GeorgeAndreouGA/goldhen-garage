@@ -1,6 +1,6 @@
 # Credits and licences
 
-Lumen is a fork of [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm) by Leonardo Alegría (GPL-3.0). Its GPU engine, kernels, voice, Python runner and most of the app are Garlic LLM's work; Lumen adds the model picker, the model converter for every Qwen3.5 size (pc/convert_qwen35_any.py) and a new look. Lumen is GPL-3.0 too.
+Lumen is a fork of [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm) by Leonardo Alegría (GPL-3.0). Its GPU engine, kernels, voice, Python runner and most of the app are Garlic LLM's work; Lumen adds the model picker, the model converter for every Qwen3.5 size (pc/convert_qwen35_any.py), a new look and (1.20) the dense-model engine for Llama, Gemma, Qwen3 and DeepSeek, the add-on models and the GPU emulator (tools/gpusim). Lumen is GPL-3.0 too.
 
 Garlic LLM's own code is licensed under the GNU General Public License v3.0 (see [`LICENSE`](LICENSE)). It stands on the work listed here. Each item keeps its own licence.
 
@@ -9,6 +9,9 @@ Garlic LLM's own code is licensed under the GNU General Public License v3.0 (see
 | Model | Author | Licence | Use in Garlic LLM |
 |---|---|---|---|
 | [Qwen3.5-0.8B, 2B, 4B and 9B](https://huggingface.co/Qwen) | Alibaba Qwen | Apache-2.0 | The chat models. Weights quantized to 4 bits. |
+| [Llama 3.2 3B Instruct, Llama 3.1 8B Instruct](https://www.llama.com) (Lumen 1.20 add-ons) | Meta | Llama 3.2 / Llama 3.1 Community License. Built with Llama. | Chat models, weights converted to 4 bits. Not in the app: they download as add-ons, with the licence and notice next to them on Hugging Face. |
+| [Gemma 3 1B and 4B](https://ai.google.dev/gemma) (Lumen 1.20 add-ons; the 4B from Google's quantization-aware-trained q4_0 weights) | Google | [Gemma Terms of Use](https://ai.google.dev/gemma/terms) | Chat models, weights converted to 4 bits. Downloaded as add-ons. |
+| [DeepSeek-R1-0528-Qwen3-8B](https://huggingface.co/deepseek-ai/DeepSeek-R1-0528-Qwen3-8B) (Lumen 1.20 add-on) | DeepSeek | MIT | Reasoning chat model, weights converted to 4 bits (gate and up to 3 bits). Downloaded as an add-on. |
 | [Chatterbox Multilingual](https://github.com/resemble-ai/chatterbox) (T3) | Resemble AI | MIT | Text to speech, first stage. Weights quantized to 4 bits. |
 | [Chatterbox-Turbo](https://github.com/resemble-ai/chatterbox) (meanflow S3Gen and HiFT vocoder) | Resemble AI | MIT | Text to speech, second stage. |
 | [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | NVIDIA | CC-BY-4.0 | Speech to text. Weights quantized to 4 bits. |
@@ -36,7 +39,7 @@ Garlic LLM's own code is licensed under the GNU General Public License v3.0 (see
 | Symbol font, converted to bitmaps | DejaVu Sans 2.37 | Bitstream Vera licence and public domain |
 | Russian stress dictionary (`ru_stress.bin`) | Built with [russian-text-stresser](https://github.com/Vuizur/add-stress-to-epub) by Hannes Krumbiegel (GPLv3), which uses Wiktionary data (CC BY-SA). Word frequencies from [FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles 2018; CC BY-SA 4.0). | GPLv3 and CC BY-SA |
 | Language identifier (`chat/lang_id_table.h`) | Character n-gram statistics computed from Wikipedia text | CC BY-SA |
-| Tokenizer tables | From the Qwen3.5, Chatterbox and Parakeet releases | As their models |
+| Tokenizer tables | From the Qwen3.5, Chatterbox and Parakeet releases (1.20 add-ons: from each model's own release) | As their models |
 
 The copyright notices of the fonts, their reserved names and the full text of their licences are in [`chat/assets/LICENCIAS_FUENTES.txt`](chat/assets/LICENCIAS_FUENTES.txt), which ships inside the app together with `chat/assets/CREDITOS.txt`.
 
