@@ -7,6 +7,7 @@
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_NO_STDIO
 #include "minimp3.h"
+#include "bgm_pull.h"
 
 #define RING_FRAMES (1u << 17)    // about 2.7 s
 #define GRAIN 256                 // frames per audio port output
@@ -64,6 +65,9 @@ struct bgm_player {
     int eof;       // the stream ended: what `in` holds is decoded, then the next track
     int id3_left;  // bytes of an ID3 tag still to skip (-1: not known yet)
     mp3dec_t mp3;
+    bgm_kind kind;   // what the stream is: told by its first bytes
+    bgm_pull* pull;  // its FLAC or WAV decoder
+    int16_t pull_pcm[BGM_PULL_FRAMES * 2];
     bgm_resampler rs;
     int rs_rate, rs_channels;
     uint8_t in[IN_SIZE];
@@ -121,6 +125,8 @@ static void close_stream(bgm_player* p) {
         p->pf->close(p->stream);
         p->stream = NULL;
     }
+    bgm_pull_close(p->pull);
+    p->pull = NULL;
     p->eof = 0;
 }
 
@@ -266,9 +272,25 @@ static int open_stream(bgm_player* p, int32_t position_ms) {
     p->in_size = 0;
     p->eof = 0;
     p->id3_left = -1;
+    p->kind = BGM_KIND_UNKNOWN;
     p->rs_rate = 0;
     p->rs_channels = 0;
     return 0;
+}
+
+static int pull_source(void* ctx, void* buf, int size) {
+    bgm_player* p = (bgm_player*)ctx;
+    return p->pf->read(p->stream, buf, size);
+}
+
+static void to_ring(bgm_player* p, const int16_t* pcm, uint32_t frames, int rate, int channels) {
+    if (rate != p->rs_rate || channels != p->rs_channels) {
+        p->rs_rate = rate;
+        p->rs_channels = channels;
+        bgm_resampler_reset(&p->rs, rate, channels);
+    }
+    const uint32_t out = bgm_resample(&p->rs, pcm, frames, p->out, OUT_FRAMES);
+    bgm_ring_write(&p->ring, p->out, out);
 }
 
 // Decodes what `in` holds while the ring has room; keeps a partial frame for the next read.
@@ -285,6 +307,24 @@ static void decode_buffer(bgm_player* p, int at_end) {
         const int skip = p->id3_left < p->in_size ? p->id3_left : p->in_size;
         offset += skip;
         p->id3_left -= skip;
+    }
+    if (p->id3_left == 0 && p->kind == BGM_KIND_UNKNOWN) {
+        const bgm_kind kind = bgm_pull_kind(p->in + offset, p->in_size - offset);
+        if (kind == BGM_KIND_UNKNOWN && !at_end) {
+            memmove(p->in, p->in + offset, (size_t)(p->in_size - offset));
+            p->in_size -= offset;
+            return;  // need more bytes to tell
+        }
+        p->kind = kind == BGM_KIND_UNKNOWN ? BGM_KIND_MP3 : kind;
+        if (p->kind != BGM_KIND_MP3) {
+            // the song's own FLAC or WAV file: its decoder reads the stream from here on
+            p->pull = bgm_pull_open(p->kind, p->in + offset, p->in_size - offset, pull_source, p);
+            p->in_size = 0;
+            if (p->pull == NULL) {
+                p->eof = 1;  // a file it cannot play: the next track
+            }
+            return;
+        }
     }
     int no_frame = 0;
     // minimp3 checks a frame against the ones after it: give it plenty (a short buffer makes it skip frames)
@@ -303,13 +343,7 @@ static void decode_buffer(bgm_player* p, int at_end) {
         if (samples <= 0) {
             continue;
         }
-        if (info.hz != p->rs_rate || info.channels != p->rs_channels) {
-            p->rs_rate = info.hz;
-            p->rs_channels = info.channels;
-            bgm_resampler_reset(&p->rs, info.hz, info.channels);
-        }
-        const uint32_t frames = bgm_resample(&p->rs, p->pcm, (uint32_t)samples, p->out, OUT_FRAMES);
-        bgm_ring_write(&p->ring, p->out, frames);
+        to_ring(p, p->pcm, (uint32_t)samples, info.hz, info.channels);
     }
     if (no_frame && offset == 0 && p->in_size == IN_SIZE) {
         p->in_size = 0;  // a full buffer without one frame: not MP3, drop it
@@ -429,6 +463,28 @@ static void decode_main(void* arg) {
         }
         if (bgm_ring_space(&p->ring) < OUT_FRAMES) {
             p->pf->sleep_ms(10);
+            continue;
+        }
+        if (p->pull != NULL) {
+            int rate = 0, channels = 0;
+            const int frames = bgm_pull_read(p->pull, p->pull_pcm, &rate, &channels);
+            if (frames > 0) {
+                to_ring(p, p->pull_pcm, (uint32_t)frames, rate, channels);
+                continue;
+            }
+            if (frames == 0) {
+                p->failures = 0;
+                track_ended(p);
+                continue;
+            }
+            // the connection dropped: open it again (an own file starts over: the server cannot seek in it)
+            const int32_t at = p->decode_index == p->index ? heard_ms(p) : 0;
+            close_stream(p);
+            if (p->decode_index != p->index) {
+                p->pending_next = 0;
+            }
+            jump_to(p, p->index, at);
+            p->pf->sleep_ms(500);
             continue;
         }
         if (p->eof) {

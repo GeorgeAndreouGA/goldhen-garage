@@ -63,7 +63,9 @@ notification, and each new track shows its title.
 - Plugin 1.05 (Emberly 2.4.1-r6): 1.04 reached the server, which answered 400. 1.05 tells Emby which file to
   convert (MediaSourceId). If the server still refuses, it plays the MP3 files themselves. It also logs the
   server's error text.
-- Until a game is confirmed to work with 1.05, add the plugin under one game's title ID rather than `[default]`.
+- Plugin 1.06 (Emberly 2.4.1-r7) plays FLAC and WAV files as well as MP3, including 24-bit, high sample rates
+  and surround (mixed to stereo). It uses dr_flac and dr_wav (public domain / MIT-0).
+- Until a game is confirmed to work with 1.06, add the plugin under one game's title ID rather than `[default]`.
 
 ### Security
 

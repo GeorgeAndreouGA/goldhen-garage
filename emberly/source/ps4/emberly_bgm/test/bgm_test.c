@@ -514,6 +514,36 @@ static void test_player(const char* dir) {
     bgm_player_stop(p);
 }
 
+// the songs' own files: FLAC (24-bit, 44.1 kHz), WAV (mono, 96 kHz) and a 5.1 FLAC, each 2 s
+static void test_files(const char* dir) {
+    char queue_path[512], state_path[512], text[4096];
+    snprintf(queue_path, sizeof(queue_path), "%s/game-music-files.txt", dir);
+    snprintf(state_path, sizeof(state_path), "%s/game-music-files-state.txt", dir);
+    unlink(state_path);
+    snprintf(text, sizeof(text),
+             "emberly-game-music 1\nstamp 78\nplaying 1\nvolume 100\nrepeat off\nposition_ms 0\n"
+             "track 2000\tFlac\t\tfile://%s/d.flac?api_key=x\n"
+             "track 2000\tWav\t\tfile://%s/e.wav?api_key=x\n"
+             "track 2000\tSurround\t\tfile://%s/f.flac?api_key=x\n",
+             dir, dir, dir);
+    f_write_file(queue_path, text);
+    const size_t before = heard_now();
+    opens = 0;
+    bgm_player* p = bgm_player_start(&files, queue_path, state_path, 50);
+    CHECK(p != NULL);
+    bgm_status st;
+    WAIT_FOR((bgm_player_status(p, &st), st.loaded && st.playing), 2000);
+    WAIT_FOR((bgm_player_status(p, &st), !st.playing), 8000);
+    const size_t total = heard_now() - before;
+    fprintf(stderr, "  files heard: %zu frames (%.2f s)\n", total, total / 48000.0);
+    CHECK(total >= 6 * 48000 && total < 6 * 48000 + 48000);
+    CHECK(peak(before + 24000, before + 72000) > 2000);                     // FLAC
+    CHECK(peak(before + 2 * 48000 + 24000, before + 3 * 48000 + 24000) > 2000);  // WAV
+    CHECK(peak(before + 4 * 48000 + 24000, before + 5 * 48000 + 24000) > 2000);  // 5.1 FLAC
+    CHECK(opens == 3);
+    bgm_player_stop(p);
+}
+
 int main(int argc, char** argv) {
     test_queue();
     test_state();
@@ -524,6 +554,7 @@ int main(int argc, char** argv) {
     test_pem();
     if (argc > 1) {
         test_player(argv[1]);
+        test_files(argv[1]);
     }
     free(heard);
     if (failures) {
