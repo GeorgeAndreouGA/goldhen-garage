@@ -29,25 +29,6 @@ The default theme, **Emby**, follows Emby's own apps:
 **Ember** (warm charcoal and orange, with a spotlight of the focused item) and Playfin's own themes are still in
 Settings › Theme.
 
-## Music while you play games
-
-Emberly comes with a GoldHEN plugin, `emberly_bgm.prx`. Leave Emberly with music playing, start a game, and the same
-queue plays on from the same spot. Hold **L3 + R3** in the game to control it:
-- let go to play or pause
-- D-pad right or left for the next or previous track
-- D-pad up or down for the volume
-
-To install it, copy `emberly_bgm.prx` to `/data/GoldHEN/plugins/` and add this to `/data/GoldHEN/plugins.ini`:
-
-```ini
-[default]
-/data/GoldHEN/plugins/emberly_bgm.prx
-```
-
-The plugin checks your server's HTTPS certificate and uses a sign-in of its own, which shows up in Emby's
-dashboard under Devices as **Emberly game music**. You can revoke it there without signing Emberly out. Details,
-limits and how it works are in `ps4/emberly_bgm/README.md` in the source.
-
 ## Music extras
 
 - **Play next** and **Add to queue** on albums and playlists, and Play next on a single track (the Options button).
@@ -57,8 +38,7 @@ limits and how it works are in `ps4/emberly_bgm/README.md` in the source.
 
 1. Copy `IV0001-EMBR00001_00-EMBERLYPS4000000.pkg` to the console, either to a USB drive or by GoldHEN FTP (port 2121) into `/data/pkg/`.
 2. Go to **Settings › Debug Settings › Game › Package Installer** and install it.
-3. Optional: install the in-game music plugin (above).
-4. Start **Emberly**, choose to add a server, and enter your proxy address, for example `https://emby.example.com`. Then sign in with your Emby username and password.
+3. Start **emby_ps4**, choose to add a server, and enter your proxy address, for example `https://emby.example.com`. Then sign in with your Emby username and password.
 
 ## Build it yourself (Linux with Docker)
 

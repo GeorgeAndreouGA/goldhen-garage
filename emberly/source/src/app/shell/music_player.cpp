@@ -3,6 +3,7 @@
 #include "app/shell/usb.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <chrono>
 #include <thread>
 
@@ -17,7 +18,6 @@
 #include "core/file_io.hpp"
 #include "core/log.hpp"
 #include "platform/platform.hpp"
-#include "player/game_music.hpp"
 #include "player/profile.hpp"
 #include "ui/application.hpp"
 
@@ -31,7 +31,14 @@ struct Loaded {
 
 }  // namespace
 
-MusicPlayer::MusicPlayer(AppSession& session) : session_(session) {}
+MusicPlayer::MusicPlayer(AppSession& session) : session_(session) {
+    // the in-game music plugin is gone (2.4.4-r3): its files from older versions go too
+    for (const char* name : {"game-music.txt", "game-music-state.txt", "game-music-ca.pem", "game-music-log.txt"}) {
+        if (const auto path = core::dataPath(name)) {
+            std::remove(path->c_str());
+        }
+    }
+}
 
 MusicPlayer::~MusicPlayer() { token_.cancel(); }
 
@@ -270,8 +277,6 @@ void MusicPlayer::unlisten(const void* owner) {
 
 void MusicPlayer::update() {
     updateEngine();
-    followGame();
-    handOff();
     if (notified_ != changes_) {
         notified_ = changes_;
         const auto listeners = listeners_;  // a listener may stop listening (its view goes away)
@@ -302,11 +307,6 @@ void MusicPlayer::updateEngine() {
                 reporter_->onFirstFrame(now(), playbackState());
             }
             tagsPending_ = queue_.current() != nullptr && !queue_.current()->localUrl.empty();
-            if (pendingSeek_ >= 0) {  // where the game music was in this track
-                engine_->seekTo(pendingSeek_);
-                engine_->setPaused(pendingPause_);
-                pendingSeek_ = -1;
-            }
             ++changes_;
             break;
         case player::EngineEvent::EndOfFile:
@@ -340,184 +340,6 @@ void MusicPlayer::updateEngine() {
     if (second != lastSecond_ || state.paused != lastPaused_) {
         lastSecond_ = second;
         lastPaused_ = state.paused;
-        ++changes_;
-    }
-}
-
-void MusicPlayer::handOff() {
-    if (!active() && !handedOff_) {
-        return;  // nothing played since the app started: the plugin keeps what it has
-    }
-    const Status now = status();
-    if (now.loading) {
-        return;
-    }
-    const int volume = session_.settings().volume;
-    std::string signature;
-    if (now.track != nullptr) {
-        signature = now.track->id + (now.paused ? "|p|" : "|r|") + std::to_string(volume) + "|" +
-                    std::to_string(static_cast<int>(queue_.repeat())) + (queue_.shuffle() ? "s" : "o") +
-                    std::to_string(queue_.items().size()) + "|" + std::to_string(static_cast<long>(now.position / 10));
-    }
-    if (signature == handOffSignature_ && handedOff_) {
-        return;
-    }
-    const auto client = session_.client();
-    const auto path = core::dataPath(player::kGameMusicFile);
-    if (!path) {
-        return;
-    }
-    handOffSignature_ = signature;
-    handedOff_ = true;
-    player::GameMusicSnapshot snapshot;
-    snapshot.stamp = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
-            .count());
-    snapshot.playing = now.track != nullptr && !now.paused;
-    snapshot.volume = volume;
-    snapshot.positionSeconds = now.position;
-    const std::string text =
-        client ? player::gameMusicText(client->session(), queue_, snapshot)
-               : player::gameMusicText(jellyfin::Session{}, player::Queue{}, snapshot);  // signed out: nothing
-    const std::uint64_t stamp = snapshot.stamp;
-    if (client) {
-        handOffStamp_ = stamp;
-        handOffOffsets_ = player::gameMusicOffsets(client->session(), queue_);
-        handOffAt_ = static_cast<long long>(stamp / 1000);
-    }
-    // the plugin checks the server's certificate against what Emberly trusts: written once per server
-    const auto caPath = core::dataPath(player::kGameMusicCaFile);
-    std::shared_ptr<const jellyfin::Client> caClient;
-    if (client && caPath && client->session().baseUrl.rfind("https://", 0) == 0 && now.track != nullptr) {
-        caClient = client;
-    }
-    std::function<void()> write = [file = *path, text, stamp, caClient, sourceClient = client,
-                                   caFile = caPath.value_or("")] {
-        if (caClient) {
-            const std::string baseUrl = caClient->session().baseUrl;
-            std::string current;
-            core::readSmallFile(caFile, 2 * 1024 * 1024, current);
-            // once per start of Emberly too: a renewed certificate (a self-signed one above all) is picked up
-            static std::string readThisRun;
-            if (current.rfind(player::gameMusicCaHeader(baseUrl), 0) != 0 || readThisRun != baseUrl) {
-                const auto chain = caClient->certificateChain();
-                std::string authorities;
-                core::readSmallFile(platform::resourceDir() + "/certs/cacert.pem", 2 * 1024 * 1024, authorities);
-                if (chain.ok()) {
-                    if (core::writeFileAtomic(caFile, player::gameMusicCaText(baseUrl, chain.value(), authorities))) {
-                        ::chmod(caFile.c_str(), 0644);
-                        readThisRun = baseUrl;
-                    }
-                } else {
-                    PF_LOG_WARN("game music: no certificate chain: %s", chain.error().message.c_str());
-                }
-            }
-        }
-        // each track's media source: asked once per track (a few at a time), kept for the next hand-offs
-        std::string out = text;
-        if (sourceClient) {
-            static std::mutex sourcesLock;
-            static std::map<std::string, std::string> sources;
-            const std::vector<std::string> ids = player::gameMusicTrackIds(text);
-            std::vector<std::string> missing;
-            {
-                const std::lock_guard<std::mutex> guard(sourcesLock);
-                for (const std::string& id : ids) {
-                    if (sources.find(id) == sources.end()) {
-                        missing.push_back(id);
-                    }
-                }
-            }
-            for (std::size_t i = 0; i < missing.size(); i += 50) {
-                const std::vector<std::string> chunk(missing.begin() + static_cast<std::ptrdiff_t>(i),
-                                                     missing.begin() +
-                                                         static_cast<std::ptrdiff_t>(std::min(missing.size(), i + 50)));
-                const auto found = sourceClient->mediaSourceIds(chunk);
-                if (!found.ok()) {
-                    PF_LOG_WARN("game music: no media sources: %s", found.error().message.c_str());
-                    break;
-                }
-                const std::lock_guard<std::mutex> guard(sourcesLock);
-                if (sources.size() > 20000) {
-                    sources.clear();
-                }
-                for (const auto& [item, source] : found.value()) {
-                    sources[item] = source;
-                }
-            }
-            std::map<std::string, std::string> known;
-            {
-                const std::lock_guard<std::mutex> guard(sourcesLock);
-                for (const std::string& id : ids) {
-                    const auto at = sources.find(id);
-                    if (at != sources.end()) {
-                        known.emplace(id, at->second);
-                    }
-                }
-            }
-            out = player::gameMusicWithSources(text, known);
-        }
-        static std::mutex lock;
-        static std::uint64_t written = 0;
-        const std::lock_guard<std::mutex> guard(lock);
-        if (stamp < written) {
-            return;  // a newer one went first
-        }
-        written = stamp;
-        if (core::writeFileAtomic(file, out)) {
-            ::chmod(file.c_str(), 0644);  // the plugin reads it from inside a game
-        }
-    };
-    if (session_.synchronous) {
-        write();
-    } else {
-        session_.submit(std::move(write));
-    }
-}
-
-void MusicPlayer::followGame() {
-    const long long nowMs = static_cast<long long>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
-            .count());
-    if (nowMs - gameCheckedAt_ < 2000 || handOffStamp_ == 0 || !active() || loading_) {
-        return;
-    }
-    gameCheckedAt_ = nowMs;
-    const auto path = core::dataPath(player::kGameMusicStateFile);
-    struct stat info {};
-    if (!path || ::stat(path->c_str(), &info) != 0) {
-        return;
-    }
-    const long long written = static_cast<long long>(info.st_mtime);
-    if (written == gamePlaceTime_ || written < handOffAt_) {
-        return;  // nothing new, or older than the queue Emberly handed over
-    }
-    gamePlaceTime_ = written;
-    std::string text;
-    if (core::readSmallFile(*path, 4096, text) != core::ReadStatus::Ok) {
-        return;
-    }
-    const auto place = player::parseGameMusicState(text);
-    if (!place || place->stamp != handOffStamp_ || place->index >= static_cast<int>(handOffOffsets_.size())) {
-        return;  // another queue's place (an older one, or one Emberly has replaced since)
-    }
-    const int offset = handOffOffsets_[static_cast<std::size_t>(place->index)];
-    const double seconds = static_cast<double>(place->positionMs) / 1000.0;
-    PF_LOG_INFO("game music: going on from the game (track +%d at %.0f s, %s)", offset, seconds,
-                place->playing ? "playing" : "paused");
-    if (place->volume != session_.settings().volume) {
-        setVolume(place->volume);
-    }
-    if (offset > 0) {
-        queue_.jumpAround(offset);
-        pendingSeek_ = seconds;
-        pendingPause_ = !place->playing;
-        startCurrent();
-        return;
-    }
-    if (engine_) {
-        engine_->seekTo(seconds);
-        engine_->setPaused(!place->playing);
         ++changes_;
     }
 }

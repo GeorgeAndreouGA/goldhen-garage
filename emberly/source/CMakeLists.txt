@@ -161,7 +161,6 @@ add_library(playfin_player STATIC
     src/player/spectrum.cpp
     src/player/audio_analysis.cpp
     src/player/queue.cpp
-    src/player/game_music.cpp
     src/player/session.cpp
     src/player/trickplay.cpp
     src/player/tracks.cpp
