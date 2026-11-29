@@ -28,8 +28,10 @@ notification, and each new track shows its title.
 
    ```ini
    [default]
-   /data/GoldHEN/plugins/emberly_bgm.prx
+   /data/GoldHEN/plugins/emberly_bgm.prx=true
    ```
+
+   If your other lines have no `=true`, leave it off this one too.
 
    To load it only in some games, put the line under that game's title ID instead, for example `[CUSA00001]`.
 3. In GoldHEN's settings, make sure **Plugins** are enabled. Then restart the game if it is already running.
@@ -43,12 +45,14 @@ notification, and each new track shows its title.
   (`/Audio/{id}/stream.mp3?AudioCodec=mp3&AudioSampleRate=48000…`), so the plugin only needs one small decoder
   ([minimp3](https://github.com/lieff/minimp3), CC0). It works the same through your reverse proxy, with any
   subdomain, subpath or port Emberly uses.
-- The plugin waits 8 seconds after the game starts, so the game can set up its own sound and network first. It
-  then plays on if the music was playing when you left Emberly; otherwise press L3 + R3.
+- At launch the plugin only hooks the controller. It waits 8 seconds, on a thread of its own, before it loads the
+  network, HTTPS and audio libraries, so the game starts as it always does. It then plays on if the music was playing when you left Emberly; otherwise press L3 + R3.
 - It plays on the console's background-music audio port (or a main one if the game has taken that).
 - Where it stopped goes to `/data/Emberly/game-music-state.txt`, so the next game goes on from there. When you play
   something new in Emberly, that wins.
-- It does nothing inside Emberly itself.
+- It runs only in games (title IDs such as CUSA and PLAS). In Emberly and every other app it does nothing.
+- It logs what it does to `/data/Emberly/game-music-log.txt`. Send that file along if something goes wrong.
+- Plugin 1.01 (Emberly 2.4.1-r2) fixed 1.00, which could hang a game or Emberly at launch.
 
 ### Security
 
