@@ -1,5 +1,19 @@
 # Changelog
 
+## emby_ps4 2.4.4 (2026-11-29)
+
+- Pictures: a song, album, season or anything else without a picture of its own now shows the one Emby's own
+  apps show (its album's, the borrowed one, its parent's or series', else its backdrop). The first pictures that
+  fail are written in the log with the reason.
+- The app is called emby_ps4 on the PS4 home screen, with an Emby-style icon. Same title id and data folder,
+  so it installs over Emberly and keeps your servers, settings and game music.
+
+## Emberly 2.4.3 (2026-11-29)
+
+- Emberly is the remote for music in games: pick a song, album, playlist or place in Emberly, go back to the game,
+  and the game plays exactly that (plugin 1.09). Back in Emberly, it goes on where the game music was: the same
+  track, place, pause and volume.
+
 ## Emberly 2.4.2 (2026-11-29)
 
 - Music in games: Emberly now tells the server which file of each song the game music plugin plays (Emby

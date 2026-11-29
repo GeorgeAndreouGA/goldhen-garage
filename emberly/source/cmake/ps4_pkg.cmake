@@ -62,7 +62,7 @@ function(playfin_add_ps4_pkg target)
         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" FORMAT --type Utf8 --maxsize 4 --value obs
         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" SYSTEM_VER --type Integer --maxsize 4 --value 1020
-        COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" TITLE --type Utf8 --maxsize 128 --value Emberly
+        COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" TITLE --type Utf8 --maxsize 128 --value emby_ps4
         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" TITLE_ID --type Utf8 --maxsize 12 --value "${title_id}"
         COMMAND "${tools}/PkgTool.Core" sfo_setentry "${sfo}" VERSION --type Utf8 --maxsize 8 --value "${version}"
         COMMAND "${tools}/create-gp4" -out pkg.gp4 "--content-id=${content_id}" --files "${files_arg}"

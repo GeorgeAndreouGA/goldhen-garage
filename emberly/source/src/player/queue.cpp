@@ -82,6 +82,12 @@ void Queue::jump(int offset) {
     }
 }
 
+void Queue::jumpAround(int offset) {
+    if (offset > 0 && !order_.empty()) {
+        position_ = (position_ + static_cast<std::size_t>(offset)) % order_.size();
+    }
+}
+
 std::vector<const jellyfin::Item*> Queue::upcoming(std::size_t max) const {
     std::vector<const jellyfin::Item*> out;
     for (std::size_t i = position_ + 1; i < order_.size() && out.size() < max; ++i) {

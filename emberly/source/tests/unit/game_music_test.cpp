@@ -181,3 +181,27 @@ TEST_CASE("game music: each track is told its media source (Emby converts only a
     CHECK(std::string(parsed.tracks[0].url).find("MediaSourceId=mediasource_7") != std::string::npos);
     bgm_free_queue(&parsed);
 }
+
+TEST_CASE("game music: Emberly reads where the plugin was, and finds its track in the queue") {
+    const auto place = player::parseGameMusicState("stamp 1795981209409\nindex 2\nposition_ms 61500\nplaying 0\nvolume 70\n");
+    REQUIRE(place.has_value());
+    CHECK(place->stamp == 1795981209409ULL);
+    CHECK(place->index == 2);
+    CHECK(place->positionMs == 61500);
+    CHECK_FALSE(place->playing);
+    CHECK(place->volume == 70);
+    CHECK_FALSE(player::parseGameMusicState("index 1\n").has_value());  // no queue: nothing to follow
+    // a USB file in the queue is not handed over: the plugin's track 1 is the queue's third
+    Queue queue(1);
+    auto list = tracks(4);
+    list[1].localUrl = "usb0/song.mp3";
+    queue.set(list, 0, false);
+    const auto offsets = player::gameMusicOffsets(embySession(), queue);
+    CHECK(offsets == std::vector<int>{0, 2, 3});
+    // and a repeating queue goes round: from the last track, the plugin's next one is the first
+    queue.setRepeat(Repeat::All);
+    queue.jump(3);
+    CHECK(queue.current()->id == "id3");
+    queue.jumpAround(1);
+    CHECK(queue.current()->id == "id0");
+}

@@ -85,9 +85,9 @@ std::string initialOf(const std::string& name) {
 std::unique_ptr<ui::View> makeLogo() {
     auto logo = std::make_unique<ui::Box>(ui::Axis::Row);
     const ui::FontStyle style{ui::theme().fontLogo, ui::FontWeight::Bold};
-    // a lowercase wordmark, its "e" in the accent: the ember
-    logo->add<AccentLabel>("e", style);
-    logo->add<ui::Label>("mberly", style);
+    // a lowercase wordmark, "emby" in the accent
+    logo->add<AccentLabel>("emby", style);
+    logo->add<ui::Label>("_ps4", style);
     return logo;
 }
 

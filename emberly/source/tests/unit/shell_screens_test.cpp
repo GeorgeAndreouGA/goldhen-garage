@@ -662,7 +662,7 @@ TEST_CASE("the home screen shows the logo and who is watching") {
     shell.session.useStoredUser(user);
     shell.application->push(app::makeHome(shell.session));
     shell.frames(10);
-    CHECK(shows(*shell.application, "mberly"));
+    CHECK(shows(*shell.application, "_ps4"));
     CHECK(shows(*shell.application, "Test Server · demo"));
     CHECK(shows(*shell.application, "D"));  // the avatar's initial
 }

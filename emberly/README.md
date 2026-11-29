@@ -1,4 +1,4 @@
-# Emberly (PS4 client for Emby)
+# emby_ps4 / Emberly (PS4 client for Emby)
 
 Emberly 2.4.1 is a fork of [Playfin](https://github.com/LowganDev/PlayfinPS4) 2.3.1, a native GoldHEN client for Jellyfin (GPL-3.0). It has been ported so it also talks to **Emby 4.x** servers. Jellyfin servers still work.
 
@@ -22,6 +22,20 @@ In this folder: `IV0001-EMBR00001_00-EMBERLYPS4000000.pkg` is the app, `emberly_
 - **Self-update.** Playfin's update check is turned off, because it would offer Playfin's own packages.
 
 The main files (in `source/`) are `src/jellyfin/client.{hpp,cpp}`, `src/jellyfin/models.*`, `src/jellyfin/store.*`, `src/player/session.cpp` and `src/app/shell/session.cpp`. The tests are in `tests/unit/emby_client_test.cpp`.
+
+## New in 2.4.4
+
+- Pictures: a song, album, season or anything else without a picture of its own now shows the one Emby's own apps
+  show (its album's, the borrowed one, its parent's or series', else its backdrop). The first pictures that fail are
+  written in `/data/Emberly/playfin.log` with the reason.
+- On the PS4 home screen the app is now called **emby_ps4**, with an Emby-style icon. The title ID and data folder
+  are unchanged, so it installs over Emberly and keeps your servers, settings and game music.
+
+## New in 2.4.3
+
+- Emberly is the remote for music in games. Pick a song, album, playlist or place in Emberly, go back to the
+  game, and the game plays exactly that (plugin 1.09). Back in Emberly, the music goes on where the game had it.
+- The server's certificate is read again each time Emberly starts, so a renewed one works with game music too.
 
 ## New in 2.4.2
 
