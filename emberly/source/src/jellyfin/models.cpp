@@ -76,6 +76,11 @@ Item parseItemValue(yyjson_val* value, int depth = 0) {
     item.images.parentBackdrops = json::strings(value, "ParentBackdropImageTags");
     item.images.seriesPrimary = json::string(value, "SeriesPrimaryImageTag");
     item.images.albumPrimary = json::string(value, "AlbumPrimaryImageTag");
+    item.images.primaryItemId = json::string(value, "PrimaryImageItemId");
+    item.images.primaryItemTag = json::string(value, "PrimaryImageTag");
+    item.images.parentPrimaryItemId = json::string(value, "ParentPrimaryImageItemId");
+    item.images.parentPrimary = json::string(value, "ParentPrimaryImageTag");
+    item.images.channelPrimary = json::string(value, "ChannelPrimaryImageTag");
     item.images.primaryAspectRatio = json::number(value, "PrimaryImageAspectRatio");
 
     yyjson_val* data = json::object(value, "UserData");

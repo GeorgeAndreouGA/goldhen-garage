@@ -126,8 +126,40 @@ std::string imageUrlFor(const jellyfin::Client& client, const jellyfin::Item& it
     if (!images.primary.empty()) {
         return client.imageUrl(item.id, ImageType::Primary, images.primary, width, height);
     }
+    // no picture of its own: what Emby's own apps fall back to, in their order
+    if (!images.primaryItemTag.empty()) {
+        return client.imageUrl(images.primaryItemId.empty() ? item.id : images.primaryItemId, ImageType::Primary,
+                               images.primaryItemTag, width, height);
+    }
+    if (!item.albumId.empty() && !images.albumPrimary.empty()) {
+        return client.imageUrl(item.albumId, ImageType::Primary, images.albumPrimary, width, height);
+    }
+    if (!images.parentPrimaryItemId.empty() && !images.parentPrimary.empty()) {
+        return client.imageUrl(images.parentPrimaryItemId, ImageType::Primary, images.parentPrimary, width, height);
+    }
+    if (!item.seriesId.empty() && !images.seriesPrimary.empty()) {
+        return client.imageUrl(item.seriesId, ImageType::Primary, images.seriesPrimary, width, height);
+    }
+    if (!item.channelId.empty() && !images.channelPrimary.empty()) {
+        return client.imageUrl(item.channelId, ImageType::Primary, images.channelPrimary, width, height);
+    }
     if (item.type == jellyfin::ItemType::Program && !item.channelId.empty()) {  // no picture: the channel's logo
         return client.imageUrl(item.channelId, ImageType::Primary, "", width, height);
+    }
+    if (!wide) {  // a poster card with only a wide picture: better than an empty card
+        if (!images.thumb.empty()) {
+            return client.imageUrl(item.id, ImageType::Thumb, images.thumb, width, height);
+        }
+        if (!images.backdrops.empty()) {
+            return client.imageUrl(item.id, ImageType::Backdrop, images.backdrops.front(), width, height);
+        }
+        if (!images.parentThumbItemId.empty() && !images.parentThumb.empty()) {
+            return client.imageUrl(images.parentThumbItemId, ImageType::Thumb, images.parentThumb, width, height);
+        }
+        if (!images.parentBackdropItemId.empty() && !images.parentBackdrops.empty()) {
+            return client.imageUrl(images.parentBackdropItemId, ImageType::Backdrop, images.parentBackdrops.front(),
+                                   width, height);
+        }
     }
     return {};
 }

@@ -53,6 +53,12 @@ struct ImageTags {
     std::vector<std::string> parentBackdrops;
     std::string seriesPrimary;
     std::string albumPrimary;  // music tracks: their album's cover
+    // Emby: a picture the item borrows (an album's from its songs, a song's or a season's from its parent...)
+    std::string primaryItemId;
+    std::string primaryItemTag;
+    std::string parentPrimaryItemId;
+    std::string parentPrimary;
+    std::string channelPrimary;
     double primaryAspectRatio = 0;
 };
 

@@ -107,6 +107,22 @@ TEST_CASE("image choices: thumbnails for wide cards, series posters for episodes
     jellyfin::Item bare;
     bare.id = "x";
     CHECK(app::imageUrlFor(client, bare, false, 200, 300).empty());
+    // Emby: no picture of its own, the one Emby's apps borrow
+    jellyfin::Item song = bare;
+    song.albumId = "al-1";
+    song.images.albumPrimary = "t-al";
+    CHECK(app::imageUrlFor(client, song, false, 200, 200).find("/Items/al-1/Images/Primary?tag=t-al") != std::string::npos);
+    jellyfin::Item album = bare;
+    album.images.primaryItemId = "so-1";
+    album.images.primaryItemTag = "t-so";
+    CHECK(app::imageUrlFor(client, album, false, 200, 200).find("/Items/so-1/Images/Primary?tag=t-so") != std::string::npos);
+    jellyfin::Item season = bare;
+    season.images.parentPrimaryItemId = "sh-1";
+    season.images.parentPrimary = "t-sh";
+    CHECK(app::imageUrlFor(client, season, false, 200, 300).find("/Items/sh-1/Images/Primary?tag=t-sh") != std::string::npos);
+    jellyfin::Item backdropOnly = bare;
+    backdropOnly.images.backdrops = {"t-b"};
+    CHECK(app::imageUrlFor(client, backdropOnly, false, 200, 300).find("/Items/x/Images/Backdrop?tag=t-b") != std::string::npos);
 }
 
 TEST_CASE("the session signs in, saves the token and starts at home next time") {
