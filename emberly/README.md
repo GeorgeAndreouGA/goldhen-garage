@@ -26,8 +26,7 @@ The main files (in `source/`) are `src/jellyfin/client.{hpp,cpp}`, `src/jellyfin
 ## New in 2.4.4
 
 - Pictures: a song, album, season or anything else without a picture of its own now shows the one Emby's own apps
-  show (its album's, the borrowed one, its parent's or series', else its backdrop). The first pictures that fail are
-  written in `/data/Emberly/playfin.log` with the reason.
+  show (its album's, the borrowed one, its parent's or series', else its backdrop).
 - On the PS4 home screen the app is now called **emby_ps4**, with an Emby-style icon. The title ID and data folder
   are unchanged, so it installs over Emberly and keeps your servers, settings and game music.
 
