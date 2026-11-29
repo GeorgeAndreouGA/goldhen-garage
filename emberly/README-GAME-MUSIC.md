@@ -60,7 +60,10 @@ notification, and each new track shows its title.
   1.03. It now starts the system libraries it needs (an unstarted SSL library refused HTTPS), sets up its own
   network and SSL once instead of retrying, never initializes the game's audio, and no longer holds the
   background-music port.
-- Until a game is confirmed to work with 1.04, add the plugin under one game's title ID rather than `[default]`.
+- Plugin 1.05 (Emberly 2.4.1-r6): 1.04 reached the server, which answered 400. 1.05 tells Emby which file to
+  convert (MediaSourceId). If the server still refuses, it plays the MP3 files themselves. It also logs the
+  server's error text.
+- Until a game is confirmed to work with 1.05, add the plugin under one game's title ID rather than `[default]`.
 
 ### Security
 
