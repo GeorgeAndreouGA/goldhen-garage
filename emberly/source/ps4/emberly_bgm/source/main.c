@@ -25,7 +25,7 @@
 attr_public const char* g_pluginName = "emberly_bgm";
 attr_public const char* g_pluginDesc = "Emberly's music in your games (hold L3 + R3)";
 attr_public const char* g_pluginAuth = "Emberly";
-attr_public uint32_t g_pluginVersion = 0x00000102;  // 1.02
+attr_public uint32_t g_pluginVersion = 0x00000103;  // 1.03
 
 #define QUEUE_PATH "/data/Emberly/game-music.txt"
 #define STATE_PATH "/data/Emberly/game-music-state.txt"
@@ -493,7 +493,7 @@ int32_t attr_public plugin_load(int32_t argc, const char* argv[]) {
     if (sys_sdk_proc_info(&info) != 0 || !is_game(info.titleid)) {
         return 0;
     }
-    bgm_log("v1.02 in %s (%s)", info.titleid, info.name);
+    bgm_log("v1.03 in %s (%s)", info.titleid, info.name);
     // the controller the way GoldHEN's own gamepad plugin does it: the module from the sandbox, hooked now
     if (find("libScePad.sprx", "scePadRead", &scePadRead) == 0 &&
         find("libScePad.sprx", "scePadReadState", &scePadReadState) == 0) {
