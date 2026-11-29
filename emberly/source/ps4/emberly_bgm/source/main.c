@@ -25,7 +25,7 @@
 attr_public const char* g_pluginName = "emberly_bgm";
 attr_public const char* g_pluginDesc = "Emberly's music in your games (hold L3 + R3)";
 attr_public const char* g_pluginAuth = "Emberly";
-attr_public uint32_t g_pluginVersion = 0x00000104;  // 1.04
+attr_public uint32_t g_pluginVersion = 0x00000105;  // 1.05
 
 #define QUEUE_PATH "/data/Emberly/game-music.txt"
 #define STATE_PATH "/data/Emberly/game-music-state.txt"
@@ -301,7 +301,7 @@ static void http_free(http_stream* s) {
     free(s);
 }
 
-static void* c_open(const char* url, int* status) {
+static void* open_once(const char* url, int* status) {
     *status = 0;
     if (http_ready() != 0) {
         return NULL;
@@ -335,6 +335,18 @@ static void* c_open(const char* url, int* status) {
     int code = 0;
     if (sent < 0 || p_sceHttpGetStatusCode(s->req, &code) < 0 || (code != 200 && code != 206)) {
         bgm_log("send %x status %d", sent, code);
+        if (sent >= 0 && code >= 400) {
+            // what the server says about it (its error text: never the address, which holds the sign-in)
+            char body[161];
+            const int got = p_sceHttpReadData(s->req, body, sizeof(body) - 1);
+            if (got > 0) {
+                body[got] = 0;
+                for (int i = 0; i < got; ++i) {
+                    if (body[i] < 32 || body[i] > 126) body[i] = ' ';
+                }
+                bgm_log("server: %s", body);
+            }
+        }
         // a failed certificate check (0x8095F0xx: the HTTPS errors) is reported as such
         *status = sent < 0 && ((unsigned)sent & 0xFFFFFF00u) == 0x8095F000u ? BGM_STATUS_NO_TRUST : code;
         http_free(s);
@@ -342,6 +354,43 @@ static void* c_open(const char* url, int* status) {
     }
     *status = code;
     return s;
+}
+
+// Emby wants to know which file of the track to turn into MP3 (MediaSourceId; its id for a song), and some servers
+// refuse to convert at all (400). Then the file itself is asked for (static=true), which plays when it is an MP3.
+static int use_file = 0;  // the server sent 400 for a converted stream: ask for the files from now on
+
+static void with_param(const char* url, const char* from, const char* to, char* out, size_t size) {
+    const char* at = strstr(url, from);
+    if (at == NULL) {
+        snprintf(out, size, "%s", url);
+        return;
+    }
+    snprintf(out, size, "%.*s%s%s", (int)(at - url), url, to, at + strlen(from));
+}
+
+static void* c_open(const char* url, int* status) {
+    char full[BGM_URL_MAX + 128];
+    snprintf(full, sizeof(full), "%s", url);
+    const char* id = strstr(url, "/Audio/");
+    if (id != NULL && strstr(url, "MediaSourceId=") == NULL) {
+        id += 7;
+        const size_t n = strcspn(id, "/?");
+        if (n > 0 && n < 64) {
+            snprintf(full, sizeof(full), "%s&MediaSourceId=%.*s", url, (int)n, id);
+        }
+    }
+    char file[sizeof(full)];
+    with_param(full, "static=false", "static=true", file, sizeof(file));
+    if (!use_file) {
+        void* s = open_once(full, status);
+        if (s != NULL || *status != 400 || strcmp(file, full) == 0) {
+            return s;
+        }
+        bgm_log("the server will not convert: asking for the files");
+        use_file = 1;
+    }
+    return open_once(file, status);
 }
 
 static int c_read(void* stream, void* buf, int size) {
@@ -572,7 +621,7 @@ int32_t attr_public plugin_load(int32_t argc, const char* argv[]) {
     if (sys_sdk_proc_info(&info) != 0 || !is_game(info.titleid)) {
         return 0;
     }
-    bgm_log("v1.04 in %s (%s)", info.titleid, info.name);
+    bgm_log("v1.05 in %s (%s)", info.titleid, info.name);
     // the controller the way GoldHEN's own gamepad plugin does it: the module from the sandbox, hooked now
     if (find_loaded("libScePad.sprx", "scePadRead", &scePadRead) == 0 &&
         find_loaded("libScePad.sprx", "scePadReadState", &scePadReadState) == 0) {
