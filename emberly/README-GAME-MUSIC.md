@@ -52,9 +52,9 @@ notification, and each new track shows its title.
   something new in Emberly, that wins.
 - It runs only in games (title IDs such as CUSA and PLAS). In Emberly and every other app it does nothing.
 - It logs what it does to `/data/Emberly/game-music-log.txt`. Send that file along if something goes wrong.
-- Plugin 1.02 (Emberly 2.4.1-r3) fixes the hang or crash at launch in 1.00 and 1.01. Their plugin file had a table
-  of addresses in a section (`.data.rel.ro`) that the console's loader couldn't fix up. GoldHEN's own plugins
-  never have one.
+- Plugin 1.03 (Emberly 2.4.1-r4) fixes the crash at launch in 1.00 to 1.02. GoldHEN calls a plugin with a stack
+  that isn't 16-byte aligned, and the compiler's aligned SSE stores then faulted (SIGBUS, shown in the klog). The
+  plugin is now built with `-mstackrealign`.
 - Until a game is confirmed to work with 1.02, add the plugin under one game's title ID rather than `[default]`.
 
 ### Security
