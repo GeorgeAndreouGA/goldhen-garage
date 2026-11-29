@@ -21,23 +21,6 @@ namespace playfin::ui {
 
 namespace {
 
-std::atomic<int> failuresLogged{0};
-
-std::string withoutQuery(const std::string& url) {  // no tags or sizes in the log, the path tells the item
-    const auto query = url.find('?');
-    return query == std::string::npos ? url : url.substr(0, query);
-}
-
-std::string firstBytes(const std::string& bytes) {
-    std::string out;
-    for (std::size_t i = 0; i < bytes.size() && i < 12; ++i) {
-        const unsigned char c = static_cast<unsigned char>(bytes[i]);
-        out += c >= 32 && c < 127 ? static_cast<char>(c) : '.';
-    }
-    return out;
-}
-
-
 bool isCacheFile(const std::string& name) {
     if (name.size() != 20 || name.compare(16, 4, ".img") != 0) {
         return false;
@@ -610,11 +593,7 @@ struct ImageLoader::Shared {
         }
         auto fetched = fetchCopy(job.url, core::CancelToken());
         if (!fetched.ok()) {
-            if (failuresLogged.fetch_add(1) < 20) {  // the first few in the log: why pictures stay empty
-                PF_LOG_WARN("image %s: %s", withoutQuery(job.url).c_str(), fetched.error().message.c_str());
-            } else {
-                PF_LOG_DEBUG("image %s: %s", job.url.c_str(), fetched.error().message.c_str());
-            }
+            PF_LOG_DEBUG("image %s: %s", job.url.c_str(), fetched.error().message.c_str());
             return job;
         }
         const std::string& bytes = fetched.value();
@@ -626,10 +605,6 @@ struct ImageLoader::Shared {
             return job;
         }
         job.image = decodeImage(bytes, job.width, job.height, job.shape, job.treatment);
-        if (!job.image && failuresLogged.fetch_add(1) < 20) {
-            PF_LOG_WARN("image %s: %zu bytes that are not a picture this app reads (starts %s)",
-                        withoutQuery(job.url).c_str(), bytes.size(), firstBytes(bytes).c_str());
-        }
         return job;
     }
 };
