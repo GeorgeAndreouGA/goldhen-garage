@@ -394,17 +394,7 @@ private:
         const core::CancelToken token = token_;
         run<core::Result<jellyfin::AuthResult>>(
             [client, user, password, token] {
-                auto auth = client->signIn(user, password, token);
-                if (auth.ok()) {
-                    // the in-game music plugin's own sign-in: without it, game music is off (Emberly works)
-                    auto game = client->signInGameMusic(user, password, token);
-                    if (game.ok()) {
-                        auth.value().gameToken = game.value();
-                    } else {
-                        PF_LOG_WARN("game music sign-in: %s", game.error().message.c_str());
-                    }
-                }
-                return auth;
+                return client->signIn(user, password, token);
             },
             [this](core::Result<jellyfin::AuthResult> auth) {
                 if (!auth.ok()) {

@@ -2,10 +2,12 @@
 
 ## emby_ps4 2.4.4 (2026-11-29)
 
+- The in-game music plugin is removed, with everything in the app that served it: no game music sign-in, and
+  its files in /data/Emberly are deleted at start. Signing out still ends an old game music sign-in.
 - Pictures: a song, album, season or anything else without a picture of its own now shows the one Emby's own
   apps show (its album's, the borrowed one, its parent's or series', else its backdrop).
 - The app is called emby_ps4 on the PS4 home screen, with an Emby-style icon. Same title id and data folder,
-  so it installs over Emberly and keeps your servers, settings and game music.
+  so it installs over Emberly and keeps your servers and settings.
 
 ## Emberly 2.4.3 (2026-11-29)
 

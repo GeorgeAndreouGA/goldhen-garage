@@ -6,4 +6,3 @@
 *.oelf
 compile_commands.json
 .cache/
-ps4/emberly_bgm/build/

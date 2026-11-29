@@ -7,7 +7,7 @@ The fork keeps all of Playfin's features: movies, TV, and music with a queue tha
 ![Emberly home screen](screenshots/1-home.jpg)
 *(Rendered by the Linux test build against a fake server, not a console capture.)*
 
-In this folder: `IV0001-EMBR00001_00-EMBERLYPS4000000.pkg` is the app, `emberly_bgm.prx` is the optional in-game music plugin ([README-GAME-MUSIC.md](README-GAME-MUSIC.md)), and `source/` is the full source of the fork, with Playfin's own README, changelog and licences. `emberly-changes.patch` shows every code change made to Playfin 2.3.1, as six commits. It is text only: changed fonts and images are listed but left out, and the files themselves are in `source/`.
+In this folder: `IV0001-EMBR00001_00-EMBERLYPS4000000.pkg` is the app and `source/` is the full source of the fork, with Playfin's own README, changelog and licences. `emberly-changes.patch` shows every code change made to Playfin 2.3.1, as six commits. It is text only: changed fonts and images are listed but left out, and the files themselves are in `source/`.
 
 ## What changed for Emby
 
@@ -25,56 +25,28 @@ The main files (in `source/`) are `src/jellyfin/client.{hpp,cpp}`, `src/jellyfin
 
 ## New in 2.4.4
 
+- The in-game music plugin is gone, along with everything in the app that served it. The app deletes the plugin's
+  files in `/data/Emberly/` when it starts. If you used it, delete `emberly_bgm.prx` from `/data/GoldHEN/plugins/`,
+  take its line out of `plugins.ini`, and remove the **Emberly game music** device in Emby's dashboard.
 - Pictures: a song, album, season or anything else without a picture of its own now shows the one Emby's own apps
   show (its album's, the borrowed one, its parent's or series', else its backdrop).
 - On the PS4 home screen the app is now called **emby_ps4**, with an Emby-style icon. The title ID and data folder
-  are unchanged, so it installs over Emberly and keeps your servers, settings and game music.
-
-## New in 2.4.3
-
-- Emberly is the remote for music in games. Pick a song, album, playlist or place in Emberly, go back to the
-  game, and the game plays exactly that (plugin 1.09). Back in Emberly, the music goes on where the game had it.
-- The server's certificate is read again each time Emberly starts, so a renewed one works with game music too.
-
-## New in 2.4.2
-
-- Music in games now works with Emby: Emberly tells the server which file of each song to play (Emby refused the
-  plugin before). The plugin (1.06) plays MP3, FLAC and WAV. Update both the PKG and `emberly_bgm.prx`.
+  are unchanged, so it installs over Emberly and keeps your servers and settings.
 
 ## New in 2.4.1
 
 - **Music sort and filters.** Albums, Songs, Artists and Playlists each have Sort (Name, Artist, Album, Date added, Year, Rating, Most played, as fits the tab), Ascending/Descending and Filter (All, Unplayed, Favorites). Each tab keeps its own choice.
-- **Game music certificates.** Emberly reads the server's certificates for the plugin over a new connection every time (a reused one reports none), so `game-music-ca.pem` is written on the first try.
 
 ## Look
 
 The default theme, **Emby**, follows Emby's own apps:
 - near-black grey with a soft gradient
 - Emby green as the accent, with a green ring on the focused card and a green underline on the current tab
-- Noto Sans, and a lowercase "emberly" wordmark with a green "e"
+- Noto Sans, and a lowercase "emby_ps4" wordmark with "emby" in green
 - Home starts with **My Media** (your libraries), then Continue watching, Next up and Latest
 
 **Ember** (warm charcoal and orange, with a spotlight of the focused item) and Playfin's own themes are still in
 Settings › Theme.
-
-## Music while you play games
-
-Emberly comes with a GoldHEN plugin, `emberly_bgm.prx`. Leave Emberly with music playing, start a game, and the same
-queue plays on from the same spot. Hold **L3 + R3** in the game to control it:
-- let go to play or pause
-- D-pad right or left for the next or previous track
-- D-pad up or down for the volume
-
-To install it, copy `emberly_bgm.prx` to `/data/GoldHEN/plugins/` and add this to `/data/GoldHEN/plugins.ini`:
-
-```ini
-[default]
-/data/GoldHEN/plugins/emberly_bgm.prx
-```
-
-The plugin checks your server's HTTPS certificate and uses a sign-in of its own, which shows up in Emby's
-dashboard under Devices as **Emberly game music**. You can revoke it there without signing Emberly out. Details,
-limits and how it works are in [README-GAME-MUSIC.md](README-GAME-MUSIC.md).
 
 ## Music extras
 
@@ -85,8 +57,7 @@ limits and how it works are in [README-GAME-MUSIC.md](README-GAME-MUSIC.md).
 
 1. Copy `IV0001-EMBR00001_00-EMBERLYPS4000000.pkg` to the console, either to a USB drive or by GoldHEN FTP (port 2121) into `/data/pkg/`.
 2. Go to **Settings › Debug Settings › Game › Package Installer** and install it.
-3. Optional: install the in-game music plugin (above).
-4. Start **Emberly**, choose to add a server, and enter your proxy address, for example `https://emby.example.com`. Then sign in with your Emby username and password.
+3. Start **emby_ps4**, choose to add a server, and enter your proxy address, for example `https://emby.example.com`. Then sign in with your Emby username and password.
 
 ## Build it yourself (Linux with Docker)
 
