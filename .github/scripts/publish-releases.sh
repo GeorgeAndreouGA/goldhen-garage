@@ -47,6 +47,12 @@ while IFS=$'\t' read -r tag name folder files summary extra; do
     skipped=$((skipped + 1))
     continue
   fi
+  # A tag with no release means its release was deleted on purpose: don't make it again.
+  if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+    echo "skip  $tag (release was deleted, tag kept)"
+    skipped=$((skipped + 1))
+    continue
+  fi
   # The files column can list several files, separated by spaces; the first is the PKG.
   read -ra names <<< "$files"
   pkg="${names[0]}"

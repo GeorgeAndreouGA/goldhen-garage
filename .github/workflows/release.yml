@@ -2,7 +2,8 @@ name: Publish releases
 
 # Run this from the Actions tab: Publish releases > Run workflow.
 # It makes one GitHub release for each app version listed in .github/releases.tsv,
-# with that app's PKG attached. Versions that already have a release are skipped,
+# with that app's PKG attached. Versions that already have a release (or whose
+# release was deleted but whose tag is kept) are skipped,
 # so it is safe to run again after adding a new line. A release that has a file in
 # .github/release-notes/<tag>.md gets its title and notes refreshed from it.
 # Tags listed in .github/releases-removed.txt have their release and tag deleted.
