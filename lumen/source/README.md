@@ -18,11 +18,11 @@ Lumen keeps that engine and adds:
 
 1. GoldHEN on the console (Garlic tested firmware 9.00 to 14.00).
 2. Install one of the packages with *Settings → Debug Settings → Game → Package Installer*:
-   - `Lumen-1.20-full.pkg`: every model inside (about 10.5 GB).
-   - `Lumen-1.20.pkg`: only Qwen3.5 2B inside (about 2.2 GB). More models can go in
+   - `Lumen-1.21-full.pkg`: every model inside (about 10.5 GB).
+   - `Lumen-1.21.pkg`: only Qwen3.5 2B inside (about 2.2 GB). More models can go in
      `/data/lumen/models/<name>/` over FTP: each model is a folder with `model.idx`, `mtp.idx`, `model.json` and its
      `.bin` files.
-   - `Lumen-1.20-app.pkg`: the app alone (about 40 MB), no models and no voice. Add model folders as below.
+   - `Lumen-1.21-app.pkg`: the app alone (about 40 MB), no models and no voice. Add model folders as below.
 3. Open **Lumen**, pick a model with ← → and press ✕.
 
 ## Getting models for the app-only package
@@ -70,7 +70,7 @@ Needs the OpenOrbis toolchain (with the `include/orbis` headers from its main br
 Python 3 with NumPy and Pillow. `build.py` calls `zig cc`; any clang works through a small `zig` shim. Then:
 
 ```bash
-python build_chat.py --models=<dir of model folders> --voice=<dir of voice .bin files> --name=Lumen-1.20.pkg
+python build_chat.py --models=<dir of model folders> --voice=<dir of voice .bin files> --name=Lumen-1.21.pkg
 ```
 
 Convert a model:

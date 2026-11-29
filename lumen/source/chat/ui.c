@@ -2,7 +2,6 @@
 // blue theme; anti-aliased shapes from signed distances; bitmap fonts from pc/export_chat.py; a small markdown
 // renderer (headings, lists, bold, italics, code, quotes, tables); the chat, the keyboard and the voice screens.
 #include "ui.h"
-#include "addons.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -232,31 +231,6 @@ static const char* strings[N_STRINGS][N_LANGS] = {
                           "Auto web search: searches only when a question needs it",
                           "Pesquisa web automática: pesquisa só quando é preciso",
                           "Автопоиск: ищу в интернете, только когда нужно"},
-    [S_PICK_ADDON] = {"complemento", "add-on", "complemento", "дополнение"},
-    [S_PICK_REMOVE] = {"Quitar", "Remove", "Remover", "Удалить"},
-    [S_PICK_GET] = {"Más modelos", "Get models", "Mais modelos", "Ещё модели"},
-    [S_REMOVE_ASK] = {"Pulsa □ otra vez para quitar %s", "Press □ again to remove %s", "Prima □ de novo para remover %s",
-                      "Нажмите □ ещё раз, чтобы удалить %s"},
-    [S_REMOVED] = {"%s quitado", "%s removed", "%s removido", "%s удалена"},
-    [S_REMOVE_PKG] = {"Viene con la app: no se puede quitar", "It comes with the app, so it can't be removed",
-                      "Vem com a app: não pode ser removido", "Встроена в приложение, удалить нельзя"},
-    [S_REMOVE_LOADED] = {"Está en uso: carga otro modelo primero", "It's loaded: switch to another model first",
-                         "Está em uso: carregue outro modelo primeiro", "Она загружена: сначала выберите другую"},
-    [S_REMOVE_FAIL] = {"No se pudo quitar", "It couldn't be removed", "Não foi possível remover", "Не удалось удалить"},
-    [S_STORE_TITLE] = {"Más modelos", "Get models", "Mais modelos", "Ещё модели"},
-    [S_STORE_SUB] = {"Se descargan en la cola de la PS4, incluso mientras juegas. Todos caben en la GPU.",
-                     "They download in the PS4's queue, even while you play. Every one fits the PS4's GPU.",
-                     "Descarregam na fila da PS4, mesmo enquanto joga. Todos cabem na GPU.",
-                     "Загружаются в очереди PS4, даже во время игры. Все помещаются в GPU."},
-    [S_STORE_GET] = {"Obtener", "Get", "Obter", "Скачать"},
-    [S_STORE_STOP] = {"Parar", "Stop", "Parar", "Стоп"},
-    [S_STORE_INSTALLED] = {"Instalado", "Installed", "Instalado", "Установлена"},
-    [S_STORE_QUEUED] = {"En descargas de la PS4", "In the PS4's downloads", "Nas transferências da PS4", "В загрузках PS4"},
-    [S_STORE_DIRECT] = {"Deja Lumen abierto", "Keep Lumen open", "Mantenha o Lumen aberto", "Не закрывайте Lumen"},
-    [S_STORE_FAILED] = {"Falló: pulsa ✕ para reintentar", "Failed: press ✕ to try again", "Falhou: prima ✕ para tentar de novo",
-                        "Ошибка: нажмите ✕, чтобы повторить"},
-    [S_STORE_STARTED] = {"Descargando %s", "Getting %s", "A obter %s", "Загружается %s"},
-    [S_STORE_GPU] = {"%s  ·  %.1f GB", "%s  ·  %.1f GB", "%s  ·  %.1f GB", "%s  ·  %.1f ГБ"},
     [S_SWITCH_REOPEN] = {"Cierra y vuelve a abrir Lumen para cargar el modelo nuevo",
                          "Close and reopen Lumen to load the new model",
                          "Feche e abra o Lumen de novo para carregar o novo modelo",
@@ -2091,7 +2065,7 @@ void draw_model_picker(const ModelCard* cards, int n, int sel, int current, floa
         uint32_t tc[3];
         int nt = 0;
         if (i == current) tags[nt] = tr(S_PICK_LOADED), tc[nt++] = C_GREEN;
-        tags[nt] = c->in_pkg == 2 ? tr(S_PICK_ADDON) : c->in_pkg ? tr(S_PICK_PKG) : tr(S_PICK_DATA), tc[nt++] = C_TEXT_DIM;
+        tags[nt] = c->in_pkg ? tr(S_PICK_PKG) : tr(S_PICK_DATA), tc[nt++] = C_TEXT_DIM;
         if (c->spec) tags[nt] = tr(S_PICK_FAST_DRAFT), tc[nt++] = C_CYAN;
         for (int t = 0; t < nt; t++) {
             int w = str_width(&font_small, tags[t]) + 28;
@@ -2111,15 +2085,12 @@ void draw_model_picker(const ModelCard* cards, int n, int sel, int current, floa
     }
     if (first > 0) draw_center(&font_big, x0 - 50, top + ch / 2 - font_big.line / 2, "‹", C_TEXT_DIM);
     if (first + visible < n) draw_center(&font_big, x0 + row_w + 50, top + ch / 2 - font_big.line / 2, "›", C_TEXT_DIM);
-    Hint h[5];
+    Hint h[3];
     int nh = 0;
     h[nh++] = (Hint){BTN_CROSS, S_PICK_START};
-    if (n && sel < n && cards[sel].in_pkg != 1 && sel != current) h[nh++] = (Hint){BTN_SQUARE, S_PICK_REMOVE};
-    h[nh++] = (Hint){BTN_TRIANGLE, S_PICK_GET};
     if (from_chat) h[nh++] = (Hint){BTN_CIRCLE, S_PICK_BACK};
-    char right[160] = "";
+    char right[64] = "";
     if (countdown >= 0) snprintf(right, sizeof(right), tr(S_PICK_AUTO), (int)ceilf(countdown));
-    if (picker_banner) snprintf(right, sizeof(right), "%s", picker_banner);
     draw_footer(h, nh, right[0] ? right : NULL);
 }
 
@@ -2130,94 +2101,6 @@ void draw_switching(const char* name) {
     char s_[160];
     snprintf(s_, sizeof(s_), tr(S_SWITCHING), name);
     draw_center(&font, SCREEN_W / 2, 640, s_, C_TEXT_DIM);
-}
-
-static void clip_text(const Font* f, const char* s, int max_w, char* out, int max);
-const char* picker_banner;
-
-void draw_banner(const char* text) {   // a pill over the footer
-    int w = str_width(&font_small, text) + 56, x = SCREEN_W / 2 - w / 2, y = SCREEN_H - FOOTER_H - 70;
-    rrect(x, y, w, 48, 24, 0x1A1631, 240);
-    rrect_line(x, y, w, 48, 24, 1, C_VIOLET, 255);
-    draw_center(&font_small, SCREEN_W / 2, y + 24 - font_small.line / 2, text, 0xFFFFFF);
-}
-
-// ---- Lumen 1.20: the models to get ----------------------------------------------------------------------------
-// Rows as the saved chats: an orb, the name and what it is good at, its family and size, and on the right its
-// state (Get, a progress bar while it downloads, Installed).
-void draw_model_store(const void* items_, int n, int sel, const char* banner, double time) {
-    const StoreItem* items = (const StoreItem*)items_;
-    ui_t = time;
-    draw_background();
-    brand_mark(64, HEADER_H / 2, 0);
-    int cx = SCREEN_W / 2, y = HEADER_H + 48;
-    draw_center(&font_big, cx, y, tr(S_STORE_TITLE), 0xFFFFFF);
-    y += font_big.line + 8;
-    draw_center(&font_small, cx, y, tr(S_STORE_SUB), C_TEXT_DIM);
-    y += font_small.line + 30;
-    const int w = 1240, rh = 112, gap = 16, x = cx - w / 2;
-    int area = SCREEN_H - FOOTER_H - 90 - y, rows = area / (rh + gap);
-    if (rows < 1) rows = 1;
-    int first = sel - rows + 1 > 0 ? sel - rows + 1 : 0;
-    for (int k = 0; k < rows && first + k < n; k++) {
-        int i = first + k, ry = y + k * (rh + gap), on = i == sel;
-        const StoreItem* it = &items[i];
-        if (on) {
-            rrect(x - 8, ry - 8, w + 16, rh + 16, 30, C_VIOLET, 24);
-            int rad[4] = {24, 24, 24, 24};
-            rrect_grad(x - 2, ry - 2, w + 4, rh + 4, rad, C_VIOLET, C_CYAN, 255);
-            rrect(x, ry, w, rh, 22, 0x120F24, 255);
-        } else {
-            rrect(x, ry, w, rh, 22, C_SURFACE, 200);
-            rrect_line(x, ry, w, rh, 22, 1, C_LINE_HI, 255);
-        }
-        orb(x + 56, ry + rh / 2, 16 + (float)(it->gb > 4 ? 10 : it->gb * 2.5), time + i * 1.3, on);
-        char line_[200], meta[160], fam[48];
-        clip_text(&font, it->name, 560, line_, sizeof(line_));
-        draw_str(&font, x + 110, ry + 16, line_, on ? 0xFFFFFF : C_TEXT);
-        if (it->params_m >= 1000) snprintf(fam, sizeof(fam), "%.1fB params", it->params_m / 1000.0);
-        else snprintf(fam, sizeof(fam), "%dM params", it->params_m);
-        snprintf(meta, sizeof(meta), tr(S_STORE_GPU), fam, it->gb);
-        int mw = str_width(&font_small, meta);
-        draw_str(&font_small, x + 110, ry + 22 + font.line, meta, C_TEXT_MUTED);
-        clip_text(&font_small, it->blurb, w - 110 - mw - 60 - 380, line_, sizeof(line_));
-        draw_str(&font_small, x + 110 + mw + 30, ry + 22 + font.line, line_, C_TEXT_DIM);
-        int sx = x + w - 340, sy = ry + rh / 2;   // state, on the right (300 wide)
-        if (it->state == ST_INSTALLED) {
-            draw_str(&font_small, sx + 40, sy - font_small.line / 2, tr(S_STORE_INSTALLED), C_GREEN);
-            circle(sx + 16, sy, 9, 0, C_GREEN, 255);
-        } else if (it->state == ST_DOWNLOADING || it->state == ST_QUEUED) {
-            int bw = 300;
-            sy -= 10;
-            rrect(sx, sy - 6, bw, 12, 6, C_SURFACE_HI, 255);
-            int fw = (int)(bw * (it->progress < 0 ? 0 : it->progress > 1 ? 1 : it->progress));
-            if (fw > 12) {
-                int rad[4] = {6, 6, 6, 6};
-                rrect_grad(sx, sy - 6, fw, 12, rad, C_VIOLET, C_CYAN, 255);
-            }
-            char pc[96];
-            snprintf(pc, sizeof(pc), "%d%%", (int)(it->progress * 100 + 0.5f));
-            draw_str(&font_small, sx, sy + 14, pc, 0xFFFFFF);
-            clip_text(&font_small, it->direct ? tr(S_STORE_DIRECT) : tr(S_STORE_QUEUED), 300 - 70, line_, sizeof(line_));
-            draw_str(&font_small, sx + 70, sy + 14, line_, C_TEXT_MUTED);
-        } else if (it->state == ST_FAILED) {
-            clip_text(&font_small, tr(S_STORE_FAILED), 300, line_, sizeof(line_));
-            draw_str(&font_small, sx, sy - font_small.line / 2, line_, C_PINK);
-        } else {
-            int bw = str_width(&font_small, tr(S_STORE_GET)) + 48;
-            rrect(sx + 300 - bw, sy - 22, bw, 44, 22, on ? C_ACCENT : C_SURFACE_HI, 255);
-            draw_center(&font_small, sx + 300 - bw / 2, sy - font_small.line / 2, tr(S_STORE_GET), 0xFFFFFF);
-        }
-    }
-    Hint h[3];
-    int nh = 0;
-    if (n && sel < n) {
-        int st = items[sel].state;
-        if (st == ST_GET || st == ST_FAILED) h[nh++] = (Hint){BTN_CROSS, S_STORE_GET};
-        else if (st == ST_DOWNLOADING && items[sel].direct) h[nh++] = (Hint){BTN_SQUARE, S_STORE_STOP};
-    }
-    h[nh++] = (Hint){BTN_CIRCLE, S_PICK_BACK};
-    draw_footer(h, nh, banner);
 }
 
 // ---- Lumen: the saved chats ------------------------------------------------------------------------------------
