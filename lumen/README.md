@@ -112,7 +112,7 @@ Check a converted model on a PC first: see `tools/gpusim/README.md`.
 
 ## Status
 
-Lumen 1.00 and 1.10 run on a real PS4 (every Qwen3.5 model loads). **1.21 is not yet tested on a console.**
+Lumen 1.21 is tested on a real PS4 (2026-11-29): every Qwen3.5 model loads and runs.
 
 ## Licence
 

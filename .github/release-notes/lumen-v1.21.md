@@ -14,4 +14,4 @@ Every model (Qwen3.5 0.8B, 2B, 4B, 9B) plus voice chat, in one PKG. Installing i
 
 SHA-256 `4cba6fdf34dae2c2a4b28cff5281ca9aee21433187bd94f7523fad9928d6acbe`. Title ID `LUMN00001`. Controls and details: [lumen/README.md](https://github.com/GeorgeAndreouGA/goldhen-garage/blob/main/lumen/README.md). Source: [lumen/source](https://github.com/GeorgeAndreouGA/goldhen-garage/tree/main/lumen/source).
 
-_1.21 is not yet tested on a real console._
+_Tested on a real PS4._
