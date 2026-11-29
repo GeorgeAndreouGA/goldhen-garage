@@ -12,16 +12,26 @@ Lumen keeps that engine and adds:
 - **A converter for any Qwen3.5 size** (`pc/convert_qwen35_any.py`), on an ordinary PC: no cloud machine, no GPU. Its
   output for the 9B matches Garlic's shipped file bit for bit, tensor by tensor.
 - **A new look.** Aurora background, light-orb avatar, gradient bubbles, a model chip and live speed.
+- **Saved chats (1.10).** Every chat saves itself, in a list per model. **△** opens it: start a new chat, or open an
+  old one and keep going (the model reads the old turns first). **□** deletes one.
+- **Web search (1.10).** **→** on the d-pad turns it on: each question is searched on DuckDuckGo and Wikipedia
+  first, the model answers with the results and the sources show above the answer. Off, Lumen is fully offline.
+- **Two voices (1.10).** The built-in voice and **Airy**, a soft female voice. **R1** in voice mode switches; Lumen
+  remembers the choice. Speech now works with every model (the 0.8B and 2B had no room for it in 1.00).
 - Garlic's voice chat, dictation, Python runner, think mode and OpenAI-compatible API (L3) are all still here.
 
 ![Lumen chat](screenshots/chat.png)
+
+| Saved chats | Web search | Voice mode, Airy |
+| --- | --- | --- |
+| ![Chats](screenshots/chats.png) | ![Web search](screenshots/web.png) | ![Airy voice](screenshots/voice-airy.png) |
 *(Rendered by the desktop harness, not a console capture. The speed shown is a placeholder.)*
 
 The full source is in `source/`, with Garlic LLM's original README (`README-GARLIC.md`), `CREDITS.md` and the GPL-3.0 `LICENSE`.
 
 ## Install
 
-**Download:** [`Lumen-1.00-full.pkg`](https://huggingface.co/json78347/lumen-ps4/resolve/main/Lumen-1.00-full.pkg) (10.5 GB, every model plus voice). It's on Hugging Face at [json78347/lumen-ps4](https://huggingface.co/json78347/lumen-ps4), because it is too big for GitHub. SHA-256 `a10967bf0de84a4b1052abee09c498cb89421de1e325ab11dd6c291a23dde685`.
+**Download:** [`Lumen-1.10-full.pkg`](https://huggingface.co/json78347/lumen-ps4/resolve/main/Lumen-1.10-full.pkg) (10.5 GB, every model plus voice). It's on Hugging Face at [json78347/lumen-ps4](https://huggingface.co/json78347/lumen-ps4), because it is too big for GitHub. SHA-256 `a10967bf0de84a4b1052abee09c498cb89421de1e325ab11dd6c291a23dde685`.
 
 1. GoldHEN on the console (Garlic tested firmware 9.00 to 14.00).
 2. Get the PKG onto the console, one of two ways:
@@ -53,7 +63,8 @@ They are also inside Garlic's PKG. Without them, Lumen works as a text chat.
 | ✕ | Type |
 | □ (hold) | Dictate |
 | ○ | Stop the answer |
-| △ | New chat |
+| △ | Chats (new chat, open or delete a saved one) |
+| → | Web search on / off |
 | L1 | Voice mode |
 | R1 | Run the Python in the last answer |
 | R3 | Think mode on / off |
@@ -64,6 +75,8 @@ They are also inside Garlic's PKG. Without them, Lumen works as a text chat.
 ## Files on the console
 
 - `/data/lumen/last_model.txt`: the model loaded last.
+- `/data/lumen/chats/<model id>/`: the saved chats, one `.chat` file each.
+- `/data/lumen/voice.txt` and `/data/lumen/web.txt`: the voice and the web search setting.
 - `/data/lumen/models/<id>/`: extra models (a folder there with the same name as one in the package wins).
 - `/data/lumen_log.txt`: the log. Attach it to any bug report.
 - The other `/data/lumen_*.txt` switches are Garlic's (`garlic_*` there), renamed.
@@ -76,7 +89,7 @@ Needs the OpenOrbis toolchain (with the `include/orbis` headers from its main br
 Python 3 with NumPy and Pillow. `build.py` calls `zig cc`; any clang works through a small `zig` shim. Then:
 
 ```bash
-python build_chat.py --models=<dir of model folders> --voice=<dir of voice .bin files> --name=Lumen-1.00.pkg
+python build_chat.py --models=<dir of model folders> --voice=<dir of voice .bin files> --name=Lumen-1.10.pkg
 ```
 
 Convert a model:

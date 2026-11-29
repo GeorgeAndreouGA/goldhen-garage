@@ -16,6 +16,8 @@ Garlic LLM's own code is licensed under the GNU General Public License v3.0 (see
 ## Voices
 
 - The default voice is Chatterbox's built-in voice. Its pronunciation in Spanish, Portuguese, Italian, French and German is conditioned on reference clips from Chatterbox's official demo (Resemble AI).
+- The "Airy" voice (Lumen 1.10) is cloned from a public-domain [LibriVox](https://librivox.org) recording read by Arielle Lipshaw (*Mary Frances Knitting and Crocheting Book*, chapter 1), softened before cloning; made with `pc/export_airy_voice.py`.
+- Web search (Lumen 1.10) uses [DuckDuckGo](https://duckduckgo.com)'s HTML results and the [Wikipedia](https://www.wikipedia.org) REST API (text CC BY-SA 4.0); results are shown with their sources.
 - The Russian voice is cloned from a recording of [Mozilla Common Voice 17](https://commonvoice.mozilla.org) (CC0), cleaned with [Resemble Enhance](https://github.com/resemble-ai/resemble-enhance) (MIT).
 
 ## Code inside the app

@@ -19,7 +19,7 @@ import build as b
 ROOT = b.ROOT
 OUT = ROOT / "build" / "lumen"
 PKGDIR = OUT / "pkg"
-TITLE, VERSION, TITLE_ID = "Lumen", "1.00", "LUMN00001"
+TITLE, VERSION, TITLE_ID = "Lumen", "1.10", "LUMN00001"
 REMOTE = "/data/pkg/Lumen.pkg"
 # --models=DIR: every folder in DIR (one per model: model.idx, mtp.idx, weights, model.json) goes to /app0/models/<id>;
 # --voice=DIR: the voice files (parakeet-v3-q4i.bin, chatterbox-t3.bin, chatterbox-s3gen-mf.bin) go to /app0/models
@@ -39,7 +39,7 @@ MP_SOURCES = sorted([*(MP / "py").glob("*.c"), *(MP / "extmod").glob("*.c"), *(M
 MP_FLAGS = [f"-I{ROOT / 'chat' / 'py'}", f"-I{MP}", "-DNDEBUG", "-std=gnu99", "-fno-strict-aliasing",
             "-Wno-unused-function", "-Wno-unused-variable", "-Wno-unused-but-set-variable"]
 LIBS = ["-lc", "-lm", "-lkernel", "-lSceGnmDriver", "-lSceVideoOut", "-lScePad", "-lSceUserService", "-lSceSysmodule",
-        "-lSceImeDialog", "-lSceCommonDialog", "-lSceAudioIn", "-lSceAudioOut", "-lSceSystemService", "-lSceNet"]
+        "-lSceImeDialog", "-lSceCommonDialog", "-lSceAudioIn", "-lSceAudioOut", "-lSceSystemService", "-lSceNet", "-lSceHttp", "-lSceSsl"]
 
 
 def compile_all():

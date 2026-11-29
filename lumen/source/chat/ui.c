@@ -204,6 +204,28 @@ static const char* strings[N_STRINGS][N_LANGS] = {
     [S_PICK_SMARTS] = {"Inteligencia", "Smarts", "Inteligência", "Ум"},
     [S_PICK_FAST_DRAFT] = {"turbo MTP", "MTP turbo", "turbo MTP", "MTP-турбо"},
     [S_SWITCHING] = {"Reiniciando con %s…", "Restarting with %s…", "Reiniciando com %s…", "Перезапуск с %s…"},
+    [S_VOICE_LUMEN] = {"Voz: Lumen", "Voice: Lumen", "Voz: Lumen", "Голос: Lumen"},
+    [S_VOICE_AIRY] = {"Voz: Airy", "Voice: Airy", "Voz: Airy", "Голос: Airy"},
+    [S_CHATS] = {"Chats", "Chats", "Conversas", "Чаты"},
+    [S_CHATS_TITLE] = {"Tus chats", "Your chats", "Suas conversas", "Ваши чаты"},
+    [S_CHATS_NEW] = {"Nuevo chat", "New chat", "Nova conversa", "Новый чат"},
+    [S_CHATS_NEW_SUB] = {"Empezar de cero", "Start fresh", "Começar do zero", "Начать заново"},
+    [S_CHATS_OPEN] = {"Abrir", "Open", "Abrir", "Открыть"},
+    [S_CHATS_DELETE] = {"Borrar", "Delete", "Apagar", "Удалить"},
+    [S_CHATS_EMPTY] = {"Aún no hay chats con este modelo. Se guardan solos.", "No chats with this model yet. They save themselves as you go.",
+                       "Ainda não há conversas com este modelo. Elas se salvam sozinhas.", "С этой моделью пока нет чатов. Они сохраняются сами."},
+    [S_CHATS_MSGS] = {"%d mensajes", "%d messages", "%d mensagens", "сообщений: %d"},
+    [S_NEW_CHAT_TOAST] = {"Nuevo chat", "New chat", "Nova conversa", "Новый чат"},
+    [S_WEB] = {"Web", "Web", "Web", "Веб"},
+    [S_WEB_ON_TOAST] = {"Búsqueda web activada: cada pregunta se busca primero", "Web search on: each question is searched first",
+                        "Pesquisa na web ativada: cada pergunta é pesquisada antes", "Веб-поиск включён: сначала ищу каждый вопрос"},
+    [S_WEB_OFF_TOAST] = {"Búsqueda web desactivada: todo sin conexión", "Web search off: fully offline",
+                         "Pesquisa na web desativada: tudo offline", "Веб-поиск выключен: всё офлайн"},
+    [S_WEB_SEARCHING] = {"Buscando en la web…", "Searching the web…", "Pesquisando na web…", "Ищу в интернете…"},
+    [S_WEB_OFFLINE] = {"Sin conexión: respondo sin la web", "No connection: answering without the web",
+                       "Sem conexão: respondo sem a web", "Нет сети: отвечаю без интернета"},
+    [S_WEB_NONE] = {"La web no dio resultados", "The web gave no results", "A web não deu resultados", "Поиск ничего не нашёл"},
+    [S_WEB_SOURCES] = {"Fuentes:", "Sources:", "Fontes:", "Источники:"},
     [S_SWITCH_REOPEN] = {"Cierra y vuelve a abrir Lumen para cargar el modelo nuevo",
                          "Close and reopen Lumen to load the new model",
                          "Feche e abra o Lumen de novo para carregar o novo modelo",
@@ -537,6 +559,7 @@ static void orb(float cx, float cy, float r, double t, int active) {
         }
 }
 
+int ui_voice = -1;
 static double ui_t;   // seconds, for the animations of screens without a time of their own
 static int brand_mark(int x, int cy, int active);   // orb + "Lumen" (defined after the fonts)
 
@@ -1532,7 +1555,7 @@ static void layout_end(const Layout* L, int* x, int* y, int* h) {
 static int draw_btn(int btn, int x, int cy) {
     const int d = 34;
     float cx = x + d * 0.5f;
-    if (btn <= BTN_SQUARE || btn == BTN_UPDOWN) {
+    if (btn <= BTN_SQUARE || btn == BTN_UPDOWN || btn == BTN_RIGHT) {
         circle(cx, cy, d * 0.5f, 0, 0x2D1A52, 255);
         circle(cx, cy, d * 0.5f, 1.2f, 0x4F348A, 255);
         switch (btn) {
@@ -1547,6 +1570,11 @@ static int draw_btn(int btn, int x, int cy) {
             line(cx - 8.5f, cy + 6, cx, cy - 8, 2.8f, C_TRIANGLE, 255);
             break;
         case BTN_SQUARE: rrect_line((int)cx - 8, cy - 8, 16, 16, 2, 3, C_SQUARE, 255); break;
+        case BTN_RIGHT:   // the d-pad's right
+            line(cx - 7, cy, cx + 7, cy, 2.6f, 0xE4DCF5, 255);
+            line(cx + 2, cy - 5, cx + 7, cy, 2.6f, 0xE4DCF5, 255);
+            line(cx + 2, cy + 5, cx + 7, cy, 2.6f, 0xE4DCF5, 255);
+            break;
         default:   // up / down
             line(cx - 5, cy - 3, cx, cy - 8, 2.6f, 0xE4DCF5, 255);
             line(cx, cy - 8, cx + 5, cy - 3, 2.6f, 0xE4DCF5, 255);
@@ -1575,7 +1603,7 @@ static int draw_btn(int btn, int x, int cy) {
 }
 
 static int hint_width(const Hint* h) {
-    static const int glyph_w[] = {34, 34, 34, 34, 0, 0, 0, 0, 34, 0, 0, 54};
+    static const int glyph_w[] = {34, 34, 34, 34, 0, 0, 0, 0, 34, 0, 0, 54, 34};
     int g = glyph_w[h->btn];
     if (!g) {
         static const char* names[] = {[BTN_L1] = "L1", [BTN_R1] = "R1", [BTN_L2] = "L2", [BTN_R2] = "R2", [BTN_OPTIONS] = "OPTIONS",
@@ -1652,6 +1680,7 @@ static void draw_header(const ChatView* v) {
     }
     if (v->api)   // the API is on: where it listens (the dot pulses while it answers a request)
         x = chip(x, cy, v->api, 0xFFFFFF, v->api_busy ? C_ACCENT_HI : C_GREEN, v->api_busy ? pulse : 1.0f, -1) - 14;
+    if (v->web_on) x = chip(x, cy, tr(S_WEB), 0xFFFFFF, C_CYAN, 1.0f, -1) - 14;   // Lumen: web search on
     if (v->generating && v->tok_per_s > 0) {
         char s[48];
         snprintf(s, sizeof(s), "⚡ %.1f tok/s", v->tok_per_s);
@@ -1873,8 +1902,9 @@ void draw_chat(ChatView* v) {
     int n = 0;
     if (v->generating) h[n++] = (Hint){BTN_CIRCLE, S_STOP};
     else h[n++] = (Hint){BTN_CROSS, S_WRITE}, h[n++] = (Hint){BTN_SQUARE, S_TALK_HOLD};
-    h[n++] = (Hint){BTN_TRIANGLE, S_NEW_CHAT};
+    h[n++] = (Hint){BTN_TRIANGLE, S_CHATS};
     if (n_msgs) h[n++] = (Hint){BTN_UPDOWN, S_SCROLL};
+    if (!v->generating) h[n++] = (Hint){BTN_RIGHT, S_WEB};
     if (!v->generating) h[n++] = (Hint){BTN_L1, S_VOICE_MODE};
     if (v->can_run && !v->generating) h[n++] = (Hint){BTN_R1, S_PY_RUN};
     if (!v->generating) h[n++] = (Hint){BTN_TOUCH, S_MODELS};
@@ -1887,6 +1917,12 @@ void draw_chat(ChatView* v) {
         for (int i = 0; i < n; i++) total += hint_width(&h[i]) + 14;
         for (int i = 0; i < n && total > avail; i++)
             if (h[i].btn == BTN_UPDOWN) {
+                total -= hint_width(&h[i]) + 14;
+                memmove(&h[i], &h[i + 1], (n - i - 1) * sizeof(Hint));
+                n--;
+            }
+        for (int i = 0; i < n && total > avail; i++)   // (Lumen: the header shows whether web search is on)
+            if (h[i].btn == BTN_RIGHT) {
                 total -= hint_width(&h[i]) + 14;
                 memmove(&h[i], &h[i + 1], (n - i - 1) * sizeof(Hint));
                 n--;
@@ -2058,6 +2094,73 @@ void draw_switching(const char* name) {
     char s_[160];
     snprintf(s_, sizeof(s_), tr(S_SWITCHING), name);
     draw_center(&font, SCREEN_W / 2, 640, s_, C_TEXT_DIM);
+}
+
+// ---- Lumen: the saved chats ------------------------------------------------------------------------------------
+// A column of rows: "New chat" first, then each chat (its first question, the date and how many messages), the
+// highlighted row lifted with a gradient edge; the list scrolls to keep it in view.
+static void clip_text(const Font* f, const char* s, int max_w, char* out, int max) {
+    snprintf(out, max, "%s", s);
+    if (str_width(f, out) <= max_w) return;
+    int n = (int)strlen(out);
+    while (n > 0) {
+        n--;
+        while (n > 0 && ((unsigned char)out[n] & 0xC0) == 0x80) n--;
+        memcpy(out + n, "…", 4);
+        if (str_width(f, out) <= max_w) return;
+    }
+}
+
+void draw_chats(const ChatItem* items, int n, int sel, const char* model, double time) {
+    ui_t = time;
+    draw_background();
+    brand_mark(64, HEADER_H / 2, 0);
+    if (model) chip(SCREEN_W - 64, HEADER_H / 2, model, 0xFFFFFF, C_GREEN, 1.0f, -1);
+    int cx = SCREEN_W / 2, y = HEADER_H + 56;
+    draw_center(&font_big, cx, y, tr(S_CHATS_TITLE), 0xFFFFFF);
+    y += font_big.line + 34;
+    const int w = 1100, rh = 104, gap = 16, x = cx - w / 2;
+    int area = SCREEN_H - FOOTER_H - 40 - y, rows = area / (rh + gap);
+    if (rows < 1) rows = 1;
+    int total = n + 1, first = sel - rows + 2 > 0 ? sel - rows + 2 : 0;
+    if (first > total - rows) first = total - rows;
+    if (first < 0) first = 0;
+    for (int k = 0; k < rows && first + k < total; k++) {
+        int i = first + k, ry = y + k * (rh + gap), on = i == sel;
+        if (on) {
+            rrect(x - 8, ry - 8, w + 16, rh + 16, 30, C_VIOLET, 24);
+            int rad[4] = {24, 24, 24, 24};
+            rrect_grad(x - 2, ry - 2, w + 4, rh + 4, rad, C_VIOLET, C_CYAN, 255);
+            rrect(x, ry, w, rh, 22, 0x120F24, 255);
+        } else {
+            rrect(x, ry, w, rh, 22, C_SURFACE, 200);
+            rrect_line(x, ry, w, rh, 22, 1, C_LINE_HI, 255);
+        }
+        char line_[200];
+        if (i == 0) {   // a new chat: a plus in a circle
+            circle(x + 52, ry + rh / 2, 24, 0, on ? C_ACCENT : C_SURFACE_HI, 255);
+            line(x + 52 - 10, ry + rh / 2, x + 52 + 10, ry + rh / 2, 3, 0xFFFFFF, 255);
+            line(x + 52, ry + rh / 2 - 10, x + 52, ry + rh / 2 + 10, 3, 0xFFFFFF, 255);
+            draw_str(&font, x + 100, ry + 18, tr(S_CHATS_NEW), 0xFFFFFF);
+            draw_str(&font_small, x + 100, ry + 22 + font.line, tr(S_CHATS_NEW_SUB), C_TEXT_MUTED);
+            continue;
+        }
+        const ChatItem* it = &items[i - 1];
+        orb(x + 52, ry + rh / 2, 18, time + i * 1.3, on);
+        clip_text(&font, it->title, w - 140, line_, sizeof(line_));
+        draw_str(&font, x + 100, ry + 18, line_, on ? 0xFFFFFF : C_TEXT);
+        char meta[96], cnt[48];
+        snprintf(cnt, sizeof(cnt), tr(S_CHATS_MSGS), it->n_msgs);
+        snprintf(meta, sizeof(meta), "%s  ·  %s", it->when, cnt);
+        draw_str(&font_small, x + 100, ry + 22 + font.line, meta, C_TEXT_MUTED);
+    }
+    if (!n) draw_center(&font_small, cx, y + rh + gap + 30, tr(S_CHATS_EMPTY), C_TEXT_DIM);
+    Hint h[3];
+    int nh = 0;
+    h[nh++] = (Hint){BTN_CROSS, S_CHATS_OPEN};
+    if (sel > 0) h[nh++] = (Hint){BTN_SQUARE, S_CHATS_DELETE};
+    h[nh++] = (Hint){BTN_CIRCLE, S_PICK_BACK};
+    draw_footer(h, nh, NULL);
 }
 
 // ---- on-screen keyboard ----------------------------------------------------------------------------------------

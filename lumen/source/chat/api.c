@@ -263,14 +263,10 @@ static void* api_main(void* arg) {
 // time the API is turned on.
 static int api_setup(void) {
     if (ready) return 0;
-    int r = sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NET);
+    int net_up(void);   // download.c: the network library, once for the API and the model downloads
+    int r = net_up();
     if (r < 0) {
-        say("api: network module 0x%08X; the API stays off", r);
-        return -1;
-    }
-    r = sceNetInit();
-    if (r < 0) {
-        say("api: sceNetInit 0x%08X; the API stays off", r);
+        say("api: network 0x%08X; the API stays off", r);
         return -1;
     }
     scePthreadMutexInit(&api_mu, NULL, "garlic_api");

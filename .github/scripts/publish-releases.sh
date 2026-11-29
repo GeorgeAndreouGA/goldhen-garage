@@ -54,8 +54,9 @@ while IFS=$'\t' read -r tag name folder files summary extra; do
     continue
   fi
   # The files column can list several files, separated by spaces; the first is the PKG.
-  read -ra names <<< "$files"
-  pkg="${names[0]}"
+  # "-" means no files: the PKG is hosted elsewhere (the notes file says where).
+  if [[ "$files" == "-" ]]; then names=(); else read -ra names <<< "$files"; fi
+  pkg="${names[0]:-}"
   assets=()
   for f in "${names[@]}"; do
     if [[ ! -f "$folder/$f" ]]; then

@@ -93,12 +93,17 @@ static void weights_locate(char* path) {
         }
         if (f >= 0) close(f);
     }
-    snprintf(cand, sizeof(cand), "/app0/models/%s", base ? base + 1 : path);
-    int f = open(cand, O_RDONLY);
-    if (f >= 0 && strlen(cand) < 129) {
-        close(f);
-        strcpy(path, cand);
-    } else if (f >= 0) close(f);
+    // then the package, then the voice files the app downloaded (/data/lumen/voice)
+    static const char* roots[2] = {"/app0/models", "/data/lumen/voice"};
+    for (int i = 0; i < 2; i++) {
+        snprintf(cand, sizeof(cand), "%s/%s", roots[i], base ? base + 1 : path);
+        int f = open(cand, O_RDONLY);
+        if (f >= 0) close(f);
+        if (f >= 0 && strlen(cand) < 129) {
+            strcpy(path, cand);
+            break;
+        }
+    }
     say("weights: %s", path);
 }
 
@@ -417,6 +422,9 @@ int engine_init(Engine* e, const char* dir, ProgressFn progress, void* user) {
         for (uint32_t i = 0; i < e->n_layers; i++) n_full += e->full_mask >> i & 1;
         uint64_t all = gpu_alloc(e, n_full * 2 * kb);
         e->kv_split = n_full * (4096ull * e->n_kv * e->head_dim * 2 + 4096ull * e->n_kv * (e->head_dim + 4));
+        // Lumen: voice mode lends this block to S3Gen's weights (95 MiB). The 4B and 9B make it 96.5 MiB; the 0.8B
+        // and 2B (6 full layers, 2 kv heads) only 36 MiB, so it is made at least 100 MiB for them to speak too.
+        if (e->kv_split < (100ull << 20)) e->kv_split = 100ull << 20;
         e->kv_hi = e->kv_split ? gpu_alloc(e, e->kv_split) : 0;
         e->lend_ctx = e->max_seq;
         if (e->max_seq > 8192) {

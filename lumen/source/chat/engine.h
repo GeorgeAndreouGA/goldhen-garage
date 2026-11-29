@@ -89,6 +89,7 @@ typedef struct {
     uint16_t* pre;
     char pre_lang[16][4];
     int npre, pre_sel;
+    int pre_airy;               // Lumen: the block of the "Airy" voice (t3_prefix_airy.bin), -1 if missing
     double last_seconds;        // time of the last t3_generate
     // the sentence in progress (t3_start / t3_next)
     uint8_t seen[6563];
@@ -121,6 +122,7 @@ typedef struct {
     uint64_t size;
     S3Voice voice[8];           // [0] the built-in voice, then the languages that have their own (Russian)
     int nvoice;
+    int airy;                   // Lumen: the voice slot of "Airy" (s3g_voice_airy.bin), -1 if missing
     uint32_t np, nmel;          // the voice in use (s3g_voice): prompt speech tokens, prompt mel frames, speaker vector
     int32_t* ptok;
     float* pmel;
@@ -223,6 +225,7 @@ typedef struct {
     Asr asr;
     T3 t3;
     S3G s3;
+    int voice_style;            // Lumen: 0 = the built-in voice, 1 = "Airy" (if its files are there)
 } Engine;
 
 // Direct memory engine_init leaves to the system (MiB; main.c sets it before engine_init).
