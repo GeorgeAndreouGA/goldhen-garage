@@ -1,4 +1,6 @@
-# Releases of apps taken out of this repo. The "Publish releases" workflow deletes
-# each listed release, its files and its tag. One tag per line.
+# Releases and tags to delete: apps taken out of this repo, and old versions. The "Publish releases" workflow deletes
+# each listed release (with its files) and its tag. Ones already gone are skipped. One tag per line.
 netsave-v0.1.0
 platter-v1.00
+emberly-v2.3.1
+emberly-v2.3.1-r2
