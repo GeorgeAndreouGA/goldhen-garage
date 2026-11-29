@@ -7,7 +7,7 @@ GH_SDK    := $(GOLDHEN_SDK)
 BUILD     := build
 TARGET    := $(BUILD)/emberly_bgm.prx
 
-SOURCES   := source/main.c source/bgm_core.c source/bgm_player.c
+SOURCES   := source/main.c source/bgm_core.c source/bgm_player.c source/bgm_pull.c
 OBJS      := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES))
 
 CC        := clang
@@ -19,7 +19,7 @@ LDFLAGS   := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x -e _init --eh-frame
 
 all: $(TARGET)
 
-$(BUILD)/%.o: source/%.c source/bgm_core.h source/bgm_player.h
+$(BUILD)/%.o: source/%.c source/bgm_core.h source/bgm_player.h source/bgm_pull.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $<
 
@@ -33,7 +33,10 @@ test:
 	ffmpeg -loglevel error -y -f lavfi -i "sine=f=440:d=3:r=48000" -ac 2 -b:a 192k $(TEST_DIR)/a.mp3
 	ffmpeg -loglevel error -y -f lavfi -i "sine=f=660:d=2:r=44100" -ac 2 -b:a 192k $(TEST_DIR)/b.mp3
 	ffmpeg -loglevel error -y -f lavfi -i "sine=f=330:d=2:r=22050" -ac 1 -b:a 64k $(TEST_DIR)/c.mp3
-	cc -O1 -g -fsanitize=address,undefined -Wall -Isource source/bgm_core.c source/bgm_player.c test/bgm_test.c \
+	ffmpeg -loglevel error -y -f lavfi -i "sine=f=550:d=2:r=44100" -ac 2 -sample_fmt s32 -c:a flac $(TEST_DIR)/d.flac
+	ffmpeg -loglevel error -y -f lavfi -i "sine=f=770:d=2:r=96000" -ac 1 -c:a pcm_s16le $(TEST_DIR)/e.wav
+	ffmpeg -loglevel error -y -f lavfi -i "sine=f=440:d=2:r=48000" -af "pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0" -c:a flac $(TEST_DIR)/f.flac
+	cc -O1 -g -fsanitize=address,undefined -Wall -Isource source/bgm_core.c source/bgm_player.c source/bgm_pull.c test/bgm_test.c \
 	   -lpthread -o $(TEST_DIR)/bgm_test
 	$(TEST_DIR)/bgm_test $(TEST_DIR)
 
