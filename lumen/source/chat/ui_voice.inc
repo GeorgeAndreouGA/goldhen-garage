@@ -78,6 +78,8 @@ void draw_voice_mode(int state, const char* reply, float level, double time) {
         no_clip();
         if (l->height > view) fade_rows(top, top + 60, 0, 255);
     }
-    const Hint hh[] = {{BTN_SQUARE, S_TALK_HOLD}, {BTN_TRIANGLE, S_NEW_CHAT}, {BTN_CIRCLE, S_PY_EXIT}};
-    draw_footer(hh, 3, NULL);
+    Hint hh[4] = {{BTN_SQUARE, S_TALK_HOLD}, {BTN_TRIANGLE, S_NEW_CHAT}, {BTN_CIRCLE, S_PY_EXIT}};
+    int nh = 3;
+    if (ui_voice >= 0) hh[nh++] = (Hint){BTN_R1, ui_voice ? S_VOICE_AIRY : S_VOICE_LUMEN};   // R1 switches
+    draw_footer(hh, nh, NULL);
 }

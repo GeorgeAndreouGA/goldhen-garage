@@ -127,6 +127,19 @@ int t3_init(Engine* e, const char* dir) {
         }
     }
     free(pd);
+    // Lumen: the "Airy" voice, one more block after the languages' (used for every language)
+    t->pre_airy = -1;
+    snprintf(pp, sizeof(pp), "%s/t3_prefix_airy.bin", dir);
+    pd = read_file(pp, &psz);
+    if (pd && t->pre && psz >= 8 + 4 + 34 * 2048 && !memcmp(pd, "PT3P", 4)) {
+        uint16_t* more = realloc(t->pre, (size_t)(t->npre + 1) * 34 * 2048);
+        if (more) {
+            t->pre = more;
+            memcpy(t->pre + (size_t)t->npre * 34 * 1024, pd + 12, 34 * 2048);
+            t->pre_airy = t->npre;
+        }
+    }
+    free(pd);
     t->ready = 1;
     t3_tune(e, 1);
     return 0;
@@ -339,6 +352,10 @@ static void t3_tune(Engine* e, int verbose) {
 void t3_voice(Engine* e, const char* lang) {
     T3* t = &e->t3;
     t->pre_sel = 0;
+    if (e->voice_style == 1 && t->pre_airy >= 0) {
+        t->pre_sel = t->pre_airy;
+        return;
+    }
     for (int i = 1; i < t->npre; i++)
         if (!strncmp(t->pre_lang[i], lang, 2)) t->pre_sel = i;
 }

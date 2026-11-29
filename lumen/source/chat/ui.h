@@ -29,7 +29,10 @@ typedef enum {
     S_THINK_OFF_HINT, S_THINK_ON_HINT, S_THINK_ON_TOAST, S_THINK_OFF_TOAST, S_THOUGHT, S_THINK_CUT, S_THINK_CHIP,
     S_API_ON, S_API_OFF, S_API_FAILED, S_API_BUSY, S_API_DONE,
     S_MODELS, S_PICK_TITLE, S_PICK_SUB, S_PICK_START, S_PICK_BACK, S_PICK_AUTO, S_PICK_LOADED, S_PICK_PKG, S_PICK_DATA,
-    S_PICK_SPEED, S_PICK_SMARTS, S_PICK_FAST_DRAFT, S_SWITCHING, S_SWITCH_REOPEN, N_STRINGS
+    S_PICK_SPEED, S_PICK_SMARTS, S_PICK_FAST_DRAFT, S_SWITCHING, S_SWITCH_REOPEN,
+    S_VOICE_LUMEN, S_VOICE_AIRY, S_CHATS, S_CHATS_TITLE, S_CHATS_NEW, S_CHATS_NEW_SUB, S_CHATS_OPEN, S_CHATS_DELETE,
+    S_CHATS_EMPTY, S_CHATS_MSGS, S_NEW_CHAT_TOAST, S_WEB, S_WEB_ON_TOAST, S_WEB_OFF_TOAST, S_WEB_SEARCHING,
+    S_WEB_OFFLINE, S_WEB_NONE, S_WEB_SOURCES, N_STRINGS
 } StrId;
 const char* tr(StrId id);
 
@@ -79,6 +82,7 @@ typedef struct {
     // off); api_busy while the model is answering one of its requests
     const char* api;
     int api_busy;
+    int web_on;             // Lumen: web search on (a chip in the header)
 } ChatView;
 
 void draw_chat(ChatView* v);
@@ -95,7 +99,8 @@ void draw_error(const char* what);
 void draw_toast(const char* text, float alpha, int bottom);   // bottom 0 = above the footer
 
 // ---- footer hints ----
-enum { BTN_CROSS, BTN_CIRCLE, BTN_TRIANGLE, BTN_SQUARE, BTN_L1, BTN_R1, BTN_L2, BTN_R2, BTN_UPDOWN, BTN_OPTIONS, BTN_R3, BTN_TOUCH };
+enum { BTN_CROSS, BTN_CIRCLE, BTN_TRIANGLE, BTN_SQUARE, BTN_L1, BTN_R1, BTN_L2, BTN_R2, BTN_UPDOWN, BTN_OPTIONS, BTN_R3, BTN_TOUCH,
+       BTN_RIGHT };
 typedef struct {
     int btn;
     StrId label;
@@ -162,8 +167,19 @@ typedef struct {
 // sel: highlighted card; current: the loaded one (-1 = none yet); countdown: seconds left before the highlighted one
 // starts by itself (< 0 = none); from_chat: opened from the chat (Circle goes back)
 void draw_model_picker(const ModelCard* cards, int n, int sel, int current, float countdown, int from_chat, double time);
-void draw_switching(const char* name);   // "Restarting with <name>…"
+void draw_switching(const char* name);
+
+// Lumen: the saved chats of a model (main.c chats.inc). Row 0 is "New chat", then the chats, newest first.
+#define MAX_CHATS 100
+typedef struct {
+    long long id;        // the file name: the chat's start time (seconds since 1970)
+    char title[96];      // its first question
+    char when[32];       // "29 Nov 2026"
+    int n_msgs;
+} ChatItem;
+void draw_chats(const ChatItem* items, int n, int sel, const char* model, double time);   // "Restarting with <name>…"
 
 // ---- voice mode: talk to Garlic without the chat; only its words are shown ----
 enum { VM_IDLE, VM_LISTEN, VM_THINK, VM_SPEAK };
 void draw_voice_mode(int state, const char* reply, float level, double time);
+extern int ui_voice;   // voice mode footer: -1 = only one voice, 0 = the built-in one, 1 = "Airy"

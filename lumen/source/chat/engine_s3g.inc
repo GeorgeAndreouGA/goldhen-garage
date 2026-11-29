@@ -66,7 +66,8 @@ void s3g_voice(Engine* e, const char* lang) {
     if (!g->nvoice) return;
     const S3Voice* v = &g->voice[0];
     for (int i = 1; i < g->nvoice; i++)
-        if (!strncmp(g->voice[i].lang, lang, 2)) v = &g->voice[i];
+        if (i != g->airy && !strncmp(g->voice[i].lang, lang, 2)) v = &g->voice[i];
+    if (e->voice_style == 1 && g->airy > 0) v = &g->voice[g->airy];
     g->np = v->np, g->nmel = v->nmel, g->ptok = v->ptok, g->pmel = v->pmel, g->gain = v->gain;
     memcpy(g->spk, v->spk, sizeof(g->spk));
 }
@@ -119,6 +120,12 @@ int s3g_init(Engine* e, const char* dir) {
         if (s3_read_voice(path, v)) continue;
         snprintf(v->lang, sizeof(v->lang), "%s", langs[i]);
         g->nvoice++;
+    }
+    g->airy = -1;   // Lumen: the "Airy" voice
+    snprintf(path, sizeof(path), "%s/s3g_voice_airy.bin", dir);
+    if (g->nvoice < 8 && !s3_read_voice(path, &g->voice[g->nvoice])) {
+        snprintf(g->voice[g->nvoice].lang, sizeof(g->voice[0].lang), "~a");
+        g->airy = g->nvoice++;
     }
     s3g_voice(e, "");
     for (int i = 0; i < K3_N; i++)

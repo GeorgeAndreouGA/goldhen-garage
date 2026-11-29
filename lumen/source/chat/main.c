@@ -33,6 +33,14 @@
 #include "pyrun.h"
 #include "ui.h"
 #include "models.h"
+#define LUMEN_DIR "/data/lumen"
+static void save_text(const char* path, const char* text);   // (with the model picker)
+#include "web.h"
+#include <time.h>
+static void chat_new(void);
+static int web_on;   // Lumen: web search on (→)
+static int restore_ids(uint32_t* ids, int n, int max);   // chats.inc
+static void chat_save(void);
 #include <sys/stat.h>
 
 #define ASSETS "/app0/assets"
@@ -362,6 +370,7 @@ static void view_update(void) {
     view.think_len = think_len;
     view.api = api_chip[0] ? api_chip : NULL;
     view.api_busy = api_busy;
+    view.web_on = web_on;
     if (!generating) view.pos = pos + (hist_n - hist_done);   // (the answer still to read again counts)
 }
 
@@ -698,7 +707,31 @@ static void system_ahead(int tokens) {
     }
 }
 
+// Lumen: web search (→ turns it on / off). With it on, each question is searched first (web.c) and the results go
+// into the prompt above the question; the chat shows the question and a note with the sources.
+static char web_ctx[6144];   // the results for the turn being started ("" = none)
+static WebSources web_src;
+
+static void start_turn_raw(const char* user_text);
+
 static void start_turn(const char* user_text) {
+    web_ctx[0] = 0, web_src.n = 0;
+    if (web_on) {
+        static const char* wl[] = {"es", "en", "pt", "ru"};
+        toast(S_WEB_SEARCHING);
+        if (in_voice_mode) show_voice(VM_THINK);
+        else show_chat();
+        double t0 = now();
+        int r = web_search(user_text, wl[ui_lang >= 0 && ui_lang < 4 ? ui_lang : 1], web_ctx, sizeof(web_ctx), &web_src);
+        say("web: %d results in %.2f s", r, now() - t0);
+        if (r <= 0) web_ctx[0] = 0, toast(r < 0 ? S_WEB_OFFLINE : S_WEB_NONE);
+        else toast_until = 0;
+    }
+    start_turn_raw(user_text);
+    web_ctx[0] = 0;
+}
+
+static void start_turn_raw(const char* user_text) {
     static uint32_t ids[8192];   // (with what is left of a thought turn's answer, hist_ids)
     int n = 0, max = 8192, think = think_on && !in_voice_mode && eng.qwen35;
     think_t_ask = now();
@@ -706,6 +739,7 @@ static void start_turn(const char* user_text) {
     if (pos == 0) {
         engine_reset(&eng);   // a new conversation: clear the Gated DeltaNet states
         n = system_ids(ids, max);
+        n = restore_ids(ids, n, max);   // (an opened saved chat: its turns first)
     } else
     {
         for (int i = hist_done; i < hist_n; i++) ids[n++] = hist_ids[i];   // the thought turn's answer, still unread
@@ -723,6 +757,18 @@ static void start_turn(const char* user_text) {
     }
     ids[n++] = IM_START;
     n = encode_into(ids, n, max, "user\n");
+    if (web_ctx[0]) {
+        char head[160];
+        time_t tnow = time(NULL);
+        struct tm tmv;
+        char day[32] = "";
+        if (gmtime_r(&tnow, &tmv)) strftime(day, sizeof(day), "%Y-%m-%d", &tmv);
+        snprintf(head, sizeof(head), "Web search results (searched %s):\n", day);
+        n = encode_into(ids, n, max - 8, head);
+        n = encode_into(ids, n, max - 8, web_ctx);
+        n = encode_into(ids, n, max - 8, "\nUse these results where they help and cite them like [1]. If they don't "
+                                          "answer the question, say so and answer from what you know.\n\nQuestion: ");
+    }
     n = encode_into(ids, n, max - 8, user_text);
     ids[n++] = IM_END;
     n = encode_into(ids, n, max, "\n");
@@ -746,11 +792,19 @@ static void start_turn(const char* user_text) {
         need_close = 0;
         Msg* note = msg_new(MSG_NOTE);
         msg_append(note, tr(S_CONTEXT_FULL), strlen(tr(S_CONTEXT_FULL)));
-        start_turn(user_text);
+        start_turn_raw(user_text);
         return;
     }
     Msg* m = msg_new(MSG_USER);
     msg_append(m, user_text, strlen(user_text));
+    if (web_ctx[0] && web_src.n) {   // the sources, as a note above the answer
+        char line[900];
+        int k = snprintf(line, sizeof(line), "%s", tr(S_WEB_SOURCES));
+        for (int i = 0; i < web_src.n && k < (int)sizeof(line) - 80; i++)
+            k += snprintf(line + k, sizeof(line) - k, "%s[%d] %s", i ? "  ·  " : " ", i + 1, web_src.site[i]);
+        Msg* note = msg_new(MSG_NOTE);
+        msg_append(note, line, strlen(line));
+    }
     msg_new(MSG_AI);
     if (in_voice_mode) tts_new_reply();
     view.scroll = 0;
@@ -944,6 +998,7 @@ static void finish_turn(int ended_by_model) {
     }
 #endif
     if (think_turn) think_finish();
+    chat_save();   // Lumen: the chat is saved after every reply
 }
 
 // A token of the reply on screen (only complete UTF-8 characters) and, after a reasoning, in the history.
@@ -1698,11 +1753,17 @@ static void voice_mode(void) {
             if (generating) finish_turn(0);
             break;
         }
+        if ((pressed & ORBIS_PAD_BUTTON_R1) && ui_voice >= 0) {   // Lumen: the other voice, from the next sentence
+            eng.voice_style = !eng.voice_style;
+            ui_voice = eng.voice_style;
+            save_text(LUMEN_DIR "/voice.txt", eng.voice_style ? "airy" : "lumen");
+            toast(eng.voice_style ? S_VOICE_AIRY : S_VOICE_LUMEN);
+            say("voice: now %s", eng.voice_style ? "Airy" : "the built-in one");
+        }
         if (pressed & ORBIS_PAD_BUTTON_TRIANGLE) {
             tts_stop();
             if (generating) finish_turn(0);
-            msgs_clear();
-            pos = 0, need_close = 0, view.scroll = 0;
+            chat_new();
             tts.msg = -1;
         }
         if (pressed & (ORBIS_PAD_BUTTON_SQUARE | ORBIS_PAD_BUTTON_L2)) {   // talking (□ or L2 held) interrupts Garlic
@@ -1963,6 +2024,8 @@ static void switch_model(void) {
     toast(S_SWITCH_REOPEN);
 }
 
+#include "chats.inc"
+
 int main(void) {
     if (rename(LOG_FILE, LOG_PREV)) unlink(LOG_FILE);   // the last log of this app is kept, as LOG_PREV
     say("starting");
@@ -2020,11 +2083,25 @@ int main(void) {
 #endif
     kv_split_test();
     tts_boot();
+    if (tts_ready && eng.t3.pre_airy >= 0 && eng.s3.airy > 0) {   // Lumen: the voice picked last time
+        size_t vn = 0;
+        char* vt = (char*)read_all(LUMEN_DIR "/voice.txt", &vn);
+        eng.voice_style = vt && vn >= 4 && !strncmp(vt, "airy", 4);
+        free(vt);
+        ui_voice = eng.voice_style;
+        say("voice: two voices, %s in use", eng.voice_style ? "Airy" : "the built-in one");
+    }
     size_t flex1 = 0;
     ((int32_t(*)(size_t*))sceKernelAvailableFlexibleMemorySize)(&flex1);
     say("voice %s; system RAM free: %u MiB", tts_ready ? "ready" : "not available", (unsigned)(flex1 >> 20));
     view.temperature = 0.7f;
     think_config();
+    {   // Lumen: web search as it was left
+        size_t wn = 0;
+        char* wt = (char*)read_all(LUMEN_DIR "/web.txt", &wn);
+        web_on = wt && wn && wt[0] == '1';
+        free(wt);
+    }
     api_set_model(MODEL_NAME);
     api_config();   // the OpenAI-compatible API (api.h), if it was left on; its jobs run in the loop below
 
@@ -2060,11 +2137,13 @@ int main(void) {
         } else if (pressed & ORBIS_PAD_BUTTON_SQUARE) {
             push_to_talk();
             prev = read_buttons();
-        } else if (pressed & ORBIS_PAD_BUTTON_TRIANGLE) {
-            msgs_clear();
-            pos = 0;
-            need_close = 0;
-            view.scroll = 0;
+        } else if (pressed & ORBIS_PAD_BUTTON_TRIANGLE) {   // Lumen: the saved chats (and a new one)
+            chats_screen();
+            prev = read_buttons();
+        } else if ((pressed & ORBIS_PAD_BUTTON_RIGHT) && !(buttons & (ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN))) {
+            web_on = !web_on;   // Lumen: web search on / off
+            save_text(LUMEN_DIR "/web.txt", web_on ? "1" : "0");
+            toast(web_on ? S_WEB_ON_TOAST : S_WEB_OFF_TOAST);
         }
         else if (pressed & ORBIS_PAD_BUTTON_R3) think_toggle();
         else if (pressed & ORBIS_PAD_BUTTON_TOUCH_PAD) {
