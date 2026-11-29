@@ -25,7 +25,7 @@
 attr_public const char* g_pluginName = "emberly_bgm";
 attr_public const char* g_pluginDesc = "Emberly's music in your games (hold L3 + R3)";
 attr_public const char* g_pluginAuth = "Emberly";
-attr_public uint32_t g_pluginVersion = 0x00000103;  // 1.03
+attr_public uint32_t g_pluginVersion = 0x00000104;  // 1.04
 
 #define QUEUE_PATH "/data/Emberly/game-music.txt"
 #define STATE_PATH "/data/Emberly/game-music-state.txt"
@@ -74,7 +74,6 @@ static int (*p_sceHttpsLoadCert)(int, int, const void**, const void*, const void
 static int (*p_sceHttpSetConnectTimeOut)(int, unsigned int);
 static int (*p_sceHttpSetRecvTimeOut)(int, unsigned int);
 static int (*p_sceHttpAddRequestHeader)(int, const char*, const char*, unsigned int);
-static int (*p_sceAudioOutInit)(void);
 static int (*p_sceAudioOutOpen)(int, int, int, unsigned int, unsigned int, unsigned int);
 static int (*p_sceAudioOutOutput)(int, const void*);
 static int (*p_sceAudioOutClose)(int);
@@ -85,21 +84,82 @@ int (*scePadReadState)(int, void*);
 HOOK_INIT(scePadRead);
 HOOK_INIT(scePadReadState);
 
-static int find(const char* module, const char* name, void* destination) {
+// The modules already looked up: one load each.
+typedef struct {
+    char path[96];
+    int handle;
+} loaded_module;
+static loaded_module modules[8];
+
+// A system module by its started handle. sceKernelLoadStartModule hands back the game's own copy when the game has
+// it, and loads *and starts* it when not: sys_dynlib_load_prx alone leaves a module the game never loaded
+// unstarted, and an unstarted libSceSsl refuses everything (1.03: sceSslInit 0x8095F001, "before init").
+static int module_handle(const char* path) {
+    for (size_t i = 0; i < sizeof(modules) / sizeof(modules[0]); ++i) {
+        if (modules[i].path[0] != 0 && strcmp(modules[i].path, path) == 0) {
+            return modules[i].handle;
+        }
+    }
+    int handle = (int)sceKernelLoadStartModule(path, 0, NULL, 0, NULL, NULL);
+    if (handle < 0) {
+        bgm_log("start %s: %x", path, handle);
+        int loaded = 0;
+        if (sys_dynlib_load_prx(path, &loaded) < 0 && loaded == 0) {
+            return -1;
+        }
+        handle = loaded;
+    }
+    for (size_t i = 0; i < sizeof(modules) / sizeof(modules[0]); ++i) {
+        if (modules[i].path[0] == 0) {
+            snprintf(modules[i].path, sizeof(modules[i].path), "%s", path);
+            modules[i].handle = handle;
+            break;
+        }
+    }
+    return handle;
+}
+
+static void sandbox_path(char* out, size_t size, const char* module) {
+    if (strchr(module, '/') == NULL) {  // a system module: from the game's sandbox, as GoldHEN's plugins do
+        snprintf(out, size, "/%s/common/lib/%s", sceKernelGetFsSandboxRandomWord(), module);
+    } else {
+        snprintf(out, size, "%s", module);
+    }
+}
+
+// For the controller hooks in plugin_load, while the game is still loading: only a lookup in what the game's
+// loader has already mapped (libScePad is one of the game's own imports), nothing started.
+static int find_loaded(const char* module, const char* name, void* destination) {
     int handle = 0;
     char path[256];
-    if (strchr(module, '/') == NULL) {  // a system module: from the game's sandbox, as GoldHEN's plugins do
-        snprintf(path, sizeof(path), "/%s/common/lib/%s", sceKernelGetFsSandboxRandomWord(), module);
-        module = path;
-    }
-    if (sys_dynlib_load_prx(module, &handle) < 0 && handle == 0) {
-        bgm_log("cannot load %s", module);
+    sandbox_path(path, sizeof(path), module);
+    if (sys_dynlib_load_prx(path, &handle) < 0 && handle == 0) {
+        bgm_log("cannot load %s", path);
         return -1;
     }
     *(void**)destination = NULL;
     sys_dynlib_dlsym(handle, name, destination);
     if (*(void**)destination == NULL) {
-        bgm_log("%s has no %s", module, name);
+        bgm_log("%s has no %s", path, name);
+        return -1;
+    }
+    return 0;
+}
+
+static int find(const char* module, const char* name, void* destination) {
+    char path[256];
+    sandbox_path(path, sizeof(path), module);
+    const int handle = module_handle(path);
+    if (handle < 0) {
+        bgm_log("cannot load %s", path);
+        return -1;
+    }
+    *(void**)destination = NULL;
+    if (sceKernelDlsym(handle, name, (void**)destination) < 0 || *(void**)destination == NULL) {
+        sys_dynlib_dlsym(handle, name, destination);
+    }
+    if (*(void**)destination == NULL) {
+        bgm_log("%s has no %s", path, name);
         return -1;
     }
     return 0;
@@ -124,7 +184,6 @@ static int find_all(void) {
     bad |= find("libSceHttp.sprx", "sceHttpSetConnectTimeOut", &p_sceHttpSetConnectTimeOut);
     bad |= find("libSceHttp.sprx", "sceHttpSetRecvTimeOut", &p_sceHttpSetRecvTimeOut);
     bad |= find("libSceHttp.sprx", "sceHttpAddRequestHeader", &p_sceHttpAddRequestHeader);
-    bad |= find("libSceAudioOut.sprx", "sceAudioOutInit", &p_sceAudioOutInit);
     bad |= find("libSceAudioOut.sprx", "sceAudioOutOpen", &p_sceAudioOutOpen);
     bad |= find("libSceAudioOut.sprx", "sceAudioOutOutput", &p_sceAudioOutOutput);
     bad |= find("libSceAudioOut.sprx", "sceAudioOutClose", &p_sceAudioOutClose);
@@ -188,23 +247,45 @@ static void load_trust(void) {
     free(text);
 }
 
+static int net_pool = -1;
+static int ssl_ctx = -1;
+static uint64_t http_failed_at = 0;  // after a failure: one more try a minute, never a loop
+static uint64_t c_now(void);
+
+// The game's own network stays untouched: a pool and an SSL context of the plugin's own, made once.
 static int http_ready(void) {
     if (http_ctx >= 0) {
         return 0;
     }
-    p_sceNetInit();  // already done by most games: harmless
-    const int pool = p_sceNetPoolCreate("EmberlyNet", 64 * 1024, 0);
-    const int ssl = p_sceSslInit(256 * 1024);
-    if (pool < 0 || ssl < 0) {
-        bgm_log("net pool %x, ssl %x", pool, ssl);
+    const uint64_t now = c_now();
+    if (http_failed_at != 0 && now - http_failed_at < 60 * 1000) {
         return -1;
     }
-    http_ctx = p_sceHttpInit(pool, ssl, 256 * 1024);
+    if (net_pool < 0) {
+        net_pool = p_sceNetPoolCreate("EmberlyNet", 64 * 1024, 0);
+        if (net_pool < 0) {
+            p_sceNetInit();  // only when the game has not: games without a network
+            net_pool = p_sceNetPoolCreate("EmberlyNet", 64 * 1024, 0);
+        }
+    }
+    if (net_pool >= 0 && ssl_ctx < 0) {
+        ssl_ctx = p_sceSslInit(256 * 1024);
+    }
+    if (net_pool < 0 || ssl_ctx < 0) {
+        bgm_log("net pool %x, ssl %x", net_pool, ssl_ctx);
+        if (net_pool < 0) net_pool = -1;
+        if (ssl_ctx < 0) ssl_ctx = -1;
+        http_failed_at = now;
+        return -1;
+    }
+    http_ctx = p_sceHttpInit(net_pool, ssl_ctx, 256 * 1024);
     if (http_ctx < 0) {
         bgm_log("http init %x", http_ctx);
         http_ctx = -1;
+        http_failed_at = now;
         return -1;
     }
+    bgm_log("network ready");
     load_trust();
     return 0;
 }
@@ -272,12 +353,10 @@ static void c_close(void* stream) { http_free((http_stream*)stream); }
 // ---- audio ----
 
 static int c_audio_open(void) {
-    p_sceAudioOutInit();  // the game's already did: harmless
-    // the background-music port first (the system lowers it under the game's sounds), else a main one
-    int port = p_sceAudioOutOpen(0xFF, 1 /* BGM */, 0, 256, BGM_RATE, 1 /* S16 stereo */);
-    if (port < 0) {
-        port = p_sceAudioOutOpen(0xFF, 0 /* MAIN */, 0, 256, BGM_RATE, 1);
-    }
+    // A main port of the plugin's own. Never the background-music port: there is one, and a game that wants it for
+    // its own music cannot start without it (1.03 took it, and a game stuck on its loading screen). Never
+    // sceAudioOutInit either: that is the game's to call, and a second call from it would then fail.
+    int port = p_sceAudioOutOpen(0xFF, 0 /* MAIN */, 0, 256, BGM_RATE, 1 /* S16 stereo */);
     if (port < 0) {
         bgm_log("no audio port: %x", port);
     }
@@ -493,10 +572,10 @@ int32_t attr_public plugin_load(int32_t argc, const char* argv[]) {
     if (sys_sdk_proc_info(&info) != 0 || !is_game(info.titleid)) {
         return 0;
     }
-    bgm_log("v1.03 in %s (%s)", info.titleid, info.name);
+    bgm_log("v1.04 in %s (%s)", info.titleid, info.name);
     // the controller the way GoldHEN's own gamepad plugin does it: the module from the sandbox, hooked now
-    if (find("libScePad.sprx", "scePadRead", &scePadRead) == 0 &&
-        find("libScePad.sprx", "scePadReadState", &scePadReadState) == 0) {
+    if (find_loaded("libScePad.sprx", "scePadRead", &scePadRead) == 0 &&
+        find_loaded("libScePad.sprx", "scePadReadState", &scePadReadState) == 0) {
         HOOK32(scePadRead);
         HOOK32(scePadReadState);
         hooked = 1;

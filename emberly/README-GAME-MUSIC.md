@@ -47,7 +47,8 @@ notification, and each new track shows its title.
   subdomain, subpath or port Emberly uses.
 - At launch the plugin only hooks the controller. It waits 8 seconds, on a thread of its own, before it loads the
   network, HTTPS and audio libraries, so the game starts as it always does. It then plays on if the music was playing when you left Emberly; otherwise press L3 + R3.
-- It plays on the console's background-music audio port (or a main one if the game has taken that).
+- It plays on a main audio port of its own, opened only once there is music. It never takes the background-music
+  port, which a game may need for its own music.
 - Where it stopped goes to `/data/Emberly/game-music-state.txt`, so the next game goes on from there. When you play
   something new in Emberly, that wins.
 - It runs only in games (title IDs such as CUSA and PLAS). In Emberly and every other app it does nothing.
@@ -55,7 +56,11 @@ notification, and each new track shows its title.
 - Plugin 1.03 (Emberly 2.4.1-r4) fixes the crash at launch in 1.00 to 1.02. GoldHEN calls a plugin with a stack
   that isn't 16-byte aligned, and the compiler's aligned SSE stores then faulted (SIGBUS, shown in the klog). The
   plugin is now built with `-mstackrealign`.
-- Until a game is confirmed to work with 1.02, add the plugin under one game's title ID rather than `[default]`.
+- Plugin 1.04 (Emberly 2.4.1-r5) fixes "the title can't be loaded" and the game stuck on its loading screen in
+  1.03. It now starts the system libraries it needs (an unstarted SSL library refused HTTPS), sets up its own
+  network and SSL once instead of retrying, never initializes the game's audio, and no longer holds the
+  background-music port.
+- Until a game is confirmed to work with 1.04, add the plugin under one game's title ID rather than `[default]`.
 
 ### Security
 

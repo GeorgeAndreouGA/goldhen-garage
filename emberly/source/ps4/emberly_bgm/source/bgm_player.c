@@ -479,6 +479,10 @@ static void audio_main(void* arg) {
             continue;
         }
         if (port < 0) {
+            if (bgm_ring_used(&p->ring) < GRAIN) {
+                p->pf->sleep_ms(10);  // no port held for silence: only once there is music to play
+                continue;
+            }
             port = p->pf->audio_open();
             if (port < 0) {
                 p->pf->sleep_ms(1000);
