@@ -33,9 +33,7 @@ typedef enum {
     S_VOICE_LUMEN, S_VOICE_AIRY, S_CHATS, S_CHATS_TITLE, S_CHATS_NEW, S_CHATS_NEW_SUB, S_CHATS_OPEN, S_CHATS_DELETE,
     S_CHATS_EMPTY, S_CHATS_MSGS, S_NEW_CHAT_TOAST, S_WEB, S_WEB_ON_TOAST, S_WEB_OFF_TOAST, S_WEB_SEARCHING,
     S_WEB_OFFLINE, S_WEB_NONE, S_WEB_SOURCES, S_WEB_AUTO, S_WEB_AUTO_TOAST,
-    S_PICK_ADDON, S_PICK_REMOVE, S_PICK_GET, S_REMOVE_ASK, S_REMOVED, S_REMOVE_PKG, S_REMOVE_LOADED, S_REMOVE_FAIL,
-    S_STORE_TITLE, S_STORE_SUB, S_STORE_GET, S_STORE_STOP, S_STORE_INSTALLED, S_STORE_QUEUED, S_STORE_DIRECT,
-    S_STORE_FAILED, S_STORE_STARTED, S_STORE_GPU, N_STRINGS
+N_STRINGS
 } StrId;
 const char* tr(StrId id);
 
@@ -164,7 +162,7 @@ typedef struct {
     double gb;            // size of its files on the disk
     int params_m;         // parameters, millions (0 = unknown)
     int spec;             // has the MTP head (faster replies)
-    int in_pkg;           // 1 inside the package, 2 an add-on (Lumen 1.20), 0 in /data
+    int in_pkg;           // inside the package (else in /data)
     char tmpl[12];        // Lumen 1.20: chat format (model.json "template": chatml, llama3, gemma, deepseek)
     char family[12];      // "qwen3.5", "llama", "qwen3", "gemma"
     int think;            // it can reason first
@@ -173,12 +171,7 @@ typedef struct {
 // sel: highlighted card; current: the loaded one (-1 = none yet); countdown: seconds left before the highlighted one
 // starts by itself (< 0 = none); from_chat: opened from the chat (Circle goes back)
 void draw_model_picker(const ModelCard* cards, int n, int sel, int current, float countdown, int from_chat, double time);
-extern const char* picker_banner;   // Lumen 1.20: "press again to remove" and such (NULL = none)
 void draw_switching(const char* name);
-// Lumen 1.20: the models to get (addons.h StoreItem); banner: a line over the footer (or NULL)
-struct StoreItemS;
-void draw_model_store(const void* items, int n, int sel, const char* banner, double time);
-void draw_banner(const char* text);   // a line over the footer, on any screen
 
 // Lumen: the saved chats of a model (main.c chats.inc). Row 0 is "New chat", then the chats, newest first.
 #define MAX_CHATS 100

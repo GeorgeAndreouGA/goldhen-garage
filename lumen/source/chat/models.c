@@ -3,7 +3,6 @@
 // "spec": true}. Folders are looked for in the package (/app0/models/<id>) and in /data/lumen/models/<id> (copied
 // over FTP); a folder in /data with the same id as one in the package wins.
 #include "models.h"
-#include "addons.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -89,13 +88,6 @@ static int scan_dir(const char* root, int in_pkg, ModelCard* cards, int n, int m
 
 int models_scan(ModelCard* cards, int max) {
     int n = scan_dir("/app0/models", 1, cards, 0, max);
-    char roots[STORE_MAX][32];   // Lumen 1.20: installed add-ons (models/<id> inside each)
-    int nr = addons_mount(roots, STORE_MAX);
-    for (int i = 0; i < nr; i++) {
-        char p[48];
-        snprintf(p, sizeof(p), "%s/models", roots[i]);
-        n = scan_dir(p, 2, cards, n, max);
-    }
     n = scan_dir("/data/lumen/models", 0, cards, n, max);
     for (int i = 1; i < n; i++)   // by size, smallest first
         for (int k = i; k > 0 && cards[k].gb < cards[k - 1].gb; k--) {

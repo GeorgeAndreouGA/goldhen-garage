@@ -33,7 +33,6 @@
 #include "pyrun.h"
 #include "ui.h"
 #include "models.h"
-#include "addons.h"
 #define LUMEN_DIR "/data/lumen"
 static void save_text(const char* path, const char* text);   // (with the model picker)
 #include "web.h"
@@ -2106,89 +2105,20 @@ static int card_from_file(const char* path) {
     return -1;
 }
 
-// Lumen 1.20: the models to get (addons.c). Up / down picks one, Cross gets it, Square stops a download the app
-// is doing itself, Circle goes back to the picker.
-static char banner_text[160];
-static double banner_until;
-
-static void set_banner(const char* fmt, const char* arg) {
-    snprintf(banner_text, sizeof(banner_text), fmt, arg ? arg : "");
-    banner_until = now() + 3.5;
-}
-
-static const char* banner_now(void) { return now() < banner_until ? banner_text : NULL; }
-
-static void rescan_cards(void) {
-    char id[48] = "";
-    if (cur_card >= 0) snprintf(id, sizeof(id), "%s", cards[cur_card].id);
-    n_cards = models_scan(cards, MAX_MODELS);
-    cur_card = -1;
-    for (int i = 0; i < n_cards && id[0]; i++)
-        if (!strcmp(cards[i].id, id)) cur_card = i;
-}
-
-static void model_store(void) {
-    int sel = 0;
-    double last_scan = now();
-    uint32_t prev = read_buttons();
-    for (;;) {
-        store_poll(cards, n_cards);
-        int busy = 0;
-        for (int i = 0; i < store_n; i++) busy |= store[i].state == ST_DOWNLOADING || store[i].state == ST_QUEUED;
-        if (busy && now() - last_scan > 4.0) rescan_cards(), last_scan = now();   // (an add-on installed itself)
-        uint32_t b = read_buttons(), pr = b & ~prev;
-        prev = b;
-        if ((pr & ORBIS_PAD_BUTTON_UP) && sel > 0) sel--;
-        if ((pr & ORBIS_PAD_BUTTON_DOWN) && sel < store_n - 1) sel++;
-        if ((pr & ORBIS_PAD_BUTTON_CROSS) && sel < store_n && (store[sel].state == ST_GET || store[sel].state == ST_FAILED)) {
-            if (store_get(sel) == 0) set_banner(tr(S_STORE_STARTED), store[sel].name);
-            else set_banner("%s", tr(S_STORE_FAILED));
-        }
-        if ((pr & ORBIS_PAD_BUTTON_SQUARE) && sel < store_n) store_cancel(sel);
-        if (pr & (ORBIS_PAD_BUTTON_CIRCLE | ORBIS_PAD_BUTTON_TRIANGLE)) break;
-        draw_model_store(store, store_n, sel, banner_now(), now());
-        present();
-    }
-    rescan_cards();
-}
-
 static int pick_model(int from_chat) {
-    int sel = from_chat && cur_card >= 0 ? cur_card : pick_default, touched = from_chat, ask = -1;
+    int sel = from_chat && cur_card >= 0 ? cur_card : pick_default, touched = from_chat;
     double t0 = now();
     uint32_t prev = read_buttons();
     for (;;) {
         uint32_t b = read_buttons(), pr = b & ~prev;
         prev = b;
         if (pr) touched = 1;
-        if (pr & ~ORBIS_PAD_BUTTON_SQUARE) ask = -1;
         if ((pr & ORBIS_PAD_BUTTON_LEFT) && sel > 0) sel--;
         if ((pr & ORBIS_PAD_BUTTON_RIGHT) && sel < n_cards - 1) sel++;
-        if ((pr & ORBIS_PAD_BUTTON_CROSS) && n_cards) return sel;
-        if (pr & ORBIS_PAD_BUTTON_TRIANGLE) {
-            model_store();
-            if (sel >= n_cards) sel = n_cards ? n_cards - 1 : 0;
-            prev = read_buttons();
-            continue;
-        }
-        if ((pr & ORBIS_PAD_BUTTON_SQUARE) && sel < n_cards) {   // remove: press twice
-            if (cards[sel].in_pkg == 1) set_banner("%s", tr(S_REMOVE_PKG));
-            else if (sel == cur_card) set_banner("%s", tr(S_REMOVE_LOADED));
-            else if (ask != sel) ask = sel, set_banner(tr(S_REMOVE_ASK), cards[sel].name);
-            else {
-                char name[48];
-                snprintf(name, sizeof(name), "%s", cards[sel].name);
-                int r = model_remove(&cards[sel]);
-                ask = -1;
-                rescan_cards();
-                if (sel >= n_cards) sel = n_cards ? n_cards - 1 : 0;
-                if (r == 0) set_banner(tr(S_REMOVED), name);
-                else set_banner("%s", tr(S_REMOVE_FAIL));
-            }
-        }
+        if (pr & ORBIS_PAD_BUTTON_CROSS) return sel;
         if (from_chat && (pr & (ORBIS_PAD_BUTTON_CIRCLE | ORBIS_PAD_BUTTON_TOUCH_PAD))) return -1;
         float cd = touched ? -1.0f : (float)(6.0 - (now() - t0));
-        if (!touched && cd <= 0 && n_cards) return sel;
-        picker_banner = banner_now();
+        if (!touched && cd <= 0) return sel;
         draw_model_picker(cards, n_cards, sel, from_chat ? cur_card : -1, cd, from_chat, now());
         present();
     }
@@ -2198,11 +2128,7 @@ static void choose_model_at_start(void) {
     n_cards = models_scan(cards, MAX_MODELS);
     for (int i = 0; i < n_cards; i++)
         say("model %d: %s (%s), %.2f GB, %s", i, cards[i].name, cards[i].dir, cards[i].gb, cards[i].spec ? "MTP" : "no MTP");
-    addons_user = user_id;
-    if (!n_cards) {   // Lumen 1.20: no model yet, so the models to get
-        store_load();
-        while (!n_cards) model_store();
-    }
+    if (!n_cards) show_error("No model found. Copy a model folder to /data/lumen/models/<name>/ or install the full package.");
     int pick = card_from_file(SWITCH_TO);
     unlink(SWITCH_TO);
     if (pick < 0) {
