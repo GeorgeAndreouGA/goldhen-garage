@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -35,5 +36,12 @@ std::string gameMusicCaText(const std::string& baseUrl, const std::vector<std::s
 // The file's text: the tracks in play order from the current one (all of them, wrapped, when the queue repeats).
 // USB files are left out (the plugin plays from the server). An empty queue: no tracks, nothing plays.
 std::string gameMusicText(const jellyfin::Session& session, const Queue& queue, const GameMusicSnapshot& snapshot);
+
+// The item ids of the file's tracks, in order, each once.
+std::vector<std::string> gameMusicTrackIds(const std::string& text);
+
+// The file's text with each track's MediaSourceId (by item id) in its address: Emby converts a track only when
+// told which of its files (1.05's log: "Value cannot be null (Parameter 'mediaSource')").
+std::string gameMusicWithSources(const std::string& text, const std::map<std::string, std::string>& sources);
 
 }  // namespace playfin::player

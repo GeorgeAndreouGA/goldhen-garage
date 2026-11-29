@@ -8,6 +8,7 @@
 
 #include <sys/stat.h>
 
+#include <map>
 #include <mutex>
 
 #include "app/shell/engine_options.hpp"
@@ -379,7 +380,8 @@ void MusicPlayer::handOff() {
     if (client && caPath && client->session().baseUrl.rfind("https://", 0) == 0 && now.track != nullptr) {
         caClient = client;
     }
-    std::function<void()> write = [file = *path, text, stamp, caClient, caFile = caPath.value_or("")] {
+    std::function<void()> write = [file = *path, text, stamp, caClient, sourceClient = client,
+                                   caFile = caPath.value_or("")] {
         if (caClient) {
             const std::string baseUrl = caClient->session().baseUrl;
             std::string current;
@@ -397,6 +399,50 @@ void MusicPlayer::handOff() {
                 }
             }
         }
+        // each track's media source: asked once per track (a few at a time), kept for the next hand-offs
+        std::string out = text;
+        if (sourceClient) {
+            static std::mutex sourcesLock;
+            static std::map<std::string, std::string> sources;
+            const std::vector<std::string> ids = player::gameMusicTrackIds(text);
+            std::vector<std::string> missing;
+            {
+                const std::lock_guard<std::mutex> guard(sourcesLock);
+                for (const std::string& id : ids) {
+                    if (sources.find(id) == sources.end()) {
+                        missing.push_back(id);
+                    }
+                }
+            }
+            for (std::size_t i = 0; i < missing.size(); i += 50) {
+                const std::vector<std::string> chunk(missing.begin() + static_cast<std::ptrdiff_t>(i),
+                                                     missing.begin() +
+                                                         static_cast<std::ptrdiff_t>(std::min(missing.size(), i + 50)));
+                const auto found = sourceClient->mediaSourceIds(chunk);
+                if (!found.ok()) {
+                    PF_LOG_WARN("game music: no media sources: %s", found.error().message.c_str());
+                    break;
+                }
+                const std::lock_guard<std::mutex> guard(sourcesLock);
+                if (sources.size() > 20000) {
+                    sources.clear();
+                }
+                for (const auto& [item, source] : found.value()) {
+                    sources[item] = source;
+                }
+            }
+            std::map<std::string, std::string> known;
+            {
+                const std::lock_guard<std::mutex> guard(sourcesLock);
+                for (const std::string& id : ids) {
+                    const auto at = sources.find(id);
+                    if (at != sources.end()) {
+                        known.emplace(id, at->second);
+                    }
+                }
+            }
+            out = player::gameMusicWithSources(text, known);
+        }
         static std::mutex lock;
         static std::uint64_t written = 0;
         const std::lock_guard<std::mutex> guard(lock);
@@ -404,7 +450,7 @@ void MusicPlayer::handOff() {
             return;  // a newer one went first
         }
         written = stamp;
-        if (core::writeFileAtomic(file, text)) {
+        if (core::writeFileAtomic(file, out)) {
             ::chmod(file.c_str(), 0644);  // the plugin reads it from inside a game
         }
     };

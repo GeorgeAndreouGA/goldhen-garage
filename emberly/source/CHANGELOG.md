@@ -1,5 +1,10 @@
 # Changelog
 
+## Emberly 2.4.2 (2026-11-29)
+
+- Music in games: Emberly now tells the server which file of each song the game music plugin plays (Emby
+  refused it otherwise: "Value cannot be null (Parameter 'mediaSource')"). Plugin 1.06 plays MP3, FLAC and WAV.
+
 ## 2.3.1 (2026-11-20)
 
 - Added HDMI-CEC support: you can now use your TV's remote in Playfin without even touching the controller, if

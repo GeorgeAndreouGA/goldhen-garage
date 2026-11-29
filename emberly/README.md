@@ -23,6 +23,11 @@ In this folder: `IV0001-EMBR00001_00-EMBERLYPS4000000.pkg` is the app, `emberly_
 
 The main files (in `source/`) are `src/jellyfin/client.{hpp,cpp}`, `src/jellyfin/models.*`, `src/jellyfin/store.*`, `src/player/session.cpp` and `src/app/shell/session.cpp`. The tests are in `tests/unit/emby_client_test.cpp`.
 
+## New in 2.4.2
+
+- Music in games now works with Emby: Emberly tells the server which file of each song to play (Emby refused the
+  plugin before). The plugin (1.06) plays MP3, FLAC and WAV. Update both the PKG and `emberly_bgm.prx`.
+
 ## New in 2.4.1
 
 - **Music sort and filters.** Albums, Songs, Artists and Playlists each have Sort (Name, Artist, Album, Date added, Year, Rating, Most played, as fits the tab), Ascending/Descending and Filter (All, Unplayed, Favorites). Each tab keeps its own choice.

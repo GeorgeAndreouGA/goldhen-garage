@@ -350,6 +350,9 @@ TEST_CASE("music: album artists, an artist's albums and a playlist's tracks") {
     query.includeTypes = {"MusicAlbum"};
     REQUIRE(client.items(query).ok());
     CHECK(server.last().target.find("albumArtistIds=6233866b316f71faa355d1f0d999f963") != std::string::npos);
+    REQUIRE(client.mediaSourceIds({"a1", "b2"}).ok());
+    CHECK(server.last().target.find("ids=a1%2Cb2") != std::string::npos);
+    CHECK(server.last().target.find("fields=MediaSources") != std::string::npos);
     const auto tracks = client.playlistItems("pl-1");
     REQUIRE(tracks.ok());
     CHECK(tracks.value().items.size() == 8);
