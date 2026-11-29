@@ -1,5 +1,11 @@
 # Changelog
 
+## Emberly 2.4.3 (2026-11-29)
+
+- Emberly is the remote for music in games: pick a song, album, playlist or place in Emberly, go back to the game,
+  and the game plays exactly that (plugin 1.09). Back in Emberly, it goes on where the game music was: the same
+  track, place, pause and volume.
+
 ## Emberly 2.4.2 (2026-11-29)
 
 - Music in games: Emberly now tells the server which file of each song the game music plugin plays (Emby

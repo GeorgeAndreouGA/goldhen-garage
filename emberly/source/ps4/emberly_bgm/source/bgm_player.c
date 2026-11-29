@@ -14,7 +14,8 @@
 #define IN_SIZE (16 * 1024)       // compressed bytes held for the decoder
 #define OUT_FRAMES 8192           // one MP3 frame resampled (1152 samples of 8 kHz become 6912)
 #define CLOSE_AFTER_PAUSE_MS 20000
-#define SAVE_EVERY_MS 10000
+#define SAVE_EVERY_MS 2000  // Emberly picks up from here when it comes back: kept fresh
+#define FOLLOW_EVERY_MS 3000  // how often Emberly's queue file is looked at for something new picked there
 
 #define LOAD(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
 #define STORE(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)
@@ -78,6 +79,7 @@ struct bgm_player {
 
     uint64_t paused_since;
     uint64_t last_save;
+    uint64_t last_follow;
     int state_dirty;
 };
 
@@ -245,6 +247,66 @@ static void load_queue(bgm_player* p) {
     }
 }
 
+// Emberly is the remote: a queue it wrote since (a song, an album, a place picked there while the game waited in
+// the background) is played from where Emberly was, as soon as the game runs again.
+static uint64_t stamp_of(const char* text, long size) {
+    const char* at = text;
+    const char* end = text + size;
+    while (at < end) {
+        if ((size_t)(end - at) > 6 && memcmp(at, "stamp ", 6) == 0) {
+            return strtoull(at + 6, NULL, 10);
+        }
+        const char* line = memchr(at, '\n', (size_t)(end - at));
+        if (line == NULL) {
+            break;
+        }
+        at = line + 1;
+    }
+    return 0;
+}
+
+static void follow_emberly(bgm_player* p) {
+    long size = 0;
+    char* text = p->pf->read_file(p->queue_path, &size);
+    if (text == NULL) {
+        return;
+    }
+    const uint64_t stamp = stamp_of(text, size);
+    if (stamp == 0 || stamp == p->queue.stamp) {
+        free(text);
+        return;
+    }
+    bgm_queue next;
+    memset(&next, 0, sizeof(next));
+    const int parsed = bgm_parse_queue(text, (size_t)size, &next);
+    free(text);
+    if (parsed != 0) {
+        return;
+    }
+    close_stream(p);
+    flush_ring(p);
+    bgm_free_queue(&p->queue);
+    p->queue = next;
+    p->pending_next = 0;
+    p->ending = 0;
+    p->skipped = 0;
+    p->failures = 0;
+    p->restart = 0;
+    STORE(p->volume, next.volume);
+    p->index = 0;
+    p->decode_index = 0;
+    p->start_frame = LOAD(p->ring.head);
+    p->start_ms = next.position_ms;
+    p->state_dirty = 1;
+    if (next.count > 0 && next.playing) {
+        jump_to(p, 0, next.position_ms);
+        STORE(p->playing, 1);
+        notify_track(p, 0);
+    } else {
+        STORE(p->playing, 0);
+    }
+}
+
 // ---- decoding ----
 
 static void restart_now(bgm_player* p) {
@@ -407,6 +469,10 @@ static void decode_main(void* arg) {
         handle_commands(p);
         follow_audio(p);
         const uint64_t now = p->pf->now_ms();
+        if (now - p->last_follow > FOLLOW_EVERY_MS) {
+            p->last_follow = now;
+            follow_emberly(p);
+        }
         if (p->state_dirty || (LOAD(p->playing) && now - p->last_save > SAVE_EVERY_MS)) {
             save_state(p);
         }

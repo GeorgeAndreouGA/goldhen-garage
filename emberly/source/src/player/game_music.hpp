@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,20 @@ std::string gameMusicCaText(const std::string& baseUrl, const std::vector<std::s
 // The file's text: the tracks in play order from the current one (all of them, wrapped, when the queue repeats).
 // USB files are left out (the plugin plays from the server). An empty queue: no tracks, nothing plays.
 std::string gameMusicText(const jellyfin::Session& session, const Queue& queue, const GameMusicSnapshot& snapshot);
+
+// Where each track of the file is in the queue: its offset from the current track in play order (fromCurrent).
+std::vector<int> gameMusicOffsets(const jellyfin::Session& session, const Queue& queue);
+
+// Where the plugin was (game-music-state.txt): Emberly goes on from there when it comes back from a game.
+inline constexpr const char* kGameMusicStateFile = "game-music-state.txt";
+struct GameMusicPlace {
+    std::uint64_t stamp = 0;  // the queue file it played
+    int index = 0;            // a track of that file
+    long long positionMs = 0;
+    bool playing = false;
+    int volume = 100;
+};
+std::optional<GameMusicPlace> parseGameMusicState(const std::string& text);
 
 // The item ids of the file's tracks, in order, each once.
 std::vector<std::string> gameMusicTrackIds(const std::string& text);

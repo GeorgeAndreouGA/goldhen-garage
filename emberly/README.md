@@ -23,6 +23,12 @@ In this folder: `IV0001-EMBR00001_00-EMBERLYPS4000000.pkg` is the app, `emberly_
 
 The main files (in `source/`) are `src/jellyfin/client.{hpp,cpp}`, `src/jellyfin/models.*`, `src/jellyfin/store.*`, `src/player/session.cpp` and `src/app/shell/session.cpp`. The tests are in `tests/unit/emby_client_test.cpp`.
 
+## New in 2.4.3
+
+- Emberly is the remote for music in games. Pick a song, album, playlist or place in Emberly, go back to the
+  game, and the game plays exactly that (plugin 1.09). Back in Emberly, the music goes on where the game had it.
+- The server's certificate is read again each time Emberly starts, so a renewed one works with game music too.
+
 ## New in 2.4.2
 
 - Music in games now works with Emby: Emberly tells the server which file of each song to play (Emby refused the

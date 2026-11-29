@@ -71,7 +71,10 @@ notification, and each new track shows its title.
 - Plugin 1.08 (Emberly 2.4.2-r3) fixes games stuck on their loading screen. Earlier versions loaded the
   controller library (libScePad) themselves, before the game did, and left it unstarted, so the game could never
   start its controller. 1.08 never loads it. It hooks the controller once the game has loaded the library itself.
-- Until a game is confirmed to work with 1.08, add the plugin under one game's title ID rather than `[default]`.
+- Plugin 1.09 (Emberly 2.4.3) follows Emberly. While a game runs, switch to Emberly and pick something; when you
+  go back to the game, it plays that from Emberly's place. It saves its own place every 2 s, and Emberly goes on
+  from there when you come back to it.
+- Until a game is confirmed to work with 1.09, add the plugin under one game's title ID rather than `[default]`.
 
 ### Security
 

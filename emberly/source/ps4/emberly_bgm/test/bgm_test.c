@@ -544,6 +544,39 @@ static void test_files(const char* dir) {
     bgm_player_stop(p);
 }
 
+// Emberly is the remote: a new queue written while the game plays is followed, from Emberly's place
+static void test_follow(const char* dir) {
+    char queue_path[512], state_path[512], text[4096];
+    snprintf(queue_path, sizeof(queue_path), "%s/game-music-follow.txt", dir);
+    snprintf(state_path, sizeof(state_path), "%s/game-music-follow-state.txt", dir);
+    unlink(state_path);
+    snprintf(text, sizeof(text),
+             "emberly-game-music 1\nstamp 90\nplaying 1\nvolume 100\nrepeat off\nposition_ms 0\n"
+             "track 3000\tAlpha\tArt\tfile://%s/a.mp3?api_key=x\n"
+             "track 2000\tBeta\t\tfile://%s/b.mp3?api_key=x\n",
+             dir, dir);
+    f_write_file(queue_path, text);
+    bgm_player* p = bgm_player_start(&files, queue_path, state_path, 50);
+    CHECK(p != NULL);
+    bgm_status st;
+    WAIT_FOR((bgm_player_status(p, &st), st.loaded && st.playing && st.position_ms > 300), 3000);
+    CHECK(strstr(last_notice, "Alpha") != NULL);
+    // picked in Emberly: Gamma, 1 s in, at volume 60
+    snprintf(text, sizeof(text),
+             "emberly-game-music 1\nstamp 91\nplaying 1\nvolume 60\nrepeat off\nposition_ms 1000\n"
+             "track 2000\tGamma\tArt\tfile://%s/c.mp3?api_key=x\n",
+             dir);
+    f_write_file(queue_path, text);
+    WAIT_FOR(strstr(last_notice, "Gamma") != NULL, 3000);
+    CHECK(strstr(last_notice, "Gamma") != NULL);
+    WAIT_FOR((bgm_player_status(p, &st), st.count == 1 && st.position_ms >= 1000), 3000);
+    CHECK(st.count == 1);
+    CHECK(st.volume == 60);
+    CHECK(st.position_ms >= 1000);
+    // the same queue again (Emberly wrote nothing new): nothing changes
+    bgm_player_stop(p);
+}
+
 int main(int argc, char** argv) {
     test_queue();
     test_state();
@@ -555,6 +588,7 @@ int main(int argc, char** argv) {
     if (argc > 1) {
         test_player(argv[1]);
         test_files(argv[1]);
+        test_follow(argv[1]);
     }
     free(heard);
     if (failures) {

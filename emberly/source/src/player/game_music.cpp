@@ -1,6 +1,7 @@
 #include "player/game_music.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 
 #include "net/url.hpp"
 
@@ -57,6 +58,66 @@ std::string gameMusicCaText(const std::string& baseUrl, const std::vector<std::s
     return text + authorities;
 }
 
+namespace {
+
+// USB files stay out (the plugin plays from the server), and everything without the plugin's sign-in
+bool handedOver(const jellyfin::Session& session, const jellyfin::Item& track) {
+    return track.localUrl.empty() && !track.id.empty() && !session.gameToken.empty();
+}
+
+}  // namespace
+
+std::vector<int> gameMusicOffsets(const jellyfin::Session& session, const Queue& queue) {
+    std::vector<int> offsets;
+    const std::vector<const jellyfin::Item*> tracks =
+        queue.fromCurrent(queue.repeat() != Repeat::Off, kGameMusicMaxTracks);
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        if (handedOver(session, *tracks[i])) {
+            offsets.push_back(static_cast<int>(i));
+        }
+    }
+    return offsets;
+}
+
+std::optional<GameMusicPlace> parseGameMusicState(const std::string& text) {
+    GameMusicPlace place;
+    bool stamp = false;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t end = text.find('\n', at);
+        if (end == std::string::npos) {
+            end = text.size();
+        }
+        const std::string line = text.substr(at, end - at);
+        const std::size_t space = line.find(' ');
+        if (space != std::string::npos) {
+            const std::string key = line.substr(0, space);
+            const char* value = line.c_str() + space + 1;
+            char* rest = nullptr;
+            const long long number = std::strtoll(value, &rest, 10);
+            if (rest != value) {
+                if (key == "stamp") {
+                    place.stamp = std::strtoull(value, nullptr, 10);
+                    stamp = place.stamp != 0;
+                } else if (key == "index") {
+                    place.index = static_cast<int>(number);
+                } else if (key == "position_ms") {
+                    place.positionMs = number < 0 ? 0 : number;
+                } else if (key == "playing") {
+                    place.playing = number != 0;
+                } else if (key == "volume") {
+                    place.volume = number < 0 ? 0 : number > 100 ? 100 : static_cast<int>(number);
+                }
+            }
+        }
+        at = end + 1;
+    }
+    if (!stamp || place.index < 0) {
+        return std::nullopt;
+    }
+    return place;
+}
+
 std::string gameMusicText(const jellyfin::Session& session, const Queue& queue, const GameMusicSnapshot& snapshot) {
     std::string text = "emberly-game-music 1\n";
     text += "stamp " + std::to_string(snapshot.stamp) + "\n";
@@ -73,7 +134,7 @@ std::string gameMusicText(const jellyfin::Session& session, const Queue& queue, 
     std::string lines;
     int written = 0;
     for (const jellyfin::Item* track : tracks) {
-        if (!track->localUrl.empty() || track->id.empty() || session.gameToken.empty()) {
+        if (!handedOver(session, *track)) {
             continue;
         }
         lines += "track " + std::to_string(track->runTimeTicks / 10000) + "\t" + field(track->name) + "\t" +

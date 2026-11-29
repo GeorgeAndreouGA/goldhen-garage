@@ -32,6 +32,8 @@ public:
     Back previous(double positionSeconds);
     // The `offset`-th upcoming track (1 = the next one) becomes the current one.
     void jump(int offset);
+    // The same, counted on round the end back to the start (a repeating queue as the game music plugin plays it).
+    void jumpAround(int offset);
     std::vector<const jellyfin::Item*> upcoming(std::size_t max) const;
     // The current track and the ones after it in play order (`wrap`: then the ones before it), at most max.
     std::vector<const jellyfin::Item*> fromCurrent(bool wrap, std::size_t max) const;

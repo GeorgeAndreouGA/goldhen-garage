@@ -270,6 +270,7 @@ void MusicPlayer::unlisten(const void* owner) {
 
 void MusicPlayer::update() {
     updateEngine();
+    followGame();
     handOff();
     if (notified_ != changes_) {
         notified_ = changes_;
@@ -301,6 +302,11 @@ void MusicPlayer::updateEngine() {
                 reporter_->onFirstFrame(now(), playbackState());
             }
             tagsPending_ = queue_.current() != nullptr && !queue_.current()->localUrl.empty();
+            if (pendingSeek_ >= 0) {  // where the game music was in this track
+                engine_->seekTo(pendingSeek_);
+                engine_->setPaused(pendingPause_);
+                pendingSeek_ = -1;
+            }
             ++changes_;
             break;
         case player::EngineEvent::EndOfFile:
@@ -374,6 +380,11 @@ void MusicPlayer::handOff() {
         client ? player::gameMusicText(client->session(), queue_, snapshot)
                : player::gameMusicText(jellyfin::Session{}, player::Queue{}, snapshot);  // signed out: nothing
     const std::uint64_t stamp = snapshot.stamp;
+    if (client) {
+        handOffStamp_ = stamp;
+        handOffOffsets_ = player::gameMusicOffsets(client->session(), queue_);
+        handOffAt_ = static_cast<long long>(stamp / 1000);
+    }
     // the plugin checks the server's certificate against what Emberly trusts: written once per server
     const auto caPath = core::dataPath(player::kGameMusicCaFile);
     std::shared_ptr<const jellyfin::Client> caClient;
@@ -386,13 +397,16 @@ void MusicPlayer::handOff() {
             const std::string baseUrl = caClient->session().baseUrl;
             std::string current;
             core::readSmallFile(caFile, 2 * 1024 * 1024, current);
-            if (current.rfind(player::gameMusicCaHeader(baseUrl), 0) != 0) {
+            // once per start of Emberly too: a renewed certificate (a self-signed one above all) is picked up
+            static std::string readThisRun;
+            if (current.rfind(player::gameMusicCaHeader(baseUrl), 0) != 0 || readThisRun != baseUrl) {
                 const auto chain = caClient->certificateChain();
                 std::string authorities;
                 core::readSmallFile(platform::resourceDir() + "/certs/cacert.pem", 2 * 1024 * 1024, authorities);
                 if (chain.ok()) {
                     if (core::writeFileAtomic(caFile, player::gameMusicCaText(baseUrl, chain.value(), authorities))) {
                         ::chmod(caFile.c_str(), 0644);
+                        readThisRun = baseUrl;
                     }
                 } else {
                     PF_LOG_WARN("game music: no certificate chain: %s", chain.error().message.c_str());
@@ -458,6 +472,53 @@ void MusicPlayer::handOff() {
         write();
     } else {
         session_.submit(std::move(write));
+    }
+}
+
+void MusicPlayer::followGame() {
+    const long long nowMs = static_cast<long long>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+            .count());
+    if (nowMs - gameCheckedAt_ < 2000 || handOffStamp_ == 0 || !active() || loading_) {
+        return;
+    }
+    gameCheckedAt_ = nowMs;
+    const auto path = core::dataPath(player::kGameMusicStateFile);
+    struct stat info {};
+    if (!path || ::stat(path->c_str(), &info) != 0) {
+        return;
+    }
+    const long long written = static_cast<long long>(info.st_mtime);
+    if (written == gamePlaceTime_ || written < handOffAt_) {
+        return;  // nothing new, or older than the queue Emberly handed over
+    }
+    gamePlaceTime_ = written;
+    std::string text;
+    if (core::readSmallFile(*path, 4096, text) != core::ReadStatus::Ok) {
+        return;
+    }
+    const auto place = player::parseGameMusicState(text);
+    if (!place || place->stamp != handOffStamp_ || place->index >= static_cast<int>(handOffOffsets_.size())) {
+        return;  // another queue's place (an older one, or one Emberly has replaced since)
+    }
+    const int offset = handOffOffsets_[static_cast<std::size_t>(place->index)];
+    const double seconds = static_cast<double>(place->positionMs) / 1000.0;
+    PF_LOG_INFO("game music: going on from the game (track +%d at %.0f s, %s)", offset, seconds,
+                place->playing ? "playing" : "paused");
+    if (place->volume != session_.settings().volume) {
+        setVolume(place->volume);
+    }
+    if (offset > 0) {
+        queue_.jumpAround(offset);
+        pendingSeek_ = seconds;
+        pendingPause_ = !place->playing;
+        startCurrent();
+        return;
+    }
+    if (engine_) {
+        engine_->seekTo(seconds);
+        engine_->setPaused(!place->playing);
+        ++changes_;
     }
 }
 

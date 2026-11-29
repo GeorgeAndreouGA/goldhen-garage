@@ -73,6 +73,9 @@ private:
     void send(player::ReportKind kind, const jellyfin::PlaybackState& state);
     // The queue for the in-game music plugin (player/game_music.hpp), written when it changes and every 10 s.
     void handOff();
+    // Back from a game: goes on where the plugin was (its track, place, pause and volume), when it played the queue
+    // handed to it last.
+    void followGame();
     std::int64_t now() const;
 
     AppSession& session_;
@@ -93,6 +96,13 @@ private:
     std::vector<std::pair<const void*, std::function<void()>>> listeners_;
     std::string handOffSignature_;
     bool handedOff_ = false;
+    std::uint64_t handOffStamp_ = 0;   // the queue file written last
+    std::vector<int> handOffOffsets_;  // its tracks' offsets from the current one
+    long long handOffAt_ = 0;          // when (seconds since 1970)
+    long long gameCheckedAt_ = 0;      // milliseconds since 1970
+    long long gamePlaceTime_ = 0;      // the plugin's place last followed (its file's time)
+    double pendingSeek_ = -1;          // the plugin's place in the track that is loading
+    bool pendingPause_ = false;
     long lastSecond_ = -1;
     bool lastPaused_ = false;
 };
