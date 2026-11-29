@@ -65,7 +65,10 @@ notification, and each new track shows its title.
   server's error text.
 - Plugin 1.06 (Emberly 2.4.1-r7) plays FLAC and WAV files as well as MP3, including 24-bit, high sample rates
   and surround (mixed to stereo). It uses dr_flac and dr_wav (public domain / MIT-0).
-- Until a game is confirmed to work with 1.06, add the plugin under one game's title ID rather than `[default]`.
+- Plugin 1.07 (Emberly 2.4.2-r2) runs its threads below the game's priority, so the music never takes CPU time
+  the game needs while it loads. For the first three minutes it also logs how often the game reads its
+  controller, which shows whether the game is still running.
+- Until a game is confirmed to work with 1.07, add the plugin under one game's title ID rather than `[default]`.
 
 ### Security
 

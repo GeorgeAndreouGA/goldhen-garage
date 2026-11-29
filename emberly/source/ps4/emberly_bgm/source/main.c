@@ -25,7 +25,7 @@
 attr_public const char* g_pluginName = "emberly_bgm";
 attr_public const char* g_pluginDesc = "Emberly's music in your games (hold L3 + R3)";
 attr_public const char* g_pluginAuth = "Emberly";
-attr_public uint32_t g_pluginVersion = 0x00000106;  // 1.06
+attr_public uint32_t g_pluginVersion = 0x00000107;  // 1.07
 
 #define QUEUE_PATH "/data/Emberly/game-music.txt"
 #define STATE_PATH "/data/Emberly/game-music-state.txt"
@@ -500,6 +500,13 @@ static void* c_thread_start(void (*main)(void*), void* arg, const char* name) {
         free(t);
         return NULL;
     }
+    // Never ahead of the game: a thread made on the game's main thread would otherwise run at its priority. The
+    // lowest one (767) for everything but the sound output, which runs at the system's default (700).
+    const int prio = strcmp(name, "EmberlyAudio") == 0 ? 700 : 767;
+    const int set = scePthreadSetprio(t->thread, prio);
+    if (set != 0) {
+        bgm_log("priority %s: %x", name, set);
+    }
     return t;
 }
 
@@ -550,7 +557,10 @@ static void on_pad(int handle, uint32_t* buttons) {
     }
 }
 
+static volatile uint32_t pad_reads = 0;  // the game's controller reads: it is alive while they go up
+
 int scePadReadState_hook(int handle, void* data) {
+    __atomic_add_fetch(&pad_reads, 1, __ATOMIC_RELAXED);
     const int ret = HOOK_CONTINUE(scePadReadState, int (*)(int, void*), handle, data);
     if (ret == 0 && data != NULL && player != NULL) {
         on_pad(handle, (uint32_t*)data);
@@ -559,6 +569,7 @@ int scePadReadState_hook(int handle, void* data) {
 }
 
 int scePadRead_hook(int handle, void* data, int count) {
+    __atomic_add_fetch(&pad_reads, 1, __ATOMIC_RELAXED);
     const int ret = HOOK_CONTINUE(scePadRead, int (*)(int, void*, int), handle, data, count);
     if (ret > 0 && data != NULL && player != NULL) {
         for (int i = 0; i < ret && i < count; ++i) {
@@ -610,6 +621,15 @@ static void start_main(void* arg) {
     }
     player = started;  // the controller hooks act from now on
     bgm_log("ready: hold L3 + R3");
+    // for the log: is the game still running (reading its controller) while the music plays? For three minutes.
+    for (int second = 1; second <= 180 && !unloading; ++second) {
+        for (int step = 0; step < 10 && !unloading; ++step) {
+            sceKernelUsleep(100 * 1000);
+        }
+        if (second % 15 == 0) {
+            bgm_log("%d s: the game read its controller %u times", second, (unsigned)pad_reads);
+        }
+    }
 }
 
 int32_t attr_public plugin_load(int32_t argc, const char* argv[]) {
@@ -621,7 +641,7 @@ int32_t attr_public plugin_load(int32_t argc, const char* argv[]) {
     if (sys_sdk_proc_info(&info) != 0 || !is_game(info.titleid)) {
         return 0;
     }
-    bgm_log("v1.06 in %s (%s)", info.titleid, info.name);
+    bgm_log("v1.07 in %s (%s)", info.titleid, info.name);
     // the controller the way GoldHEN's own gamepad plugin does it: the module from the sandbox, hooked now
     if (find_loaded("libScePad.sprx", "scePadRead", &scePadRead) == 0 &&
         find_loaded("libScePad.sprx", "scePadReadState", &scePadReadState) == 0) {
