@@ -25,7 +25,7 @@
 attr_public const char* g_pluginName = "emberly_bgm";
 attr_public const char* g_pluginDesc = "Emberly's music in your games (hold L3 + R3)";
 attr_public const char* g_pluginAuth = "Emberly";
-attr_public uint32_t g_pluginVersion = 0x00000101;  // 1.01
+attr_public uint32_t g_pluginVersion = 0x00000102;  // 1.02
 
 #define QUEUE_PATH "/data/Emberly/game-music.txt"
 #define STATE_PATH "/data/Emberly/game-music-state.txt"
@@ -381,7 +381,10 @@ static void c_thread_join(void* thread) {
     free(t);
 }
 
-static const bgm_platform console = {
+// Not const: a const table of pointers lands in .data.rel.ro, a segment GoldHEN's own plugins never have and that
+// the console's loader seems unable to relocate (1.00 and 1.01 hung games and crashed apps at load). Writable data
+// (.data) is relocated like every other plugin's.
+static bgm_platform console = {
     c_open,  c_read,  c_close,  c_audio_open, c_audio_output, c_audio_close,  c_sleep,
     c_now,   c_notify, c_read_file, c_write_file, c_thread_start, c_thread_join,
 };
@@ -442,7 +445,7 @@ int scePadRead_hook(int handle, void* data, int count) {
 static int hooked = 0;
 
 static int is_game(const char* title) {
-    static const char* const prefixes[] = {"CUSA", "PLAS", "PCAS", "PCJS", "PLJS", "PCKS", "PLJM", "PLKS", "PCJM"};
+    static const char* prefixes[] = {"CUSA", "PLAS", "PCAS", "PCJS", "PLJS", "PCKS", "PLJM", "PLKS", "PCJM"};
     if (strncmp(title, EMBERLY_TITLE, strlen(EMBERLY_TITLE)) == 0) {
         return 0;
     }
@@ -490,7 +493,7 @@ int32_t attr_public plugin_load(int32_t argc, const char* argv[]) {
     if (sys_sdk_proc_info(&info) != 0 || !is_game(info.titleid)) {
         return 0;
     }
-    bgm_log("v1.01 in %s (%s)", info.titleid, info.name);
+    bgm_log("v1.02 in %s (%s)", info.titleid, info.name);
     // the controller the way GoldHEN's own gamepad plugin does it: the module from the sandbox, hooked now
     if (find("libScePad.sprx", "scePadRead", &scePadRead) == 0 &&
         find("libScePad.sprx", "scePadReadState", &scePadReadState) == 0) {
