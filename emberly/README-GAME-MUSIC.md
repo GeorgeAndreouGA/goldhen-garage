@@ -68,7 +68,10 @@ notification, and each new track shows its title.
 - Plugin 1.07 (Emberly 2.4.2-r2) runs its threads below the game's priority, so the music never takes CPU time
   the game needs while it loads. For the first three minutes it also logs how often the game reads its
   controller, which shows whether the game is still running.
-- Until a game is confirmed to work with 1.07, add the plugin under one game's title ID rather than `[default]`.
+- Plugin 1.08 (Emberly 2.4.2-r3) fixes games stuck on their loading screen. Earlier versions loaded the
+  controller library (libScePad) themselves, before the game did, and left it unstarted, so the game could never
+  start its controller. 1.08 never loads it. It hooks the controller once the game has loaded the library itself.
+- Until a game is confirmed to work with 1.08, add the plugin under one game's title ID rather than `[default]`.
 
 ### Security
 

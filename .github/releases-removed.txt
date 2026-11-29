@@ -16,3 +16,4 @@ emberly-v2.4.1-r5
 emberly-v2.4.1-r6
 emberly-v2.4.1-r7
 emberly-v2.4.2
+emberly-v2.4.2-r2
