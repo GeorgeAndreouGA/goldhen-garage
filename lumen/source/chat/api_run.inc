@@ -40,7 +40,7 @@ static int api_send_event(int fd, const char* json) {
 // whole context. (Every token stands for one byte or more, so the tail after the messages always fits API_TAIL.)
 static int api_prompt(const JNode* pool, const ChatRequest* cr) {
     const int cap = API_IDS - API_TAIL;   // where the messages must end
-    int n = 0;
+    int n = tpl_bos(api_ids, 0);
     for (int m = pool[cr->messages].first; m >= 0; m = pool[m].next) {
         Sb content;
         sb_init(&content);
@@ -56,24 +56,14 @@ static int api_prompt(const JNode* pool, const ChatRequest* cr) {
             sb_free(&content);
             return -2;
         }
-        api_ids[n++] = IM_START;
-        n = encode_into(api_ids, n, cap, role);
-        n = encode_into(api_ids, n, cap, "\n");
+        n = tpl_open(api_ids, n, cap, !strcmp(role, "tool") ? "user" : role);
         if (content.p) n = encode_into(api_ids, n, cap, content.p);
         sb_free(&content);
         if (n + 2 > cap) return -2;   // the text filled what was left (it may have been cut): too long
-        api_ids[n++] = IM_END;
-        n = encode_into(api_ids, n, cap, "\n");
+        n = tpl_close(api_ids, n, cap, !strcmp(role, "tool") ? "user" : role);
     }
-    api_ids[n++] = IM_START;
-    n = encode_into(api_ids, n, API_IDS, "assistant\n");
-    if (eng.qwen35) {
-        api_ids[n++] = THINK;
-        n = encode_into(api_ids, n, API_IDS, "\n\n");
-        api_ids[n++] = THINK_END;
-        n = encode_into(api_ids, n, API_IDS, "\n\n");
-    }
-    return n;
+    n = tpl_open(api_ids, n, API_IDS, "assistant");
+    return think_skip(api_ids, n, API_IDS);
 }
 
 static void api_error(int fd, const char* status_line, const char* message, const char* type, const char* code) {

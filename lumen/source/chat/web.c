@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <unistd.h>
 
 void say(const char* fmt, ...);
 
@@ -284,4 +286,98 @@ int web_search(const char* query, const char* lang, char* out, int max, WebSourc
     search_wiki(q, lang && lang[0] ? lang : "en", out, max, &len, src);
     say("web: %d results for \"%.60s\"", src->n, query);
     return src->n;
+}
+
+// ---- Lumen 1.20: downloads for the model add-ons (addons.c) ----
+int web_get(const char* url, char* buf, int max) { return http_get(url, buf, max); }
+
+static int dl_request(const char* url, int redirect, uint64_t from, int* tpl_, int* conn_, int* req_) {
+    if (http_up()) return -1;
+    int tpl = sceHttpCreateTemplate(http_ctx, "Lumen/1.20 (PS4 homebrew; https://github.com/GeorgeAndreouGA/goldhen-garage)",
+                                    ORBIS_HTTP_VERSION_1_1, 1);
+    if (tpl < 0) return -1;
+    sceHttpsSetSslCallback(tpl, trust_any, NULL);
+    sceHttpSetConnectTimeOut(tpl, 15 * 1000000);
+    sceHttpSetRecvTimeOut(tpl, 30 * 1000000);
+    sceHttpSetAutoRedirect(tpl, redirect);
+    int conn = sceHttpCreateConnectionWithURL(tpl, url, 1);
+    int req = conn >= 0 ? sceHttpCreateRequestWithURL(conn, ORBIS_METHOD_GET, url, 0) : -1;
+    *tpl_ = tpl, *conn_ = conn, *req_ = req;
+    if (req < 0) return -1;
+    if (from) {
+        char r[48];
+        snprintf(r, sizeof(r), "bytes=%llu-", (unsigned long long)from);
+        sceHttpAddRequestHeader(req, "Range", r, 0);
+    }
+    int s = sceHttpSendRequest(req, NULL, 0);
+    if (s < 0) return say("dl: send 0x%08X (%.80s)", s, url), -1;
+    int status = 0;
+    sceHttpGetStatusCode(req, &status);
+    return status;
+}
+
+static void dl_close(int tpl, int conn, int req) {
+    if (req >= 0) sceHttpDeleteRequest(req);
+    if (conn >= 0) sceHttpDeleteConnection(conn);
+    if (tpl >= 0) sceHttpDeleteTemplate(tpl);
+}
+
+// The address url redirects to (Hugging Face sends files from its CDN), or url itself; 0 = ok.
+int web_resolve(const char* url, char* out, int max) {
+    int tpl = -1, conn = -1, req = -1, ret = -1;
+    int status = dl_request(url, 0, 0, &tpl, &conn, &req);
+    snprintf(out, max, "%s", url);
+    if (status >= 300 && status < 400) {
+        char* h = NULL;
+        size_t hs = 0;
+        if (sceHttpGetAllResponseHeaders(req, &h, &hs) >= 0 && h) {
+            for (size_t i = 0; i + 9 < hs; i++)
+                if ((i == 0 || h[i - 1] == '\n') && !strncasecmp(h + i, "location:", 9)) {
+                    const char* v = h + i + 9;
+                    while (*v == ' ') v++;
+                    int n = 0;
+                    while (v[n] && v[n] != '\r' && v[n] != '\n' && n < max - 1) n++;
+                    if (v[0] == '/') {   // relative: same host
+                        const char* p = strstr(url, "://");
+                        const char* e = p ? strchr(p + 3, '/') : NULL;
+                        int hn = e ? (int)(e - url) : (int)strlen(url);
+                        snprintf(out, max, "%.*s%.*s", hn, url, n, v);
+                    } else snprintf(out, max, "%.*s", n, v);
+                    ret = 0;
+                    break;
+                }
+        }
+    } else if (status == 200) ret = 0;
+    say("dl: resolve %d -> %.100s", status, out);
+    dl_close(tpl, conn, req);
+    return ret;
+}
+
+// Appends url's bytes from offset from to fd (redirects followed); *got counts them, *stop ends it early.
+// Returns 0 when the file is complete, < 0 on error.
+int web_fetch_to(const char* url, int fd, unsigned long long from, volatile unsigned long long* got, volatile int* stop) {
+    int tpl = -1, conn = -1, req = -1, ret = -1;
+    int status = dl_request(url, 1, from, &tpl, &conn, &req);
+    if (status == 416) ret = 0;   // (nothing left)
+    else if (status == 200 || status == 206) {
+        if (status == 200 && from) {   // the server ignored the range: start again
+            lseek(fd, 0, SEEK_SET);
+            ftruncate(fd, 0);
+            *got = 0;
+        }
+        static char buf[1 << 20];
+        for (;;) {
+            if (*stop) break;
+            int n = sceHttpReadData(req, buf, sizeof(buf));
+            if (n < 0) break;
+            if (n == 0) {
+                ret = 0;
+                break;
+            }
+            if (write(fd, buf, (size_t)n) != n) break;
+            *got += (uint64_t)n;
+        }
+    } else say("dl: HTTP %d for %.80s", status, url);
+    dl_close(tpl, conn, req);
+    return ret;
 }

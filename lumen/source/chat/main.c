@@ -33,12 +33,13 @@
 #include "pyrun.h"
 #include "ui.h"
 #include "models.h"
+#include "addons.h"
 #define LUMEN_DIR "/data/lumen"
 static void save_text(const char* path, const char* text);   // (with the model picker)
 #include "web.h"
 #include <time.h>
 static void chat_new(void);
-static int web_on;   // Lumen: web search on (→)
+static int web_on;   // Lumen: web search (→): 0 off, 1 always, 2 auto (the model decides per question)
 static int restore_ids(uint32_t* ids, int n, int max);   // chats.inc
 static void chat_save(void);
 #include <sys/stat.h>
@@ -46,8 +47,12 @@ static void chat_save(void);
 #define ASSETS "/app0/assets"
 #define IM_START eng.im_start   // <|im_start|> / <|im_end|> of the loaded model (model.idx)
 #define IM_END eng.im_end
-#define THINK 248068u           // Qwen3.5 <think> and </think>: an empty block = answer without thinking
-#define THINK_END 248069u
+#define THINK think_tok         // <think> and </think> of the model (Qwen3.5: 248068, 248069): an empty block = answer
+#define THINK_END think_end_tok //  without thinking
+static uint32_t think_tok = 248068u, think_end_tok = 248069u;
+static int has_think;           // the model can reason first (Qwen3.5, Qwen3 / DeepSeek R1)
+
+
 static char model_display[64] = "Qwen3.5";   // the picked model's name (model.json)
 #define MODEL_NAME model_display
 #define MAX_REPLY 3000
@@ -360,7 +365,7 @@ static void view_update(void) {
     double left = toast_until - view.time;
     view.toast = left > 0 ? toast_text : NULL;
     view.toast_alpha = left > 0.4 ? 1.0f : left > 0 ? (float)(left / 0.4) : 0.0f;
-    view.think_avail = eng.qwen35;
+    view.think_avail = has_think;
     view.think_on = think_on;
     view.think_cap = thinking ? turn_cap : think_cap;
     view.thinking = thinking;
@@ -512,6 +517,71 @@ static void show_error(const char* what) {
 
 static int encode_into(uint32_t* ids, int n, int max, const char* text) { return n + tok_encode(&tok, text, ids + n, max - n); }
 
+// Lumen 1.20: the chat format of the loaded model (model.json "template"). A turn is tpl_open(role), its text,
+// tpl_close(role); a conversation starts with tpl_bos.
+//   chatml   (Qwen)       <|im_start|>role\n ... <|im_end|>\n
+//   llama3                <|start_header_id|>role<|end_header_id|>\n\n ... <|eot_id|>
+//   gemma                 <start_of_turn>user|model\n ... <end_of_turn>\n   (no system role: the system turn is a user turn)
+//   deepseek (R1 distill) system text after <｜begin▁of▁sentence｜>, then <｜User｜>... <｜Assistant｜>... <｜end▁of▁sentence｜>
+enum { TPL_CHATML, TPL_LLAMA3, TPL_GEMMA, TPL_DEEPSEEK };
+static int tpl = TPL_CHATML;
+static uint32_t tpl_tok[3];
+
+static int tpl_open(uint32_t* ids, int n, int max, const char* role) {
+    if (n + 4 > max) return n;
+    int asst = !strcmp(role, "assistant");
+    switch (tpl) {
+    case TPL_LLAMA3:
+        ids[n++] = tpl_tok[0];
+        n = encode_into(ids, n, max - 2, role);
+        ids[n++] = tpl_tok[1];
+        return encode_into(ids, n, max, "\n\n");
+    case TPL_GEMMA:
+        ids[n++] = tpl_tok[0];
+        return encode_into(ids, n, max, asst ? "model\n" : "user\n");
+    case TPL_DEEPSEEK:
+        if (!strcmp(role, "system")) return n;
+        ids[n++] = asst ? tpl_tok[1] : tpl_tok[0];
+        return n;
+    default:
+        ids[n++] = IM_START;
+        n = encode_into(ids, n, max, role);
+        return encode_into(ids, n, max, "\n");
+    }
+}
+
+static int tpl_close(uint32_t* ids, int n, int max, const char* role) {
+    if (n + 2 > max) return n;
+    switch (tpl) {
+    case TPL_LLAMA3:
+        ids[n++] = tpl_tok[2];
+        return n;
+    case TPL_GEMMA:
+        ids[n++] = tpl_tok[1];
+        return encode_into(ids, n, max, "\n");
+    case TPL_DEEPSEEK:
+        if (!strcmp(role, "assistant")) ids[n++] = tpl_tok[2];
+        return n;
+    default:
+        ids[n++] = IM_END;
+        return encode_into(ids, n, max, "\n");
+    }
+}
+
+static int tpl_bos(uint32_t* ids, int n) {
+    if (eng.dense && eng.bos != 0xFFFFFFFFu && tpl != TPL_CHATML) ids[n++] = eng.bos;
+    return n;
+}
+
+// the empty thought block (an answer without reasoning), for the models that think
+static int think_skip(uint32_t* ids, int n, int max) {
+    if (!has_think || n + 4 > max) return n;
+    ids[n++] = THINK;
+    n = encode_into(ids, n, max, "\n\n");
+    ids[n++] = THINK_END;
+    return encode_into(ids, n, max, "\n\n");
+}
+
 
 // ---- Thinking: the model reasons before it answers (R3 or the touch pad, for the next questions) --------------------
 // Qwen3.5's own thinking (its chat template with enable_thinking): the turn opens <think> and the model reasons, at
@@ -546,6 +616,7 @@ static void think_toggle(void) {
 }
 
 static int think_save(void) {
+    if (eng.dense) return 1;   // (no recurrent state: going back to the position is enough)
     uint64_t need = engine_state_size(&eng);
     if (!eng.asr.ws_end || eng.asr.ws_end - eng.asr.ws_begin < need) return 0;
     double t0 = now();
@@ -676,13 +747,10 @@ static int sys_n, sys_pre;
 #define PY_FIX_ASK_TEXT tr(S_PY_FIX_ASK)
 
 static int system_ids(uint32_t* ids, int max) {
-    int n = 0;
-    ids[n++] = IM_START;
-    n = encode_into(ids, n, max, "system\n");
+    int n = tpl_bos(ids, 0);
+    n = tpl_open(ids, n, max, "system");
     n = encode_into(ids, n, max, SYSTEM_PROMPT_TEXT);
-    ids[n++] = IM_END;
-    n = encode_into(ids, n, max, "\n");
-    return n;
+    return tpl_close(ids, n, max, "system");
 }
 
 static void system_ahead(int tokens) {
@@ -714,9 +782,94 @@ static WebSources web_src;
 
 static void start_turn_raw(const char* user_text);
 
+// Auto (web_on 2): does this question need the web? Words that always do (news, prices, today...) say yes at
+// once; otherwise the model is asked, as a continuation of the conversation that is then undone: it reads a short
+// YES / NO question after the chat so far and its first token is the answer. The DeltaNet state is saved before and
+// put back after (as a thought turn does), the position does not move, so the chat goes on as if nothing was asked.
+static int has_word(const char* low, const char* w) {
+    size_t n = strlen(w);
+    for (const char* p = strstr(low, w); p; p = strstr(p + 1, w)) {
+        int a = p == low || !((p[-1] >= 'a' && p[-1] <= 'z') || (p[-1] >= '0' && p[-1] <= '9'));
+        char c = p[n];
+        int b = !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'));
+        if (a && b) return 1;
+    }
+    return 0;
+}
+
+static int web_needed_words(const char* text) {
+    char low[1024];
+    size_t i = 0;
+    for (; text[i] && i < sizeof(low) - 1; i++) low[i] = text[i] >= 'A' && text[i] <= 'Z' ? text[i] + 32 : text[i];
+    low[i] = 0;
+    static const char* words[] = {
+        "today", "tonight", "yesterday", "tomorrow", "latest", "news", "currently", "right now", "this week",
+        "this month", "this year", "price", "prices", "cost now", "weather", "forecast", "score", "who won",
+        "release date", "stock", "exchange rate", "2025", "2026", "2027", "search", "look up", "google",
+        "hoy", "ayer", "mañana", "noticias", "última", "últimas", "último", "precio", "precios", "clima",
+        "pronóstico", "quién ganó", "busca", "buscar",
+        "hoje", "ontem", "amanhã", "notícias", "preço", "preços", "previsão", "quem ganhou", "pesquisa", "pesquisar",
+        "сегодня", "вчера", "завтра", "новости", "цена", "цены", "погода", "курс", "кто выиграл", "найди"};
+    for (size_t k = 0; k < sizeof(words) / sizeof(words[0]); k++)
+        if (has_word(low, words[k])) return 1;
+    return 0;
+}
+
+static int web_needed_model(const char* user_text) {
+    static uint32_t ids[1536];
+    int n = 0, max = 1536;
+    if (!pos) n = tpl_bos(ids, n);
+    if (pos && need_close) {   // (the previous answer's end, as start_turn_raw feeds it)
+        if (cut_close) n = encode_into(ids, n, max, "\xE2\x80\xA6");
+        n = tpl_close(ids, n, max, "assistant");
+    }
+    n = tpl_open(ids, n, max - 300, "user");
+    n = encode_into(ids, n, max - 300, "Question: \"");
+    n = encode_into(ids, n, max - 300, user_text);
+    n = encode_into(ids, n, max,
+                    "\"\n\nDo not answer it. Would a web search help answer this question well? YES if it asks about news, "
+                    "current events, prices, weather, sports results, recent releases, or specific people, places, "
+                    "products or companies whose facts may have changed or that you are not sure about. NO for "
+                    "chit-chat, opinions, writing, translation, coding, maths or well-known general knowledge. Reply "
+                    "with one word: YES or NO.");
+    n = tpl_close(ids, n, max, "user");
+    n = tpl_open(ids, n, max, "assistant");
+    n = think_skip(ids, n, max);
+    int p0 = pos ? pos : 0;
+    if (p0 + n + 8 > (int)eng.ctx_limit || n >= max - 4) return 0;
+    int saved = 0;
+    if (eng.qwen35 && p0) {   // the recurrent layers' state: saved, else no question
+        saved = think_save();
+        if (!saved) return 0;
+    }
+    if (!p0) engine_reset(&eng);
+    double t0 = now();
+    uint32_t next = 0;
+    int bad = engine_run(&eng, ids, n, p0, 0.0f, 1, &next);
+    if (saved && engine_state_copy(&eng, eng.asr.ws_begin, 0)) show_error(eng.error);
+    if (!p0) engine_reset(&eng);
+    if (bad) return 0;
+    const uint8_t* b;
+    int nb = tok_piece(&tok, next, &b), i = 0;
+    while (i < nb && (b[i] == ' ' || b[i] == '\n' || b[i] == '*' || b[i] == '"')) i++;
+    int yes = i < nb && (b[i] == 'Y' || b[i] == 'y');
+    say("web auto: the model says %s (%d tokens, %.2f s)", yes ? "search" : "no search", n, now() - t0);
+    return yes;
+}
+
 static void start_turn(const char* user_text) {
     web_ctx[0] = 0, web_src.n = 0;
-    if (web_on) {
+    int search = web_on == 1;
+    if (web_on == 2) {
+        search = web_needed_words(user_text);
+        if (search) say("web auto: a search word in the question");
+        else {
+            if (in_voice_mode) show_voice(VM_THINK);
+            else show_chat();
+            search = web_needed_model(user_text);
+        }
+    }
+    if (search) {
         static const char* wl[] = {"es", "en", "pt", "ru"};
         toast(S_WEB_SEARCHING);
         if (in_voice_mode) show_voice(VM_THINK);
@@ -733,7 +886,7 @@ static void start_turn(const char* user_text) {
 
 static void start_turn_raw(const char* user_text) {
     static uint32_t ids[8192];   // (with what is left of a thought turn's answer, hist_ids)
-    int n = 0, max = 8192, think = think_on && !in_voice_mode && eng.qwen35;
+    int n = 0, max = 8192, think = think_on && !in_voice_mode && has_think;
     think_t_ask = now();
     sys_pre = 0;   // (a system prompt half read ahead is read again below)
     if (pos == 0) {
@@ -752,11 +905,9 @@ static void start_turn_raw(const char* user_text) {
         // A reply the user stopped (or that reached a limit) ends in "…". A bare <|im_end|> after half a sentence
         // teaches the model that its replies stop like that, and it then tends to end the next replies too early.
         if (cut_close) n = encode_into(ids, n, max, "\xE2\x80\xA6");
-        ids[n++] = IM_END;
-        n = encode_into(ids, n, max, "\n");
+        n = tpl_close(ids, n, max, "assistant");
     }
-    ids[n++] = IM_START;
-    n = encode_into(ids, n, max, "user\n");
+    n = tpl_open(ids, n, max, "user");
     if (web_ctx[0]) {
         char head[160];
         time_t tnow = time(NULL);
@@ -770,20 +921,14 @@ static void start_turn_raw(const char* user_text) {
                                           "answer the question, say so and answer from what you know.\n\nQuestion: ");
     }
     n = encode_into(ids, n, max - 8, user_text);
-    ids[n++] = IM_END;
-    n = encode_into(ids, n, max, "\n");
-    ids[n++] = IM_START;
-    n = encode_into(ids, n, max, "assistant\n");
+    n = tpl_close(ids, n, max, "user");
+    n = tpl_open(ids, n, max, "assistant");
     int head = n;   // thinking: the prompt up to here, then the state is saved, then <think>\n
     if (think) {
         ids[n++] = THINK;
         n = encode_into(ids, n, max, "\n");
-    } else
-    if (eng.qwen35) {   // Qwen3.5 thinks by default; the chat template's enable_thinking=false gives an empty block
-        ids[n++] = THINK;
-        n = encode_into(ids, n, max, "\n\n");
-        ids[n++] = THINK_END;
-        n = encode_into(ids, n, max, "\n\n");
+    } else {   // Qwen3.5 / Qwen3 think by default; the chat template's enable_thinking=false gives an empty block
+        n = think_skip(ids, n, max);
     }
 
     int room = 1024 + (think ? think_cap + 64 : 0);
@@ -847,9 +992,9 @@ static void start_turn_raw(const char* user_text) {
 // with a reference.
 static void kv_case(int three) {
     static uint32_t ids[16384];
-    int n = 0, max = 16384;
-    ids[n++] = IM_START;
-    n = encode_into(ids, n, max, "user\nLee este texto con atención. El número secreto es 7351.\n");
+    int n = tpl_bos(ids, 0), max = 16384;
+    n = tpl_open(ids, n, max, "user");
+    n = encode_into(ids, n, max, "Lee este texto con atención. El número secreto es 7351.\n");
     const char* filler = "La lluvia caía despacio sobre los tejados del pueblo mientras los vecinos conversaban en la plaza "
                          "sobre la cosecha, el precio del pan y las fiestas del verano que pronto llegarían. ";
     while (n < 4300) n = encode_into(ids, n, max, filler);
@@ -868,14 +1013,9 @@ static void kv_case(int three) {
                                  : three ? "\n¿Cuál es el número secreto, cuál es la palabra secreta y cuál es el color "
                                            "secreto? Responde en una línea."
                                          : "\n¿Cuál es el número secreto y cuál es la palabra secreta? Responde en una línea.");
-    ids[n++] = IM_END;
-    n = encode_into(ids, n, max, "\n");
-    ids[n++] = IM_START;
-    n = encode_into(ids, n, max, "assistant\n");
-    ids[n++] = THINK;
-    n = encode_into(ids, n, max, "\n\n");
-    ids[n++] = THINK_END;
-    n = encode_into(ids, n, max, "\n\n");
+    n = tpl_close(ids, n, max, "user");
+    n = tpl_open(ids, n, max, "assistant");
+    n = think_skip(ids, n, max);
     engine_reset(&eng);
     double t0 = now(), gpu = 0;
     uint32_t next = 0;
@@ -932,17 +1072,12 @@ static void kv_case(int three) {
 // Speed with a short context: a question, then 64 greedy tokens (the answer goes to the log).
 static void speed_case(void) {
     static uint32_t ids[256];
-    int n = 0;
-    ids[n++] = IM_START;
-    n = encode_into(ids, n, 256, "user\n¿Quién es Paolo Guerrero y dónde nació?");
-    ids[n++] = IM_END;
-    n = encode_into(ids, n, 256, "\n");
-    ids[n++] = IM_START;
-    n = encode_into(ids, n, 256, "assistant\n");
-    ids[n++] = THINK;
-    n = encode_into(ids, n, 256, "\n\n");
-    ids[n++] = THINK_END;
-    n = encode_into(ids, n, 256, "\n\n");
+    int n = tpl_bos(ids, 0);
+    n = tpl_open(ids, n, 256, "user");
+    n = encode_into(ids, n, 256, "¿Quién es Paolo Guerrero y dónde nació?");
+    n = tpl_close(ids, n, 256, "user");
+    n = tpl_open(ids, n, 256, "assistant");
+    n = think_skip(ids, n, 256);
     engine_reset(&eng);
     uint32_t next = 0;
     if (engine_run(&eng, ids, n, 0, 0.0f, 1, &next)) return;
@@ -1971,20 +2106,89 @@ static int card_from_file(const char* path) {
     return -1;
 }
 
+// Lumen 1.20: the models to get (addons.c). Up / down picks one, Cross gets it, Square stops a download the app
+// is doing itself, Circle goes back to the picker.
+static char banner_text[160];
+static double banner_until;
+
+static void set_banner(const char* fmt, const char* arg) {
+    snprintf(banner_text, sizeof(banner_text), fmt, arg ? arg : "");
+    banner_until = now() + 3.5;
+}
+
+static const char* banner_now(void) { return now() < banner_until ? banner_text : NULL; }
+
+static void rescan_cards(void) {
+    char id[48] = "";
+    if (cur_card >= 0) snprintf(id, sizeof(id), "%s", cards[cur_card].id);
+    n_cards = models_scan(cards, MAX_MODELS);
+    cur_card = -1;
+    for (int i = 0; i < n_cards && id[0]; i++)
+        if (!strcmp(cards[i].id, id)) cur_card = i;
+}
+
+static void model_store(void) {
+    int sel = 0;
+    double last_scan = now();
+    uint32_t prev = read_buttons();
+    for (;;) {
+        store_poll(cards, n_cards);
+        int busy = 0;
+        for (int i = 0; i < store_n; i++) busy |= store[i].state == ST_DOWNLOADING || store[i].state == ST_QUEUED;
+        if (busy && now() - last_scan > 4.0) rescan_cards(), last_scan = now();   // (an add-on installed itself)
+        uint32_t b = read_buttons(), pr = b & ~prev;
+        prev = b;
+        if ((pr & ORBIS_PAD_BUTTON_UP) && sel > 0) sel--;
+        if ((pr & ORBIS_PAD_BUTTON_DOWN) && sel < store_n - 1) sel++;
+        if ((pr & ORBIS_PAD_BUTTON_CROSS) && sel < store_n && (store[sel].state == ST_GET || store[sel].state == ST_FAILED)) {
+            if (store_get(sel) == 0) set_banner(tr(S_STORE_STARTED), store[sel].name);
+            else set_banner("%s", tr(S_STORE_FAILED));
+        }
+        if ((pr & ORBIS_PAD_BUTTON_SQUARE) && sel < store_n) store_cancel(sel);
+        if (pr & (ORBIS_PAD_BUTTON_CIRCLE | ORBIS_PAD_BUTTON_TRIANGLE)) break;
+        draw_model_store(store, store_n, sel, banner_now(), now());
+        present();
+    }
+    rescan_cards();
+}
+
 static int pick_model(int from_chat) {
-    int sel = from_chat && cur_card >= 0 ? cur_card : pick_default, touched = from_chat;
+    int sel = from_chat && cur_card >= 0 ? cur_card : pick_default, touched = from_chat, ask = -1;
     double t0 = now();
     uint32_t prev = read_buttons();
     for (;;) {
         uint32_t b = read_buttons(), pr = b & ~prev;
         prev = b;
         if (pr) touched = 1;
+        if (pr & ~ORBIS_PAD_BUTTON_SQUARE) ask = -1;
         if ((pr & ORBIS_PAD_BUTTON_LEFT) && sel > 0) sel--;
         if ((pr & ORBIS_PAD_BUTTON_RIGHT) && sel < n_cards - 1) sel++;
-        if (pr & ORBIS_PAD_BUTTON_CROSS) return sel;
+        if ((pr & ORBIS_PAD_BUTTON_CROSS) && n_cards) return sel;
+        if (pr & ORBIS_PAD_BUTTON_TRIANGLE) {
+            model_store();
+            if (sel >= n_cards) sel = n_cards ? n_cards - 1 : 0;
+            prev = read_buttons();
+            continue;
+        }
+        if ((pr & ORBIS_PAD_BUTTON_SQUARE) && sel < n_cards) {   // remove: press twice
+            if (cards[sel].in_pkg == 1) set_banner("%s", tr(S_REMOVE_PKG));
+            else if (sel == cur_card) set_banner("%s", tr(S_REMOVE_LOADED));
+            else if (ask != sel) ask = sel, set_banner(tr(S_REMOVE_ASK), cards[sel].name);
+            else {
+                char name[48];
+                snprintf(name, sizeof(name), "%s", cards[sel].name);
+                int r = model_remove(&cards[sel]);
+                ask = -1;
+                rescan_cards();
+                if (sel >= n_cards) sel = n_cards ? n_cards - 1 : 0;
+                if (r == 0) set_banner(tr(S_REMOVED), name);
+                else set_banner("%s", tr(S_REMOVE_FAIL));
+            }
+        }
         if (from_chat && (pr & (ORBIS_PAD_BUTTON_CIRCLE | ORBIS_PAD_BUTTON_TOUCH_PAD))) return -1;
         float cd = touched ? -1.0f : (float)(6.0 - (now() - t0));
-        if (!touched && cd <= 0) return sel;
+        if (!touched && cd <= 0 && n_cards) return sel;
+        picker_banner = banner_now();
         draw_model_picker(cards, n_cards, sel, from_chat ? cur_card : -1, cd, from_chat, now());
         present();
     }
@@ -1994,7 +2198,11 @@ static void choose_model_at_start(void) {
     n_cards = models_scan(cards, MAX_MODELS);
     for (int i = 0; i < n_cards; i++)
         say("model %d: %s (%s), %.2f GB, %s", i, cards[i].name, cards[i].dir, cards[i].gb, cards[i].spec ? "MTP" : "no MTP");
-    if (!n_cards) show_error("No model found. Copy a model folder to /data/lumen/models/<name>/ or install the full package.");
+    addons_user = user_id;
+    if (!n_cards) {   // Lumen 1.20: no model yet, so the models to get
+        store_load();
+        while (!n_cards) model_store();
+    }
     int pick = card_from_file(SWITCH_TO);
     unlink(SWITCH_TO);
     if (pick < 0) {
@@ -2026,6 +2234,28 @@ static void switch_model(void) {
 
 #include "chats.inc"
 
+// Lumen 1.20: the loaded model's chat format and thinking tokens (its model.json and tokenizer)
+static void chat_format_setup(void) {
+    const ModelCard* c = cur_card >= 0 ? &cards[cur_card] : NULL;
+    const char* t = c && c->tmpl[0] ? c->tmpl : "chatml";
+    static const char* names[4][3] = {{"", "", ""},
+                                      {"<|start_header_id|>", "<|end_header_id|>", "<|eot_id|>"},
+                                      {"<start_of_turn>", "<end_of_turn>", ""},
+                                      {"<\xEF\xBD\x9C" "User\xEF\xBD\x9C>", "<\xEF\xBD\x9C" "Assistant\xEF\xBD\x9C>", ""}};
+    tpl = !strcmp(t, "llama3") ? TPL_LLAMA3 : !strcmp(t, "gemma") ? TPL_GEMMA : !strcmp(t, "deepseek") ? TPL_DEEPSEEK
+                                                                                                        : TPL_CHATML;
+    for (int k = 0; k < 3 && tpl != TPL_CHATML; k++) {
+        int32_t id = names[tpl][k][0] ? tok_find(&tok, names[tpl][k]) : -1;
+        tpl_tok[k] = id >= 0 ? (uint32_t)id : eng.eos;   // (Gemma's turn end, DeepSeek's answer end: the model's eos)
+        if (names[tpl][k][0] && id < 0) say("chat format %s: token %s missing", t, names[tpl][k]);
+    }
+    if (tpl == TPL_GEMMA) tpl_tok[1] = tok_find(&tok, "<end_of_turn>") >= 0 ? (uint32_t)tok_find(&tok, "<end_of_turn>") : eng.eos;
+    int32_t a = tok_find(&tok, "<think>"), b = tok_find(&tok, "</think>");
+    if (a >= 0 && b >= 0) think_tok = (uint32_t)a, think_end_tok = (uint32_t)b;
+    has_think = eng.qwen35 || (c && c->think && a >= 0 && b >= 0);
+    say("chat format %s (%s), %s", t, eng.dense ? "dense model" : "Qwen3.5", has_think ? "thinks" : "no thinking");
+}
+
 int main(void) {
     if (rename(LOG_FILE, LOG_PREV)) unlink(LOG_FILE);   // the last log of this app is kept, as LOG_PREV
     say("starting");
@@ -2054,12 +2284,19 @@ int main(void) {
     choose_model_at_start();
     loading((void*)tr(S_PREPARING), 0.0f, NULL);
     size_t tsize;
-    uint8_t* tdata = read_all(ASSETS "/tokenizer.bin", &tsize);
+    uint8_t* tdata = NULL;
+    if (engine_model_dir) {   // Lumen 1.20: a model of another family has its own tokenizer in its folder
+        char tp[200];
+        snprintf(tp, sizeof(tp), "%s/tokenizer.bin", engine_model_dir);
+        tdata = read_all(tp, &tsize);
+    }
+    if (!tdata) tdata = read_all(ASSETS "/tokenizer.bin", &tsize);
     if (!tdata || tok_load(&tok, tdata, tsize)) show_error("tokenizer.bin");
     say("tokenizer: %u tokens", tok.n_vocab);
     eng_margin_mb = 64 - ui_screen_pool_mb();   // (the screen block came out of the system's 64 MiB)
     const char* eng_assets = ASSETS;
     if (engine_init(&eng, eng_assets, loading, (void*)tr(S_LOADING_MODEL))) show_error(eng.error);
+    chat_format_setup();
     say("language model ready; GPU memory used %u of %u MiB; context cache %s, %u tokens (%u while voice mode "
         "borrows %u MiB)", (unsigned)(eng.next >> 20), (unsigned)(eng.mem_size >> 20),
         eng.tq ? "TurboQuant 4-bit" : "fp16 k + int8 v", eng.max_seq, eng.lend_ctx, (unsigned)(eng.kv_split >> 20));
@@ -2099,7 +2336,7 @@ int main(void) {
     {   // Lumen: web search as it was left
         size_t wn = 0;
         char* wt = (char*)read_all(LUMEN_DIR "/web.txt", &wn);
-        web_on = wt && wn && wt[0] == '1';
+        web_on = wt && wn ? (wt[0] == '1' ? 1 : wt[0] == '2' ? 2 : 0) : 0;
         free(wt);
     }
     api_set_model(MODEL_NAME);
@@ -2141,9 +2378,9 @@ int main(void) {
             chats_screen();
             prev = read_buttons();
         } else if ((pressed & ORBIS_PAD_BUTTON_RIGHT) && !(buttons & (ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN))) {
-            web_on = !web_on;   // Lumen: web search on / off
-            save_text(LUMEN_DIR "/web.txt", web_on ? "1" : "0");
-            toast(web_on ? S_WEB_ON_TOAST : S_WEB_OFF_TOAST);
+            web_on = web_on == 0 ? 2 : web_on == 2 ? 1 : 0;   // Lumen: web search off -> auto -> always -> off
+            save_text(LUMEN_DIR "/web.txt", web_on == 1 ? "1" : web_on == 2 ? "2" : "0");
+            toast(web_on == 1 ? S_WEB_ON_TOAST : web_on == 2 ? S_WEB_AUTO_TOAST : S_WEB_OFF_TOAST);
         }
         else if (pressed & ORBIS_PAD_BUTTON_R3) think_toggle();
         else if (pressed & ORBIS_PAD_BUTTON_TOUCH_PAD) {

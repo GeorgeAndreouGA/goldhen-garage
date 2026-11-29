@@ -19,7 +19,7 @@ import build as b
 ROOT = b.ROOT
 OUT = ROOT / "build" / "lumen"
 PKGDIR = OUT / "pkg"
-TITLE, VERSION, TITLE_ID = "Lumen", "1.10", "LUMN00001"
+TITLE, VERSION, TITLE_ID = "Lumen", "1.20", "LUMN00001"
 REMOTE = "/data/pkg/Lumen.pkg"
 # --models=DIR: every folder in DIR (one per model: model.idx, mtp.idx, weights, model.json) goes to /app0/models/<id>;
 # --voice=DIR: the voice files (parakeet-v3-q4i.bin, chatterbox-t3.bin, chatterbox-s3gen-mf.bin) go to /app0/models

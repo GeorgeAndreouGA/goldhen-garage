@@ -15,11 +15,37 @@
 
 static uint32_t rd32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
+static uint64_t vhash_key(const uint8_t* b, int n) {   // FNV-1a of the bytes, never 0
+    uint64_t h = 1469598103934665603ull;
+    for (int i = 0; i < n; i++) h = (h ^ b[i]) * 1099511628211ull;
+    return h | 1;
+}
+
+static int32_t vlookup(const Tokenizer* t, const uint8_t* b, int n) {
+    if (!t->vkeys) return -1;
+    uint64_t key = vhash_key(b, n);
+    for (uint32_t h = (uint32_t)(key >> 20) & t->vmask; t->vkeys[h]; h = (h + 1) & t->vmask)
+        if (t->vkeys[h] == key) {
+            uint32_t id = t->vid[h];
+            if (t->raw_len[id] == n && !memcmp(t->raw[id], b, n)) return (int32_t)id;
+        }
+    return -1;
+}
+
+int32_t tok_find(const Tokenizer* t, const char* text) {
+    int n = (int)strlen(text);
+    for (uint32_t i = 0; i < t->n_vocab; i++)
+        if (t->raw_len[i] == n && !memcmp(t->raw[i], text, n)) return (int32_t)i;
+    return -1;
+}
+
 int tok_load(Tokenizer* t, const uint8_t* data, size_t size) {
-    if (size < 12 + 1024 || memcmp(data, "PTOK", 4)) return -1;
+    int v2 = size >= 16 + 1024 && !memcmp(data, "PTK2", 4);
+    if (!v2 && (size < 12 + 1024 || memcmp(data, "PTOK", 4))) return -1;
     memset(t, 0, sizeof(*t));
     t->n_vocab = rd32(data + 4);
     t->n_merges = rd32(data + 8);
+    if (v2) t->flags = rd32(data + 12), data += 4;   // (the rest is laid out as PTOK, 4 bytes further)
     t->byte_id = (const uint32_t*)(data + 12);
     const uint8_t* p = data + 12 + 1024;
     t->raw = malloc(sizeof(*t->raw) * t->n_vocab);
@@ -47,7 +73,27 @@ int tok_load(Tokenizer* t, const uint8_t* data, size_t size) {
             t->merged[h] = rd32(p + 8);
         }
     }
-    return (size_t)(p - data) == size ? 0 : -2;
+    if (t->flags & 6) {   // the vocabulary by its bytes (whole pre-tokens; SentencePiece's characters)
+        uint32_t vc = 1;
+        while (vc < t->n_vocab * 2) vc <<= 1;
+        t->vmask = vc - 1;
+        t->vkeys = calloc(vc, sizeof(uint64_t));
+        t->vid = malloc(vc * sizeof(uint32_t));
+        uint8_t* is_byte = calloc(t->n_vocab, 1);   // (SentencePiece's <0xNN> tokens are not characters)
+        if (t->flags & 2)
+            for (int b = 0; b < 256; b++)
+                if (t->byte_id[b] < t->n_vocab) is_byte[t->byte_id[b]] = 1;
+        for (uint32_t i = 0; i < t->n_vocab; i++) {
+            if (t->special[i] || !t->raw_len[i] || is_byte[i]) continue;
+            uint64_t key = vhash_key(t->raw[i], t->raw_len[i]);
+            uint32_t h = (uint32_t)(key >> 20) & t->vmask;
+            while (t->vkeys[h]) h = (h + 1) & t->vmask;
+            t->vkeys[h] = key;
+            t->vid[h] = i;
+        }
+        free(is_byte);
+    }
+    return (size_t)(p - data) == size - (v2 ? 4 : 0) ? 0 : -2;
 }
 
 static int find_merge(const Tokenizer* t, uint32_t a, uint32_t b, uint32_t* merged) {
@@ -97,6 +143,7 @@ static int is_letter(uint32_t c) {
 }
 
 // Length in bytes of the pre-token starting at byte i.
+static uint32_t t_flags;   // (the tokenizer's flags, for pretoken)
 static int pretoken(const uint8_t* s, int n, int i) {
     int l0, l1;
     uint32_t c = next_cp(s, n, i, &l0);
@@ -129,8 +176,16 @@ static int pretoken(const uint8_t* s, int n, int i) {
         }
         if (k > j) return k - i;
     }
-    // 3. \p{N}
-    if (is_num(c)) return l0;
+    // 3. \p{N} (Llama 3: \p{N}{1,3})
+    if (is_num(c)) {
+        int k = i + l0;
+        for (int d = 1; (t_flags & 1) && d < 3 && k < n; d++) {
+            uint32_t ck = next_cp(s, n, k, &l1);
+            if (!is_num(ck)) break;
+            k += l1;
+        }
+        return k - i;
+    }
     // 4. ' '?[^\s\p{L}\p{N}]+[\r\n]*
     {
         int j = i;
@@ -171,11 +226,8 @@ static int pretoken(const uint8_t* s, int n, int i) {
     return l0;
 }
 
-static int bpe(const Tokenizer* t, const uint8_t* s, int n, uint32_t* out, int max) {
-    uint32_t buf[512];
-    if (n > 512) n = 512;
-    for (int i = 0; i < n; i++) buf[i] = t->byte_id[s[i]];
-    int len = n;
+// BPE over n symbols already in buf: the pair with the lowest merge rank first, until none merges.
+static int merge_all(const Tokenizer* t, uint32_t* buf, int len) {
     for (;;) {
         int best = -1, best_i = -1;
         uint32_t best_id = 0, m;
@@ -192,14 +244,53 @@ static int bpe(const Tokenizer* t, const uint8_t* s, int n, uint32_t* out, int m
         memmove(buf + best_i + 1, buf + best_i + 2, (len - best_i - 2) * sizeof(uint32_t));
         len--;
     }
+    return len;
+}
+
+static int bpe(const Tokenizer* t, const uint8_t* s, int n, uint32_t* out, int max) {
+    uint32_t buf[512];
+    if (n > 512) n = 512;
+    if (t->flags & 4) {   // ignore_merges: a pre-token that is a token is taken as it is
+        int32_t id = vlookup(t, s, n);
+        if (id >= 0 && max > 0) {
+            out[0] = (uint32_t)id;
+            return 1;
+        }
+    }
+    for (int i = 0; i < n; i++) buf[i] = t->byte_id[s[i]];
+    int len = merge_all(t, buf, n);
     if (len > max) len = max;
     memcpy(out, buf, len * sizeof(uint32_t));
+    return len;
+}
+
+// SentencePiece-style (Gemma): no pre-tokens; each character is its token, or its bytes' <0xNN> tokens if the
+// vocabulary does not have it; then the merges over the whole text.
+static int sp_encode(const Tokenizer* t, const uint8_t* s, int n, uint32_t* out, int max) {
+    uint32_t* buf = malloc((size_t)(n + 1) * 4);
+    if (!buf) return 0;
+    int len = 0;
+    for (int i = 0; i < n;) {
+        int l;
+        next_cp(s, n, i, &l);
+        int32_t id = vlookup(t, s + i, l);
+        if (id >= 0) buf[len++] = (uint32_t)id;
+        else
+            for (int k = 0; k < l; k++) buf[len++] = t->byte_id[s[i + k]];
+        i += l;
+    }
+    len = merge_all(t, buf, len);
+    if (len > max) len = max;
+    memcpy(out, buf, len * sizeof(uint32_t));
+    free(buf);
     return len;
 }
 
 int tok_encode(const Tokenizer* t, const char* utf8, uint32_t* out, int max) {
     const uint8_t* s = (const uint8_t*)utf8;
     int n = (int)strlen(utf8), i = 0, count = 0;
+    if (t->flags & 2) return sp_encode(t, s, n, out, max);
+    t_flags = t->flags;
     while (i < n && count < max) {
         int l = pretoken(s, n, i);
         count += bpe(t, s + i, l, out + count, max - count);
