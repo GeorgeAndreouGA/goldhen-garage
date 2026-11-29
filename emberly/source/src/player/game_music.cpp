@@ -1,5 +1,7 @@
 #include "player/game_music.hpp"
 
+#include <algorithm>
+
 #include "net/url.hpp"
 
 namespace playfin::player {
@@ -83,6 +85,79 @@ std::string gameMusicText(const jellyfin::Session& session, const Queue& queue, 
         text += "needs_signin 1\n";  // signed in before game music had its own sign-in
     }
     return text + lines;
+}
+
+namespace {
+
+constexpr const char* kAudioPath = "/Audio/";
+constexpr const char* kStreamPath = "/stream.mp3?";
+
+// where a track line's item id starts and how long it is: npos when the line holds no stream address
+std::pair<std::size_t, std::size_t> trackIdIn(const std::string& line) {
+    if (line.rfind("track ", 0) != 0) {
+        return {std::string::npos, 0};
+    }
+    const std::size_t audio = line.rfind(kAudioPath);
+    if (audio == std::string::npos) {
+        return {std::string::npos, 0};
+    }
+    const std::size_t start = audio + std::char_traits<char>::length(kAudioPath);
+    const std::size_t stream = line.find(kStreamPath, start);
+    if (stream == std::string::npos || stream == start || line.find('/', start) != stream) {
+        return {std::string::npos, 0};
+    }
+    return {start, stream - start};
+}
+
+}  // namespace
+
+std::vector<std::string> gameMusicTrackIds(const std::string& text) {
+    std::vector<std::string> ids;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t end = text.find('\n', at);
+        if (end == std::string::npos) {
+            end = text.size();
+        }
+        const std::string line = text.substr(at, end - at);
+        const auto [start, length] = trackIdIn(line);
+        if (start != std::string::npos) {
+            std::string id = line.substr(start, length);
+            if (std::find(ids.begin(), ids.end(), id) == ids.end()) {
+                ids.push_back(std::move(id));
+            }
+        }
+        at = end + 1;
+    }
+    return ids;
+}
+
+std::string gameMusicWithSources(const std::string& text, const std::map<std::string, std::string>& sources) {
+    std::string out;
+    out.reserve(text.size() + sources.size() * 48);
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t end = text.find('\n', at);
+        const bool last = end == std::string::npos;
+        if (last) {
+            end = text.size();
+        }
+        std::string line = text.substr(at, end - at);
+        const auto [start, length] = trackIdIn(line);
+        if (start != std::string::npos && line.find("MediaSourceId=") == std::string::npos) {
+            const auto found = sources.find(line.substr(start, length));
+            if (found != sources.end() && !found->second.empty()) {
+                const std::size_t query = start + length + std::char_traits<char>::length(kStreamPath);
+                line.insert(query, "MediaSourceId=" + net::urlEncode(found->second) + "&");
+            }
+        }
+        out += line;
+        if (!last) {
+            out += '\n';
+        }
+        at = end + 1;
+    }
+    return out;
 }
 
 }  // namespace playfin::player

@@ -402,6 +402,26 @@ core::Result<Item> Client::item(const std::string& id, const core::CancelToken& 
     return parsed<Item>(request("GET", path + query.str(), {}, token), parseItem);
 }
 
+core::Result<std::vector<std::pair<std::string, std::string>>> Client::mediaSourceIds(
+    const std::vector<std::string>& ids, const core::CancelToken& token) const {
+    std::vector<std::pair<std::string, std::string>> out;
+    if (ids.empty()) {
+        return out;
+    }
+    net::Query query = userQuery();
+    query.add("ids", join(ids)).add("fields", "MediaSources").add("enableImages", "false");
+    auto page = parsed<ItemPage>(request("GET", userPath("/Items", "/Items") + query.str(), {}, token), parseItemPage);
+    if (!page.ok()) {
+        return page.error();
+    }
+    for (const Item& item : page.value().items) {
+        if (!item.id.empty() && !item.mediaSources.empty() && !item.mediaSources.front().id.empty()) {
+            out.emplace_back(item.id, item.mediaSources.front().id);
+        }
+    }
+    return out;
+}
+
 core::Result<ItemPage> Client::seasons(const std::string& seriesId, const core::CancelToken& token) const {
     net::Query query = userQuery();
     query.add("fields", kFields).add("enableImageTypes", kImageTypes);

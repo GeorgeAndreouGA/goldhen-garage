@@ -135,6 +135,9 @@ public:
     core::Result<ItemPage> nextUp(int limit, const core::CancelToken& token = {}) const;
     core::Result<ItemPage> items(const ItemQuery& query, const core::CancelToken& token = {}) const;
     core::Result<Item> item(const std::string& id, const core::CancelToken& token = {}) const;
+    // The first media source of each item (Emby's MediaSourceId differs from the item's id), by item id.
+    core::Result<std::vector<std::pair<std::string, std::string>>> mediaSourceIds(
+        const std::vector<std::string>& ids, const core::CancelToken& token = {}) const;
     core::Result<ItemPage> seasons(const std::string& seriesId, const core::CancelToken& token = {}) const;
     // A season's episodes, or every season's in order when `seasonId` is empty.
     core::Result<ItemPage> episodes(const std::string& seriesId, const std::string& seasonId,

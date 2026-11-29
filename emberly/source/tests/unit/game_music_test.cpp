@@ -159,3 +159,25 @@ TEST_CASE("a queue's play order from the current track") {
     CHECK(queue.fromCurrent(true, 2).size() == 2);
     CHECK(Queue{}.fromCurrent(true, 5).empty());
 }
+
+TEST_CASE("game music: each track is told its media source (Emby converts only a named one)") {
+    Queue queue(1);
+    auto list = tracks(3);
+    list.push_back(list[0]);  // the same song twice
+    queue.set(list, 0, false);
+    player::GameMusicSnapshot snapshot;
+    snapshot.playing = true;
+    const std::string text = player::gameMusicText(embySession(), queue, snapshot);
+    const auto ids = player::gameMusicTrackIds(text);
+    CHECK(ids == std::vector<std::string>{"id0", "id1", "id2"});
+    const std::string out = player::gameMusicWithSources(text, {{"id0", "mediasource_7"}, {"id2", "a b"}});
+    CHECK(out.find("/Audio/id0/stream.mp3?MediaSourceId=mediasource_7&AudioCodec=mp3") != std::string::npos);
+    CHECK(out.find("/Audio/id2/stream.mp3?MediaSourceId=a%20b&") != std::string::npos);
+    CHECK(out.find("/Audio/id1/stream.mp3?AudioCodec=mp3") != std::string::npos);  // unknown: as it was
+    CHECK(player::gameMusicWithSources(out, {{"id0", "other"}}) == out);          // never twice
+    // the plugin still reads it, with the same tracks
+    bgm_queue parsed = parse(out);
+    CHECK(parsed.count == 4);
+    CHECK(std::string(parsed.tracks[0].url).find("MediaSourceId=mediasource_7") != std::string::npos);
+    bgm_free_queue(&parsed);
+}
