@@ -1,5 +1,7 @@
 #include "app/shell/library_query.hpp"
 
+#include <algorithm>
+
 namespace playfin::app {
 
 namespace {
@@ -32,11 +34,43 @@ const char* sortByFor(LibrarySort sort) {
         return "ProductionYear,SortName";
     case LibrarySort::Rating:
         return "CommunityRating,SortName";
+    case LibrarySort::Artist:
+        return "AlbumArtist,Album,SortName";
+    case LibrarySort::Album:
+        return "Album,ParentIndexNumber,IndexNumber,SortName";
+    case LibrarySort::PlayCount:
+        return "PlayCount,SortName";
     }
     return "SortName";
 }
 
+bool ascendingFirst(LibrarySort sort) {
+    return sort == LibrarySort::Name || sort == LibrarySort::Artist || sort == LibrarySort::Album;
+}
+
 }  // namespace
+
+std::string librarySortBy(LibrarySort sort) { return sortByFor(sort); }
+
+std::vector<std::string> libraryFilters(LibraryFilter filter) {
+    if (filter == LibraryFilter::Unplayed) {
+        return {"IsUnplayed"};
+    }
+    if (filter == LibraryFilter::Favorites) {
+        return {"IsFavorite"};
+    }
+    return {};
+}
+
+LibraryChoice nextSortOf(LibraryChoice choice, const std::vector<LibrarySort>& order) {
+    if (order.empty()) {
+        return choice;
+    }
+    auto it = std::find(order.begin(), order.end(), choice.sort);
+    choice.sort = it == order.end() || it + 1 == order.end() ? order.front() : *(it + 1);
+    choice.descending = !ascendingFirst(choice.sort);
+    return choice;
+}
 
 jellyfin::ItemQuery libraryQuery(const jellyfin::Item& library, const LibraryChoice& choice, int startIndex) {
     jellyfin::ItemQuery query;
@@ -45,33 +79,14 @@ jellyfin::ItemQuery libraryQuery(const jellyfin::Item& library, const LibraryCho
     query.recursive = !query.includeTypes.empty();
     query.sortBy = sortByFor(choice.sort);
     query.descending = choice.descending;
-    if (choice.filter == LibraryFilter::Unplayed) {
-        query.filters = {"IsUnplayed"};
-    } else if (choice.filter == LibraryFilter::Favorites) {
-        query.filters = {"IsFavorite"};
-    }
+    query.filters = libraryFilters(choice.filter);
     query.startIndex = startIndex;
     query.limit = kPage;
     return query;
 }
 
 LibraryChoice nextSort(LibraryChoice choice) {
-    switch (choice.sort) {
-    case LibrarySort::Name:
-        choice.sort = LibrarySort::DateAdded;
-        break;
-    case LibrarySort::DateAdded:
-        choice.sort = LibrarySort::Year;
-        break;
-    case LibrarySort::Year:
-        choice.sort = LibrarySort::Rating;
-        break;
-    case LibrarySort::Rating:
-        choice.sort = LibrarySort::Name;
-        break;
-    }
-    choice.descending = choice.sort != LibrarySort::Name;
-    return choice;
+    return nextSortOf(choice, {LibrarySort::Name, LibrarySort::DateAdded, LibrarySort::Year, LibrarySort::Rating});
 }
 
 LibraryFilter nextFilter(LibraryFilter filter) {

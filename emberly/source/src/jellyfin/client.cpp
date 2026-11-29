@@ -445,11 +445,15 @@ core::Result<ItemPage> Client::musicGenres(const std::string& libraryId, int sta
 }
 
 core::Result<ItemPage> Client::artists(const std::string& libraryId, int startIndex, int limit,
-                                       const core::CancelToken& token) const {
+                                       const core::CancelToken& token, const ItemQuery& order) const {
     net::Query query = userQuery();
     query.add("parentId", libraryId)
-        .add("sortBy", "SortName")
-        .add("startIndex", startIndex)
+        .add("sortBy", order.sortBy.empty() ? std::string("SortName") : order.sortBy)
+        .add("sortOrder", order.descending ? "Descending" : "Ascending");
+    if (!order.filters.empty()) {
+        query.add("filters", join(order.filters));
+    }
+    query.add("startIndex", startIndex)
         .add("limit", limit)
         .add("fields", kFields)
         .add("enableImageTypes", kImageTypes);

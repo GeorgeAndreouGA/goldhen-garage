@@ -8,7 +8,7 @@
 
 namespace playfin::app {
 
-enum class LibrarySort { Name, DateAdded, Year, Rating };
+enum class LibrarySort { Name, DateAdded, Year, Rating, Artist, Album, PlayCount };
 enum class LibraryFilter { All, Unplayed, Favorites };
 
 // How a library is listed; kept per library for the session.
@@ -24,6 +24,12 @@ jellyfin::ItemQuery libraryQuery(const jellyfin::Item& library, const LibraryCho
 // The following sort (Name, Date added, Year, Rating, then Name again) in its natural order: names ascending, the
 // others newest or best first. The filter is kept.
 LibraryChoice nextSort(LibraryChoice choice);
+// The same along `order` (the sorts one music tab offers); a sort it does not hold goes to its first.
+LibraryChoice nextSortOf(LibraryChoice choice, const std::vector<LibrarySort>& order);
+// The server's sortBy for a sort (ties broken by name).
+std::string librarySortBy(LibrarySort sort);
+// The server's filters for a filter.
+std::vector<std::string> libraryFilters(LibraryFilter filter);
 LibraryFilter nextFilter(LibraryFilter filter);
 
 // The libraries in the user's order (ids in `order`), the ones it does not name after them in the server's order.

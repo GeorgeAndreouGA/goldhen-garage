@@ -143,8 +143,9 @@ public:
     core::Result<core::Unit> setPlayed(const std::string& id, bool played, const core::CancelToken& token = {}) const;
 
     // music
+    // `order`: its sortBy, descending and filters (the rest of it is not used)
     core::Result<ItemPage> artists(const std::string& libraryId, int startIndex, int limit,
-                                   const core::CancelToken& token = {}) const;
+                                   const core::CancelToken& token = {}, const ItemQuery& order = {}) const;
     core::Result<ItemPage> musicGenres(const std::string& libraryId, int startIndex, int limit,
                                        const core::CancelToken& token = {}) const;
     core::Result<ItemPage> playlistItems(const std::string& playlistId, const core::CancelToken& token = {}) const;
