@@ -86,3 +86,28 @@ TEST_CASE("libraries in the user's order, the others after in the server's order
     CHECK(ordered[3].id == "shows");
     CHECK(app::orderLibraries(libraries, {}).front().id == "movies");
 }
+
+TEST_CASE("music sorts: a tab's own cycle, each in its natural order") {
+    const std::vector<LibrarySort> songs = {LibrarySort::Name, LibrarySort::Artist, LibrarySort::Album,
+                                            LibrarySort::DateAdded, LibrarySort::PlayCount};
+    LibraryChoice choice;
+    choice = app::nextSortOf(choice, songs);
+    CHECK(choice.sort == LibrarySort::Artist);
+    CHECK_FALSE(choice.descending);
+    choice = app::nextSortOf(choice, songs);
+    CHECK(choice.sort == LibrarySort::Album);
+    choice = app::nextSortOf(choice, songs);
+    CHECK(choice.sort == LibrarySort::DateAdded);
+    CHECK(choice.descending);
+    choice = app::nextSortOf(choice, songs);
+    CHECK(choice.sort == LibrarySort::PlayCount);
+    CHECK(choice.descending);
+    choice = app::nextSortOf(choice, songs);
+    CHECK(choice.sort == LibrarySort::Name);
+    choice.sort = LibrarySort::Rating;  // not one of the tab's
+    CHECK(app::nextSortOf(choice, songs).sort == LibrarySort::Name);
+    CHECK(app::librarySortBy(LibrarySort::PlayCount) == "PlayCount,SortName");
+    CHECK(app::librarySortBy(LibrarySort::Artist) == "AlbumArtist,Album,SortName");
+    CHECK(app::librarySortBy(LibrarySort::Album) == "Album,ParentIndexNumber,IndexNumber,SortName");
+    CHECK(app::libraryFilters(LibraryFilter::Favorites) == std::vector<std::string>{"IsFavorite"});
+}

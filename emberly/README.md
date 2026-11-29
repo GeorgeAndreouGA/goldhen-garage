@@ -1,6 +1,6 @@
 # Emberly (PS4 client for Emby)
 
-Emberly 2.4.0 is a fork of [Playfin](https://github.com/LowganDev/PlayfinPS4) 2.3.1, a native GoldHEN client for Jellyfin (GPL-3.0). It has been ported so it also talks to **Emby 4.x** servers. Jellyfin servers still work.
+Emberly 2.4.1 is a fork of [Playfin](https://github.com/LowganDev/PlayfinPS4) 2.3.1, a native GoldHEN client for Jellyfin (GPL-3.0). It has been ported so it also talks to **Emby 4.x** servers. Jellyfin servers still work.
 
 The fork keeps all of Playfin's features: movies, TV, and music with a queue that keeps playing while you browse; search; direct play of H.264, HEVC, VP9 and AV1 up to 1080p, with a server transcode as the fallback; resume and played status; subtitles and audio tracks; and downloads.
 
@@ -22,6 +22,11 @@ In this folder: `IV0001-EMBR00001_00-EMBERLYPS4000000.pkg` is the app, `emberly_
 - **Self-update.** Playfin's update check is turned off, because it would offer Playfin's own packages.
 
 The main files (in `source/`) are `src/jellyfin/client.{hpp,cpp}`, `src/jellyfin/models.*`, `src/jellyfin/store.*`, `src/player/session.cpp` and `src/app/shell/session.cpp`. The tests are in `tests/unit/emby_client_test.cpp`.
+
+## New in 2.4.1
+
+- **Music sort and filters.** Albums, Songs, Artists and Playlists each have Sort (Name, Artist, Album, Date added, Year, Rating, Most played, as fits the tab), Ascending/Descending and Filter (All, Unplayed, Favorites). Each tab keeps its own choice.
+- **Game music certificates.** Emberly reads the server's certificates for the plugin over a new connection every time (a reused one reports none), so `game-music-ca.pem` is written on the first try.
 
 ## Look
 

@@ -337,6 +337,14 @@ TEST_CASE("music: album artists, an artist's albums and a playlist's tracks") {
     CHECK(artists.value().items.size() == 3);
     CHECK(server.last().path == "/Artists/AlbumArtists");
     CHECK(server.last().target.find("parentId=lib-music") != std::string::npos);
+    ItemQuery order;
+    order.sortBy = "DateCreated,SortName";
+    order.descending = true;
+    order.filters = {"IsFavorite"};
+    REQUIRE(client.artists("lib-music", 0, 100, {}, order).ok());
+    CHECK(server.last().target.find("sortBy=DateCreated%2CSortName") != std::string::npos);
+    CHECK(server.last().target.find("sortOrder=Descending") != std::string::npos);
+    CHECK(server.last().target.find("filters=IsFavorite") != std::string::npos);
     ItemQuery query;
     query.albumArtistId = "6233866b316f71faa355d1f0d999f963";
     query.includeTypes = {"MusicAlbum"};

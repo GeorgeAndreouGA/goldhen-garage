@@ -64,7 +64,7 @@ public:
         : ShellScreen(session),
           library_(std::move(library)),
           genre_(std::move(genre)),
-          choice_(session.libraryChoices[library_.id]) {
+          choice_(choiceFor(Mode::Albums)) {
         auto* column = addPage(*this, genre_.id.empty() ? library_.name : library_.name + " \xC2\xB7 " + genre_.name);
         count_ = column->add<ui::Label>(ui::tr("shell.loading"), bodyText());
         count_->color = ui::theme().textSecondary;
@@ -78,10 +78,20 @@ public:
         const bool tabs = genre_.id.empty();
         artists_->visible = playlists_->visible = genres_->visible = songs_->visible = tabs;
         albums_->visible = tabs;
-        sort_ = bar->add<ui::Button>("", [this] {
-            choice_ = nextSort(choice_);
-            session_.libraryChoices[library_.id] = choice_;
-            show(Mode::Albums);
+        // how the tab is listed (kept per tab for the session); genres are listed by name only
+        sort_ = bar->add<ui::Button>("", [this] { change(nextSortOf(choice_, sortsOf(mode_))); });
+        order_ = bar->add<ui::Button>("", [this] {
+            LibraryChoice next = choice_;
+            next.descending = !next.descending;
+            change(next);
+        });
+        filter_ = bar->add<ui::Button>("", [this] {
+            LibraryChoice next = choice_;
+            next.filter = nextFilter(next.filter);
+            if (next.filter == LibraryFilter::Unplayed && !unplayedFilter(mode_)) {
+                next.filter = nextFilter(next.filter);
+            }
+            change(next);
         });
         grid_ = column->add<ui::Grid>(cardSize(CardShape::Square), ui::theme().cardGap, kGridColumns);
         grid_->padding = ui::Insets::all(40);
@@ -111,6 +121,82 @@ public:
     }
 
 private:
+    static std::vector<LibrarySort> sortsOf(Mode mode) {
+        switch (mode) {
+        case Mode::Albums:
+            return {LibrarySort::Name,  LibrarySort::Artist, LibrarySort::DateAdded,
+                    LibrarySort::Year,  LibrarySort::Rating, LibrarySort::PlayCount};
+        case Mode::Songs:
+            return {LibrarySort::Name, LibrarySort::Artist, LibrarySort::Album,
+                    LibrarySort::DateAdded, LibrarySort::Year, LibrarySort::PlayCount};
+        case Mode::Artists:
+            return {LibrarySort::Name, LibrarySort::DateAdded, LibrarySort::PlayCount};
+        case Mode::Playlists:
+            return {LibrarySort::Name, LibrarySort::DateAdded};
+        case Mode::Genres:
+            break;
+        }
+        return {};
+    }
+    static bool unplayedFilter(Mode mode) { return mode == Mode::Albums || mode == Mode::Songs; }
+
+    std::string choiceKey(Mode mode) const {
+        static const char* const names[] = {"", "#artists", "#playlists", "#genres", "#songs"};
+        return library_.id + names[static_cast<int>(mode)] + (genre_.id.empty() ? "" : "#" + genre_.id);
+    }
+
+    // a choice of the tab's that the tab offers (one kept from another version may not be)
+    LibraryChoice choiceFor(Mode mode) const {
+        const auto found = session_.libraryChoices.find(choiceKey(mode));
+        LibraryChoice choice = found == session_.libraryChoices.end() ? LibraryChoice{} : found->second;
+        const auto sorts = sortsOf(mode);
+        if (std::find(sorts.begin(), sorts.end(), choice.sort) == sorts.end()) {
+            choice.sort = LibrarySort::Name;
+            choice.descending = false;
+        }
+        if (choice.filter == LibraryFilter::Unplayed && !unplayedFilter(mode)) {
+            choice.filter = LibraryFilter::All;
+        }
+        return choice;
+    }
+
+    void change(const LibraryChoice& choice) {
+        session_.libraryChoices[choiceKey(mode_)] = choice;
+        show(mode_);
+    }
+
+    static std::string sortName(LibrarySort sort) {
+        switch (sort) {
+        case LibrarySort::Name:
+            return ui::tr("shell.library.sort.name");
+        case LibrarySort::DateAdded:
+            return ui::tr("shell.library.sort.date_added");
+        case LibrarySort::Year:
+            return ui::tr("shell.library.sort.year");
+        case LibrarySort::Rating:
+            return ui::tr("shell.library.sort.rating");
+        case LibrarySort::Artist:
+            return ui::tr("shell.library.sort.artist");
+        case LibrarySort::Album:
+            return ui::tr("shell.library.sort.album");
+        case LibrarySort::PlayCount:
+            return ui::tr("shell.library.sort.play_count");
+        }
+        return {};
+    }
+
+    static std::string filterName(LibraryFilter filter) {
+        switch (filter) {
+        case LibraryFilter::All:
+            return ui::tr("shell.library.filter.all");
+        case LibraryFilter::Unplayed:
+            return ui::tr("music.filter.unplayed");
+        case LibraryFilter::Favorites:
+            return ui::tr("shell.library.filter.favorites");
+        }
+        return {};
+    }
+
     // a genre: its albums; a song: it plays, the songs listed after it follow
     void press(const jellyfin::Item& item) {
         if (item.type == jellyfin::ItemType::MusicGenre) {
@@ -134,18 +220,17 @@ private:
         playlists_->setPrimary(mode_ == Mode::Playlists);
         genres_->setPrimary(mode_ == Mode::Genres);
         songs_->setPrimary(mode_ == Mode::Songs);
-        sort_->visible = mode_ == Mode::Albums;
-        const char* sortKey = choice_.sort == LibrarySort::DateAdded ? "shell.library.sort.date_added"
-                              : choice_.sort == LibrarySort::Year    ? "shell.library.sort.year"
-                              : choice_.sort == LibrarySort::Rating  ? "shell.library.sort.rating"
-                                                                     : "shell.library.sort.name";
-        sort_->setText(ui::tr("shell.library.sort", {ui::tr(sortKey)}));
+        sort_->visible = order_->visible = filter_->visible = mode_ != Mode::Genres;
+        sort_->setText(ui::tr("shell.library.sort", {sortName(choice_.sort)}));
+        order_->setText(ui::tr(choice_.descending ? "shell.library.descending" : "shell.library.ascending"));
+        filter_->setText(ui::tr("shell.library.filter", {filterName(choice_.filter)}));
         sort_->parent()->markDirty();
     }
 
     // a new listing: pages of the previous one still on their way are dropped
     void show(Mode mode) {
         mode_ = mode;
+        choice_ = choiceFor(mode);
         refreshBar();
         ++generation_;
         loading_ = false;
@@ -172,7 +257,11 @@ private:
         run<core::Result<jellyfin::ItemPage>>(
             [client, start, mode, library, genreId, choice, token]() -> core::Result<jellyfin::ItemPage> {
                 if (mode == Mode::Artists) {
-                    return client->artists(library.id, start, kPage, token);
+                    jellyfin::ItemQuery order;
+                    order.sortBy = librarySortBy(choice.sort);
+                    order.descending = choice.descending;
+                    order.filters = libraryFilters(choice.filter);
+                    return client->artists(library.id, start, kPage, token, order);
                 }
                 if (mode == Mode::Genres) {
                     return client->musicGenres(library.id, start, kPage, token);
@@ -184,11 +273,16 @@ private:
                 } else if (mode == Mode::Songs) {
                     query.parentId = library.id;
                     query.includeTypes = {"Audio"};
-                    query.sortBy = "SortName";
+                    query.sortBy = librarySortBy(choice.sort);
+                    query.descending = choice.descending;
+                    query.filters = libraryFilters(choice.filter);
                     query.startIndex = start;
                     query.limit = kPage;
                 } else {
                     query.includeTypes = {"Playlist"};
+                    query.sortBy = librarySortBy(choice.sort);
+                    query.descending = choice.descending;
+                    query.filters = libraryFilters(choice.filter);
                     query.startIndex = start;
                     query.limit = kPage;
                 }
@@ -228,6 +322,8 @@ private:
     ui::Button* genres_;
     ui::Button* songs_;
     ui::Button* sort_;
+    ui::Button* order_;
+    ui::Button* filter_;
     ui::Grid* grid_;
     ItemsSource* source_;
     int total_ = -1;

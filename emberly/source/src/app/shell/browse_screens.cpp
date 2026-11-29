@@ -434,6 +434,12 @@ private:
             return ui::tr("shell.library.sort.year");
         case LibrarySort::Rating:
             return ui::tr("shell.library.sort.rating");
+        case LibrarySort::Artist:
+            return ui::tr("shell.library.sort.artist");
+        case LibrarySort::Album:
+            return ui::tr("shell.library.sort.album");
+        case LibrarySort::PlayCount:
+            return ui::tr("shell.library.sort.play_count");
         }
         return {};
     }

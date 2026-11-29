@@ -309,6 +309,8 @@ core::Result<core::CertificateInfo> HttpClient::fetchCertificate(const std::stri
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
     curl_easy_setopt(curl, CURLOPT_CERTINFO, 1L);
+    curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1L);  // a reused connection reports no certificates
+    curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
     const CURLcode code = curl_easy_perform(curl);
     if (code == CURLE_ABORTED_BY_CALLBACK) {
         return core::makeError(core::ErrorKind::Cancelled, "cancelled");
@@ -364,6 +366,9 @@ core::Result<std::vector<std::string>> HttpClient::fetchCertificateChain(const s
         curl_easy_setopt(curl, CURLOPT_PINNEDPUBLICKEY, pin.c_str());
     }
     curl_easy_setopt(curl, CURLOPT_CERTINFO, 1L);
+    // a connection reused from the pool had no handshake, so it reports no certificates: always a new one
+    curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1L);
+    curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
     const CURLcode code = curl_easy_perform(curl);
     if (code == CURLE_ABORTED_BY_CALLBACK) {
         return core::makeError(core::ErrorKind::Cancelled, "cancelled");
