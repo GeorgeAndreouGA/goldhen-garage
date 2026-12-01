@@ -1,68 +1,103 @@
 # GoldHEN Garage
 
-Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/GoldHEN). Each folder holds one app: its full source code and a ready-to-install PKG.
+![emby_ps4, Lumen, Pad Tester and Ambient Frame](.github/banner.png)
 
-> **Status:** none of these apps has been run on a real console yet. They all build with a PS4 toolchain, and their screens and logic were checked in desktop or Linux test builds. Each app's README says what is still untested and which log or report to send if something goes wrong.
+Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/GoldHEN). Every app comes with its full source and a fake-signed PKG you can install straight away. Each one has its own title ID, so they sit next to each other and don't replace anything.
 
-## The apps
+| App | What it is | Version | Tested on a PS4? | Download |
+| --- | --- | --- | --- | --- |
+| [**emby_ps4**](emberly/) | Native Emby client: movies, TV and music, direct play up to 1080p | 2.4.4 | Yes | [PKG, 53 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/emberly/IV0001-EMBR00001_00-EMBERLYPS4000000.pkg) |
+| [**Lumen**](lumen/) | Offline AI chat on the PS4's own GPU, Qwen3.5 0.8B to 9B | 1.21 | Yes, every model | [PKG, 10.5 GB](https://huggingface.co/json78347/lumen-ps4/resolve/main/Lumen-1.21-full.pkg) (Hugging Face) |
+| [**Pad Tester**](pad-tester/) | Everything your controller reports, live: drift, triggers, touchpad, motion | 1.00 | Not yet | [PKG, 6.8 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/pad-tester/IV0000-PADT00001_00-PADTESTER0000000.pkg) |
+| [**Ambient Frame**](ambient-frame/) | Clock, photo frame and ambient music for when the PS4 sits idle | 1.02 | Not yet | [PKG, 6.3 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/ambient-frame/AmbientFrame_v1.02.pkg) |
 
-| App | What it does | PKG to install | Title ID |
-| --- | --- | --- | --- |
-| [**emby_ps4**](emberly/) (Emberly) | A media client for Emby (and Jellyfin) servers: movies, TV and music, with search, a play queue and direct play up to 1080p. A fork of [Playfin](https://github.com/LowganDev/PlayfinPS4). | [`IV0001-EMBR00001_00-EMBERLYPS4000000.pkg`](emberly/IV0001-EMBR00001_00-EMBERLYPS4000000.pkg) | `EMBR00001` |
-| [**Pad Tester**](pad-tester/) | Shows everything a controller reports, live: stick drift and range, trigger travel, every button, touchpad, motion, light bar and rumble. | [`IV0000-PADT00001_00-PADTESTER0000000.pkg`](pad-tester/IV0000-PADT00001_00-PADTESTER0000000.pkg) | `PADT00001` |
-| [**Ambient Frame**](ambient-frame/) | A clock, photo frame and ambient-music screen for when the PS4 is idle: photos from the web or your own, weather, night mode and eight generated soundscapes. | [`AmbientFrame_v1.02.pkg`](ambient-frame/AmbientFrame_v1.02.pkg) | `AMBF00001` |
-| [**Lumen**](lumen/) | Offline AI chat on the console's own GPU, with a choice of Qwen3.5 models (0.8B to 9B), voice chat with two voices, saved chats, automatic web search and a Python runner. A fork of [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm). The PKG (10.5 GB) is on Hugging Face. | [`Lumen-1.21-full.pkg`](https://huggingface.co/json78347/lumen-ps4/resolve/main/Lumen-1.21-full.pkg) | `LUMN00001` |
+The same PKGs are on the [Releases](https://github.com/GeorgeAndreouGA/goldhen-garage/releases) page. Pad Tester and Ambient Frame build and run in desktop test builds, but nobody has run them on a console yet. If you try one, an issue saying whether it worked helps a lot.
 
-## Screens
+## emby_ps4
 
-<table>
-  <tr>
-    <td width="50%"><a href="emberly/"><img src="emberly/screenshots/1-home.jpg" alt="Emberly home screen"></a><br><b>Emberly</b></td>
-    <td width="50%"><a href="lumen/"><img src="lumen/screenshots/chat.png" alt="Lumen chat screen"></a><br><b>Lumen</b></td>
-  </tr>
-  <tr>
-    <td><a href="pad-tester/"><img src="pad-tester/preview.png" alt="Pad Tester live view"></a><br><b>Pad Tester</b></td>
-    <td><a href="ambient-frame/"><img src="ambient-frame/previews/screens/centre.png" alt="Ambient Frame clock over a photo"></a><br><b>Ambient Frame</b></td>
-  </tr>
-</table>
+A native client for **Emby 4.x** servers. Jellyfin 10.10+ works too. It's a fork of [Playfin](https://github.com/LowganDev/PlayfinPS4) 2.3.1 by LowganDev, ported to Emby's API.
 
-These were rendered by each app's desktop test build, not captured on a console.
+- Movies, TV and music, with a play queue that keeps going while you browse
+- Direct play of H.264, HEVC, VP9 and AV1 up to 1080p. Anything else gets transcoded by the server
+- Resume points, played status, subtitles, audio track choice and downloads
+- Search, including artists
+- Works behind a reverse proxy: subdomain, subpath or custom port, HTTP or HTTPS
+- Finds Emby servers on your LAN by itself
 
-## Install a PKG
+This is an unofficial app. It isn't made by, or affiliated with, Emby.
 
-1. Download the app's PKG from [Releases](https://github.com/GeorgeAndreouGA/goldhen-garage/releases). Or open the app's folder above, click the `.pkg` file, then use **Download raw file**.
-2. Copy it to a USB stick (exFAT or FAT32; files over 4 GB such as Lumen's full PKG need exFAT), or send it to the console with GoldHEN's FTP server (port 2121) into `/data/pkg/`.
+<img src="emberly/screenshots/3-movie-library.jpg" alt="emby_ps4 movie library" width="720">
+
+## Lumen
+
+AI chat that runs on the PS4's GPU, with no internet needed. It's a fork of [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm) by Leonardo Alegría, whose GPU kernels run a 9-billion-parameter model at 31 to 39 tokens a second. Lumen keeps that engine and adds:
+
+- A model picker: Qwen3.5 0.8B, 2B, 4B and 9B, all in one PKG
+- Saved chats, a list per model
+- Web search (DuckDuckGo and Wikipedia) that can switch itself on when a question needs fresh facts. Off by default
+- A second voice for voice chat
+
+Garlic's voice chat, dictation, Python runner, think mode and OpenAI-compatible API are all still there. The PKG is 10.5 GB, so use an exFAT USB drive or give the link to a URL installer such as Direct Package Installer.
+
+<img src="lumen/screenshots/chat.png" alt="Lumen chat" width="720">
+
+## Pad Tester
+
+A controller diagnostic screen. Stick drift and roundness, trigger travel and where the digital click kicks in, every button with press counts, touchpad coverage, gyro and accelerometer, light bar and rumble tests. It's made for the DS4 (v1 and v2, USB or Bluetooth) and licensed third-party pads, and tells you when a pad simply lacks a feature.
+
+<img src="pad-tester/preview.png" alt="Pad Tester live view" width="720">
+
+## Ambient Frame
+
+Turns the PS4 into a smart display: a big clock, photos (Wikimedia picture of the day, NASA, Unsplash, Pexels or your own), local weather, night mode, and eight soundscapes generated in code. It can also shuffle your own MP3s.
+
+<img src="ambient-frame/previews/screens/centre.png" alt="Ambient Frame clock over a photo" width="720">
+
+The screenshots come from each app's desktop test build, not from a console capture.
+
+## Install
+
+1. Download the PKG from the table above.
+2. Copy it to a USB stick (exFAT or FAT32; Lumen's 10.5 GB PKG needs exFAT), or send it to `/data/pkg/` with GoldHEN's FTP server (port 2121). The direct links also work in URL installers such as Direct Package Installer.
 3. With GoldHEN running, go to **Settings › Debug Settings › Game › Package Installer** and install it.
 
-Every app uses its own title ID, so they install side by side and don't replace anything.
+Lumen needs firmware 9.00 to 14.00 (Garlic LLM's tested range). The other apps only use standard system libraries and should run on any firmware GoldHEN supports.
+
+## Bugs and requests
+
+[Open an issue](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new/choose). Say which app and version, your firmware and GoldHEN version, and your console (base, Slim or Pro). Attach the app's log if it has one:
+
+| App | Log |
+| --- | --- |
+| emby_ps4 | `/data/Emberly/playfin.log` |
+| Lumen | `/data/lumen_log.txt` |
+| Ambient Frame | `/data/photoframe/log.txt` |
+
+You can pull them off the console with GoldHEN's FTP server.
 
 ## Build from source
 
 Each app's README has a **Build** section. In short:
 
 - **Pad Tester and Ambient Frame:** [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2. Set `OO_PS4_TOOLCHAIN`, then run `make` inside the app's `source/` folder. On newer Linux distros PkgTool also needs `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and OpenSSL 1.1 on `LD_LIBRARY_PATH`.
-- **Emberly:** `emberly/source/scripts/build-ps4.sh`, which builds inside Docker with the `xfangfang/pacbrew` image.
+- **emby_ps4:** `emberly/source/scripts/build-ps4.sh`, which builds inside Docker with the `xfangfang/pacbrew` image.
 - **Lumen:** `lumen/source/build_chat.py`, which needs the OpenOrbis toolchain, clang with the amdgcn target, and Python with NumPy and Pillow.
-
-## Making a release
-
-Releases are made by the **Publish releases** workflow: open the **Actions** tab, pick **Publish releases**, then **Run workflow**. It makes one release per app version listed in [`.github/releases.tsv`](.github/releases.tsv), with that app's PKG attached, and skips versions that already have one. For a new version, add a line with a new tag to that file, then run the workflow again.
-
-## Layout
 
 ```
 <app>/
   README.md     what it does, controls, what's untested, how to build
-  *.pkg         the ready-to-install build
+  *.pkg         the ready-to-install build (Lumen's is on Hugging Face)
   source/       the code, assets and build files
   screenshots/ or previews/
 ```
 
+Releases are published by a workflow; see [`.github/RELEASING.md`](.github/RELEASING.md).
+
 ## Licences and credits
 
-- **Emberly** is GPL-3.0-or-later, the same as [Playfin](https://github.com/LowganDev/PlayfinPS4) by LowganDev, which it is forked from. Its full source is in [`emberly/source/`](emberly/source/), with the [licence](emberly/LICENSE) and third-party notices.
-- **Lumen** is GPL-3.0, the same as [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm) by Leonardo Alegría, which it is forked from. The models and other parts keep their own licences: see [`lumen/source/CREDITS.md`](lumen/source/CREDITS.md).
+- **emby_ps4** (folder `emberly/`, its working name) is GPL-3.0-or-later, the same as [Playfin](https://github.com/LowganDev/PlayfinPS4) by LowganDev, which it is forked from. Its full source is in [`emberly/source/`](emberly/source/), with the [licence](emberly/LICENSE) and third-party notices.
+- **Lumen** is GPL-3.0, the same as [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm) by Leonardo Alegría, which it is forked from. The models and voices keep their own licences: see [`lumen/source/CREDITS.md`](lumen/source/CREDITS.md).
 - **Pad Tester and Ambient Frame** are original code. Each README lists the third-party libraries and fonts it uses and their licences (MIT, public domain and the SIL Open Font License).
 - `sce_module/` and `sce_sys/about/right.sprx` in each app come from the OpenOrbis toolchain samples.
 
-PlayStation and PS4 are trademarks of Sony Interactive Entertainment. This project is not affiliated with or endorsed by Sony.
+PlayStation and PS4 are trademarks of Sony Interactive Entertainment. Emby is a trademark of its owners. This project is not affiliated with or endorsed by Sony or Emby.
