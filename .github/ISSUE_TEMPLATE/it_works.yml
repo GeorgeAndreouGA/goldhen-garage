@@ -1,0 +1,33 @@
+name: It works on my PS4
+description: Tell us an app runs on your console (most useful for Pad Tester and Ambient Frame, which nobody has tested on a console yet)
+labels: [works-on-console]
+body:
+  - type: dropdown
+    id: app
+    attributes:
+      label: App
+      options:
+        - Pad Tester
+        - Ambient Frame
+        - emby_ps4
+        - Lumen
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware, GoldHEN version and console
+      placeholder: "11.00, GoldHEN 2.4b18, PS4 Pro"
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything odd?
+      description: Optional. Anything that looked wrong, even if the app works.

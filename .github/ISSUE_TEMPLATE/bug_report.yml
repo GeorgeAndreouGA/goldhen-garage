@@ -1,0 +1,54 @@
+name: Bug report
+description: Something doesn't work on your PS4
+labels: [bug]
+body:
+  - type: dropdown
+    id: app
+    attributes:
+      label: App
+      options:
+        - emby_ps4
+        - Lumen
+        - Pad Tester
+        - Ambient Frame
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      placeholder: "2.4.4"
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware and GoldHEN version
+      placeholder: "9.00, GoldHEN 2.4b18"
+    validations:
+      required: true
+  - type: dropdown
+    id: console
+    attributes:
+      label: Console
+      options:
+        - PS4 (original)
+        - PS4 Slim
+        - PS4 Pro
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        Attach or paste the app's log if it has one (get it off the console with GoldHEN's FTP server, port 2121).
+        emby_ps4: /data/Emberly/playfin.log · Lumen: /data/lumen_log.txt · Ambient Frame: /data/photoframe/log.txt
+        Remove server addresses, usernames or tokens before posting.
