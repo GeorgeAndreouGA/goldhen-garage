@@ -81,9 +81,9 @@ python pc/convert_qwen35_any.py <Qwen3.5 checkpoint dir> <out dir>/qwen3.5-2b qw
 
 ## Status
 
-Built and checked on a PC (the UI renders through a desktop harness, the 9B file is bit-identical to Garlic's).
-**Not yet tested on a console.** The 0.8B, 2B and 4B models use the same kernels and file format as Garlic's 9B, at
-other sizes; Garlic itself only shipped the 9B (and built a 4B in an older version).
+**Tested on a PS4: yes, it works.** 1.21 was run on a real console on 29 November 2026, and every Qwen3.5 model
+loads and runs. It was also checked on a PC first: the UI renders through a desktop harness, and the converted 9B file
+is bit-identical to Garlic's.
 
 ## Licence
 

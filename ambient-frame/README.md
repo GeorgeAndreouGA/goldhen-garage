@@ -2,7 +2,7 @@
 
 A clock, photo frame and ambient-music screensaver for the PS4, in the style of a Nest Hub or a Xiaomi smart display. It is built with the OpenOrbis toolchain as a fake-signed PKG (Title ID `AMBF00001`) and needs GoldHEN or another HEN to install.
 
-**Status: first version, not yet tested on a real console.** It compiles and links against the OpenOrbis PS4 libraries. The drawing, photo handling and music were tested in a desktop build of the same code. The parts that only run on a PS4 (video output, controller, sound output, HTTPS through `sceHttp`, the console clock) are untested.
+**Tested on a PS4: not yet.** It compiles and links against the OpenOrbis PS4 libraries. The drawing, photo handling and music were tested in a desktop build of the same code. The parts that only run on a PS4 (video output, controller, sound output, HTTPS through `sceHttp`, the console clock) are untested. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
 
 ## Install
 1. Copy `AmbientFrame_v1.02.pkg` to USB and install it with GoldHEN's Package Installer (or Debug Settings > Package Installer).
