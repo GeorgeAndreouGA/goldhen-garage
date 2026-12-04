@@ -6,12 +6,14 @@ Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/
 
 | App | What it is | Version | Tested on a PS4? | Download |
 | --- | --- | --- | --- | --- |
-| [**emby_ps4**](emberly/) | Native Emby client: movies, TV and music, direct play up to 1080p | 2.4.4 | Yes | [PKG, 53 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/emberly/IV0001-EMBR00001_00-EMBERLYPS4000000.pkg) |
-| [**Lumen**](lumen/) | Offline AI chat on the PS4's own GPU, Qwen3.5 0.8B to 9B | 1.21 | Yes, every model | [PKG, 10.5 GB](https://huggingface.co/json78347/lumen-ps4/resolve/main/Lumen-1.21-full.pkg) (Hugging Face) |
+| [**emby_ps4**](emberly/) | Native Emby client: movies, TV and music, direct play up to 1080p | 2.4.4 | Yes, works | [PKG, 53 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/emberly/IV0001-EMBR00001_00-EMBERLYPS4000000.pkg) |
+| [**Lumen**](lumen/) | Offline AI chat on the PS4's own GPU, Qwen3.5 0.8B to 9B | 1.21 | Yes, every model works | [PKG, 10.5 GB](https://huggingface.co/json78347/lumen-ps4/resolve/main/Lumen-1.21-full.pkg) (Hugging Face) |
 | [**Pad Tester**](pad-tester/) | Everything your controller reports, live: drift, triggers, touchpad, motion | 1.00 | Not yet | [PKG, 6.8 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/pad-tester/IV0000-PADT00001_00-PADTESTER0000000.pkg) |
 | [**Ambient Frame**](ambient-frame/) | Clock, photo frame and ambient music for when the PS4 sits idle | 1.02 | Not yet | [PKG, 6.3 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/ambient-frame/AmbientFrame_v1.02.pkg) |
 
-The same PKGs are on the [Releases](https://github.com/GeorgeAndreouGA/goldhen-garage/releases) page. Pad Tester and Ambient Frame build and run in desktop test builds, but nobody has run them on a console yet. If you try one, an issue saying whether it worked helps a lot.
+The same PKGs are on the [Releases](https://github.com/GeorgeAndreouGA/goldhen-garage/releases) page.
+
+emby_ps4 and Lumen have been installed and used on a real PS4, and they work. Pad Tester and Ambient Frame build and run in desktop test builds, but nobody has run them on a console yet. If you try one, [an issue saying whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml) helps a lot.
 
 ## emby_ps4
 

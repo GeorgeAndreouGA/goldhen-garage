@@ -2,7 +2,7 @@
 
 emby_ps4 2.4.4 (working name Emberly) is a fork of [Playfin](https://github.com/LowganDev/PlayfinPS4) 2.3.1, a native GoldHEN client for Jellyfin (GPL-3.0). It has been ported so it also talks to **Emby 4.x** servers. Jellyfin servers still work.
 
-**Status:** runs on a real PS4 against an Emby 4.x server behind an HTTPS reverse proxy. It's an unofficial app, not made by or affiliated with Emby.
+**Tested on a PS4: yes, it works.** 2.4.4 runs on a real console, signed in to an Emby 4.x server behind an HTTPS reverse proxy. It's an unofficial app, not made by or affiliated with Emby.
 
 The fork keeps all of Playfin's features: movies, TV, and music with a queue that keeps playing while you browse; search; direct play of H.264, HEVC, VP9 and AV1 up to 1080p, with a server transcode as the fallback; resume and played status; subtitles and audio tracks; and downloads.
 

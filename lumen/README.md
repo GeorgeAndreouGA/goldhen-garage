@@ -2,6 +2,8 @@
 
 **Offline AI chat for a jailbroken PS4, on the console's own GPU, with the model of your choice.**
 
+**Tested on a PS4: yes, it works.** 1.21 was run on a real console on 29 November 2026, and every Qwen3.5 model loads and runs.
+
 Lumen is a fork of [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm) (GPL-3.0). Garlic did the hard part:
 GPU kernels for the PS4 and a hand-written command path, so a 9-billion-parameter model runs at 31–39 tokens/s.
 Lumen keeps that engine and adds:
@@ -109,10 +111,6 @@ python pc/build_dense_kernels.py out/llama-3.2-3b
 ```
 
 Check a converted model on a PC first: see `tools/gpusim/README.md`.
-
-## Status
-
-Lumen 1.21 is tested on a real PS4 (2026-11-29): every Qwen3.5 model loads and runs.
 
 ## Licence
 

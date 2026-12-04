@@ -2,6 +2,8 @@
 
 A homebrew app for a jailbroken PS4 (GoldHEN) that shows everything a controller reports, live, at 1080p.
 
+**Tested on a PS4: not yet.** It builds, and the layout was checked on a PC with fake input, but nobody has run it on a console. The controller data layouts come from public SDK notes and haven't been checked against a real pad. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
+
 ![preview](docs/preview.png)
 *(Rendered on a PC with fake input, to check the layout. Not a console capture.)*
 
@@ -11,7 +13,7 @@ A homebrew app for a jailbroken PS4 (GoldHEN) that shows everything a controller
 2. On the PS4 with GoldHEN running, open **Settings > Debug Settings > Game > Package Installer** (or GoldHEN's own installer) and install it.
 3. Start **Pad Tester** from the home screen. Press the PS button to leave.
 
-It uses only standard system libraries (no kernel patches or payloads), so it should run on any firmware GoldHEN supports. It hasn't been tested on a console yet.
+It uses only standard system libraries (no kernel patches or payloads), so it should run on any firmware GoldHEN supports.
 
 ## What it shows
 
