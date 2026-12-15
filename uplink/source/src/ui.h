@@ -6,18 +6,18 @@
 #define SCREEN_W 1920
 #define SCREEN_H 1080
 
-// Palette (0xAARRGGBB): warm black, paper white, one signal-orange accent.
-#define C_BG        0xFF0E0D0Bu
-#define C_HILITE    0xFF1C1A16u   // selected row
-#define C_RULE      0xFF2E2A24u   // hairlines
-#define C_TRACK     0xFF262320u   // empty progress track
-#define C_TEXT      0xFFEDE6D6u
-#define C_DIM       0xFF8A8273u
-#define C_FAINT     0xFF55503Fu
-#define C_ACCENT    0xFFFF5A1Fu
-#define C_OK        0xFFA8C256u
-#define C_WARN      0xFFF2B134u
-#define C_ERR       0xFFFF5C4Au
+// Palette (0xAARRGGBB): ink blue-black, cool paper white, one amber accent.
+#define C_BG        0xFF0A0D11u
+#define C_HILITE    0xFF141A21u   // selected row
+#define C_RULE      0xFF242C36u   // hairlines
+#define C_TRACK     0xFF1B222Bu   // empty progress track
+#define C_TEXT      0xFFE8EDF2u
+#define C_DIM       0xFF8793A1u
+#define C_FAINT     0xFF535E6Bu
+#define C_ACCENT    0xFFF2B63Cu
+#define C_OK        0xFF79D08Cu
+#define C_WARN      0xFFFF9A52u
+#define C_ERR       0xFFFF6A5Au
 
 // Typefaces
 enum Face { F_MONO = 0, F_MONO_BOLD = 1, F_DISPLAY = 2 };

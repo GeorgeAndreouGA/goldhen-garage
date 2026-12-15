@@ -45,6 +45,9 @@ public:
     int pow_threads = 4;
 
     MegaLogin login(const std::string& email, const std::string& password, const std::string& mfa, std::string& err);
+    // After login() returned Need2FA: asks again with the code, without repeating the password work and the challenge.
+    bool has_pending_2fa(const std::string& email) const;
+    MegaLogin login_2fa(const std::string& mfa, std::string& err);
     bool resume(const MegaSession& s, std::string& err);  // checks that the stored session still works
     const MegaSession& session() const { return sess_; }
 
@@ -84,6 +87,9 @@ private:
     // or a negative MEGA error number, or kLocalError with err set.
     int api(const std::string& command_json, cJSON** out, std::string& err, bool solve_pow = true);
     bool solve_hashcash(const HttpResponse& rs, std::string& header_out, std::string& err);
+    MegaLogin finish_password_login(const std::string& mfa, std::string& err);
+    std::vector<uint8_t> pend_pw_key_;
+    std::string pend_uh_;
     bool finish_login(cJSON* reply, const std::vector<uint8_t>& pw_key, std::string& err);
     bool list_top_folders(std::string& root, std::vector<std::pair<std::string, std::string>>& named, std::string& err);
     void status(const std::string& s) { if (on_status) on_status(s); }

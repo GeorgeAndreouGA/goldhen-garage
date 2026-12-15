@@ -25,6 +25,8 @@ bool platform_net_info(NetInfo& out);
 // All users that have a home folder on this console.
 std::vector<PsUser> platform_users();
 
+// Maps a console path ("/user/av_contents/photo") to where it really is: the same on a PS4, under UPLINK_ROOT in host tests.
+std::string platform_path(const std::string& ps4_path);
 // Root of the per-user folders. "/user/home" on PS4.
 std::string platform_home_root();
 // Folders that contain <TITLEID>/param.sfo for installed games.

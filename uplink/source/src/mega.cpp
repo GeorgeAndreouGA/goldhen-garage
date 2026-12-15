@@ -243,9 +243,11 @@ int Mega::api(const std::string& command_json, cJSON** out, std::string& err, bo
     std::string body = "[" + command_json + "]";
     std::string hashcash_header;
     int busy_tries = 0;
+    // The challenge answer is tied to the request id and the body, so every resend of this call keeps both.
+    const unsigned req_id = (unsigned)(++seq_ + (uint32_t)0x1000);
     for (int attempt = 0; attempt < 12; attempt++) {
         if (cancel && cancel()) { err = "cancelled"; return kMegaLocalError; }
-        std::string url = strf("%s?id=%u&lang=en", kApi, (unsigned)(++seq_ + (uint32_t)0x1000));
+        std::string url = strf("%s?id=%u&lang=en", kApi, req_id);
         if (!app_key.empty()) url += "&ak=" + url_encode(app_key);
         if (!sess_.sid.empty()) url += "&sid=" + url_encode(sess_.sid);
         HttpRequest rq;
@@ -262,6 +264,7 @@ int Mega::api(const std::string& command_json, cJSON** out, std::string& err, bo
             if (attempt < 2 && !(cancel && cancel())) { usleep(500000); continue; }
             return kMegaLocalError;
         }
+        if (getenv("MEGA_DEBUG")) fprintf(stderr, "MEGA http %d (sent hashcash: %s) %s\n", rs.status, hashcash_header.empty() ? "no" : "yes", body.substr(0, 60).c_str());
         if (rs.status == 402) {
             if (!solve_pow) { err = "MEGA asked for a sign-in challenge"; return kMegaLocalError; }
             if (!solve_hashcash(rs, hashcash_header, err)) return kMegaLocalError;
@@ -315,6 +318,7 @@ bool Mega::solve_hashcash(const HttpResponse& rs, std::string& header_out, std::
     base64url_decode(tok, tokraw);
     status("Solving MEGA's sign-in challenge...");
     logf("MEGA: hashcash easiness %d", easy);
+    if (getenv("MEGA_DEBUG")) fprintf(stderr, "MEGA hashcash header: %s\n", hc.c_str());
     std::string nonce;
     uint64_t tries = 0;
     if (!hashcash_solve(tokraw, easy, pow_threads, cancel, nonce, &tries)) {
@@ -322,6 +326,7 @@ bool Mega::solve_hashcash(const HttpResponse& rs, std::string& header_out, std::
         return false;
     }
     logf("MEGA: challenge solved in %llu tries", (unsigned long long)tries);
+    if (getenv("MEGA_DEBUG")) fprintf(stderr, "MEGA nonce %s tok %s\n", nonce.c_str(), tok);
     header_out = strf("1:%s:%s", tok, nonce.c_str());
     return true;
 }
@@ -438,24 +443,46 @@ MegaLogin Mega::login(const std::string& email_in, const std::string& password, 
     std::vector<uint8_t> pw_key;
     std::string uh;
     if (!derive_login_keys(version, email, password, salt, pw_key, uh, err)) return MegaLogin::Error;
-    if (cancel && cancel()) { err = "cancelled"; return MegaLogin::Error; }
+    pend_pw_key_ = pw_key;
+    pend_uh_ = uh;
+    return finish_password_login(mfa, err);
+}
 
+bool Mega::has_pending_2fa(const std::string& email) const
+{
+    std::string e = trim(email);
+    for (auto& c : e) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+    return !pend_uh_.empty() && e == sess_.email;
+}
+
+MegaLogin Mega::login_2fa(const std::string& mfa, std::string& err)
+{
+    if (pend_uh_.empty()) { err = "no sign-in in progress"; return MegaLogin::Error; }
+    return finish_password_login(mfa, err);
+}
+
+MegaLogin Mega::finish_password_login(const std::string& mfa, std::string& err)
+{
+    if (cancel && cancel()) { err = "cancelled"; return MegaLogin::Error; }
+    const std::string& email = sess_.email;
     cJSON* c1 = cJSON_CreateObject();
     cJSON_AddStringToObject(c1, "a", "us");
     cJSON_AddStringToObject(c1, "user", email.c_str());
-    cJSON_AddStringToObject(c1, "uh", uh.c_str());
+    cJSON_AddStringToObject(c1, "uh", pend_uh_.c_str());
     if (!mfa.empty()) cJSON_AddStringToObject(c1, "mfa", mfa.c_str());
     std::string cmd1 = json_print(c1);
     cJSON_Delete(c1);
     cJSON* reply = nullptr;
     status("Signing in...");
-    rc = api(cmd1, &reply, err);
+    int rc = api(cmd1, &reply, err);
     if (rc == -26) { err = mfa.empty() ? "MEGA wants your two-factor code" : "that two-factor code was not accepted"; return MegaLogin::Need2FA; }
     if (rc == -9 || rc == -8 || rc == -2) { err = "wrong e-mail or password"; return MegaLogin::BadCredentials; }
     if (rc == -16) { err = "this MEGA account is blocked"; return MegaLogin::Blocked; }
     if (rc != 0) return MegaLogin::Error;
-    bool ok = finish_login(reply, pw_key, err);
+    bool ok = finish_login(reply, pend_pw_key_, err);
     cJSON_Delete(reply);
+    pend_pw_key_.clear();
+    pend_uh_.clear();
     if (!ok) { sess_ = MegaSession(); return MegaLogin::BadCredentials; }
     return MegaLogin::Ok;
 }
@@ -604,9 +631,10 @@ bool Mega::list_top_folders(std::string& root, std::vector<std::pair<std::string
     std::string body = "[{\"a\":\"f\",\"c\":1,\"r\":1}]";
     int busy = 0;
     std::string hashcash_header;
+    const unsigned req_id = (unsigned)(++seq_ + 0x2000);   // kept across resends: the challenge answer is tied to it
     for (;;) {
         if (cancel && cancel()) { err = "cancelled"; return false; }
-        std::string url = strf("%s?id=%u&lang=en&sid=%s", kApi, (unsigned)(++seq_ + 0x2000), url_encode(sess_.sid).c_str());
+        std::string url = strf("%s?id=%u&lang=en&sid=%s", kApi, req_id, url_encode(sess_.sid).c_str());
         if (!app_key.empty()) url += "&ak=" + url_encode(app_key);
         HttpRequest rq;
         rq.method = "POST";

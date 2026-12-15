@@ -863,11 +863,12 @@ public:
 
     MegaLogin password_signin(const std::string& email, const std::string& password, const std::string& mfa, UploadControl& uc, std::string& err) override
     {
-        Mega m;
-        hook(m, uc);
-        MegaLogin r = m.login(email, password, mfa, err);
+        hook(signin_, uc);
+        MegaLogin r;
+        if (!mfa.empty() && signin_.has_pending_2fa(email)) r = signin_.login_2fa(mfa, err);
+        else r = signin_.login(email, password, mfa, err);
         if (r != MegaLogin::Ok) return r;
-        const MegaSession& s = m.session();
+        const MegaSession& s = signin_.session();
         store_remove_prefix("mega.");
         store_set("mega.email", s.email);
         store_set("mega.sid", s.sid);
@@ -927,7 +928,8 @@ public:
     }
 
 private:
-    Mega mega_;
+    Mega mega_;     // used for uploads
+    Mega signin_;   // keeps a sign-in that is waiting for a two-factor code
     void hook(Mega& m, UploadControl& uc)
     {
         m.on_status = uc.status;
