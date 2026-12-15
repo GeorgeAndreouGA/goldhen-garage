@@ -78,3 +78,7 @@ CloudEndpoints& cloud_endpoints();
 
 // Characters that are not allowed in file names on most services are replaced.
 std::string safe_remote_name(const std::string& name);
+
+// Worker threads MEGA's sign-in puzzle may use. The app lowers it while the background music plays, so the audio thread
+// never has to fight the puzzle for a core.
+int& cloud_pow_threads();

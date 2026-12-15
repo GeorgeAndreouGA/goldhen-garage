@@ -1,7 +1,11 @@
 // Uplink - send captures, saves and files from a PS4 to Google Drive, Dropbox, OneDrive or MEGA.
+//
+// The look is a piece of airmail: cream paper, an airmail border, black-brown ink, and one red stamp colour.
+// Everything on screen is drawn from ui.h shapes and art.h pictograms; there are no image files.
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <math.h>
 #include <pthread.h>
 #include <sys/time.h>
 #include <functional>
@@ -12,6 +16,8 @@
 #include "common.h"
 #include "platform.h"
 #include "ui.h"
+#include "art.h"
+#include "music.h"
 #include "net.h"
 #include "store.h"
 #include "cloud.h"
@@ -25,9 +31,15 @@ static NetInfo g_net;
 // Button hints are written "x:select|o:back|t:start". x o s t draw the controller symbols.
 static const char* H_SELECT = "x:select|o:back";
 
-static std::string lower(std::string s)
+static std::string upper(std::string s)
 {
-    for (auto& c : s) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+    for (auto& c : s) if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+    return s;
+}
+
+static std::string cap(std::string s)
+{
+    if (!s.empty() && s[0] >= 'a' && s[0] <= 'z') s[0] = (char)(s[0] - 32);
     return s;
 }
 
@@ -40,10 +52,18 @@ static int64_t now_ms()
 
 // ---------------------------------------------------------------- chrome
 
-static const int MX = 132;                 // left margin
-static const int CONTENT_W = SCREEN_W - 2 * MX;
-static const int FOOT_Y = SCREEN_H - 92;   // footer rule
-static const int BODY_Y = 290;             // first line under the title
+static const int MX = 124;                       // left margin
+static const int RX = SCREEN_W - MX;             // right edge of the content
+static const int CONTENT_W = RX - MX;
+static const int RULE_Y = 240;                   // the double rule under the title
+static const int BODY_Y = 280;                   // first line of content
+static const int FOOT_Y = 958;                   // the thin rule above the button hints
+
+static void rule2(int x, int y, int w)
+{
+    ui_fill(x, y, w, 3, 0xE61F1D1Au);
+    ui_fill(x, y + 7, w, 1, 0xB41F1D1Au);
+}
 
 static void draw_hints(const std::string& hints)
 {
@@ -64,36 +84,70 @@ static void draw_hints(const std::string& hints)
             }
             if (btn) seg = seg.substr(2);
         }
-        if (btn) { ui_button_icon(x, FOOT_Y + 30, 34, btn, C_TEXT); x += 44; }
-        x += ui_text(x, FOOT_Y + 32, seg, 24, C_DIM) + 56;
+        if (btn) { ui_button_icon(x, FOOT_Y + 24, 34, btn, C_INK); x += 44; }
+        x += ui_text(x, FOOT_Y + 31, upper(seg), 20, C_INK2, F_LABEL, 0, 2) + 56;
     }
 }
 
-static void draw_chrome(const std::string& title, const std::string& hints)
+static const char* MONTHS[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+
+// The round postmark in the corner doubles as the connection light: wavy cancel lines and "ONLINE" when connected,
+// a red "OFFLINE" ring when not.
+static void draw_postmark()
 {
-    ui_text(MX, 40, "uplink", 24, C_TEXT, F_MONO_BOLD);
-    ui_text(MX + ui_text_width("uplink", 24, F_MONO_BOLD) + 14, 40, "v" APP_VERSION, 24, C_FAINT);
-    std::string right = g_net.ok ? "ps4 online  " + g_net.ip_str : "ps4 offline";
-    int rw = ui_text_width(right, 24);
-    ui_text(SCREEN_W - MX - rw, 40, right, 24, g_net.ok ? C_DIM : C_WARN);
-    ui_fill(MX, 92, CONTENT_W, 2, C_RULE);
-    if (!title.empty()) ui_text(MX - 6, 128, lower(title), 92, C_TEXT, F_DISPLAY);
-    ui_fill(MX, FOOT_Y, CONTENT_W, 2, C_RULE);
+    std::string t = timestamp_now();   // 2026-11-27_221500
+    int mon = t.size() >= 7 ? atoi(t.substr(5, 2).c_str()) : 1, day = t.size() >= 10 ? atoi(t.substr(8, 2).c_str()) : 1;
+    if (mon < 1 || mon > 12) mon = 1;
+    std::string date = strf("%d %s", day, MONTHS[mon - 1]);
+    if (g_net.ok) ui_postmark(RX - 74, 118, 60, "ONLINE", date, "PS4", 0xE05B544Au, -11, 215);
+    else ui_postmark(RX - 74, 118, 60, "OFFLINE", date, "PS4", 0xE0C8402Fu, -11, 0);
+}
+
+// Letterhead (plane + name), title, double rule, footer rule and button hints. `home` makes the name the title.
+static void draw_chrome(const std::string& title, const std::string& hints, bool home = false, const std::string& footnote = "")
+{
+    if (home) {
+        art_plane(MX + 46, 150, 84, -14, C_INK, C_RED);
+        ui_text(MX + 112, 92, "Uplink", 96, C_INK, F_SERIF_BOLD);
+        ui_text(MX + 112 + ui_text_width("Uplink", 96, F_SERIF_BOLD) + 34, 140, "send your captures, saves and files to the cloud", 30, C_INK2, F_SERIF_IT);
+    } else {
+        art_plane(MX + 15, 72, 30, -14, C_INK, C_RED);
+        ui_text(MX + 42, 54, "Uplink", 32, C_INK, F_SERIF_BOLD);
+        ui_text(MX + 42 + ui_text_width("Uplink", 32, F_SERIF_BOLD) + 14, 64, "v" APP_VERSION, 18, C_INK3, F_LABEL, 0, 2);
+        if (!title.empty()) ui_text(MX - 2, 110, cap(title), 84, C_INK, F_SERIF_BOLD);
+    }
+    draw_postmark();
+    rule2(MX, RULE_Y, CONTENT_W);
+    ui_fill(MX, FOOT_Y, CONTENT_W, 1, 0x8C1F1D1Au);
     draw_hints(hints);
+    if (!footnote.empty()) ui_text_right(RX, FOOT_Y + 28, footnote, 26, C_INK2, F_SERIF_IT);
 }
 
 // ---------------------------------------------------------------- widgets
 
 struct Item {
     std::string text, sub, right;
-    uint32_t color = C_TEXT;
-    uint32_t right_color = 0;
+    uint32_t right_color = 0;        // 0 = ordinary ink
+    bool right_mono = false;         // sizes read better in the typewriter face
+    bool mono_text = false;          // file names are set in the typewriter face
+    int icon = IC_NONE;
+    std::string monogram;            // letters in a ring instead of an icon
+    uint32_t monogram_color = C_INK;
     bool checkable = false, checked = false;
 };
 
-static void draw_list(const std::vector<Item>& items, int sel, int& scroll, int x, int y, int w, int h)
+// Colours that read well on the ink-black selected row.
+static uint32_t on_ink(uint32_t c)
 {
-    const int rowh = 96;
+    if (c == C_GREEN) return 0xFF8FD3A6u;
+    if (c == C_OCHRE) return 0xFFF0B46Au;
+    if (c == C_RED || c == C_DEEPRED) return 0xFFFF8F7Cu;
+    if (c == C_INK || c == C_INK2 || c == C_INK3 || c == 0) return C_SLIP;
+    return c;
+}
+
+static void draw_list(const std::vector<Item>& items, int sel, int& scroll, int x, int y, int w, int h, int rowh = 92)
+{
     int rows = h / rowh;
     if (sel >= 0) {
         if (sel < scroll) scroll = sel;
@@ -105,30 +159,54 @@ static void draw_list(const std::vector<Item>& items, int sel, int& scroll, int 
         const Item& it = items[idx];
         int ry = y + i * rowh;
         bool s = idx == sel;
+        bool next_sel = idx + 1 == sel;
         if (s) {
-            ui_fill(x, ry, w, rowh, C_HILITE);
-            ui_fill(x, ry, 6, rowh, C_ACCENT);
+            ui_shadow(x + 4, ry + 3, w - 8, rowh - 6, 14, 22, 6, 62);
+            ui_slip(x, ry + 3, w, rowh - 6, 14, 9, ry + rowh / 2, -1, C_INK);
+        } else if (!next_sel && i + 1 < rows && idx + 1 < (int)items.size()) {
+            ui_dotted(x + 8, ry + rowh - 1, x + w - 8, ry + rowh - 1, 1.2f, 8.0f, 0xFFB5A98Cu);
         }
-        ui_fill(x, ry + rowh - 1, w, 1, C_RULE);
-        ui_text(x + 30, ry + (it.sub.empty() ? 32 : 18), strf("%02d", idx + 1), 22, s ? C_ACCENT : C_FAINT, F_MONO_BOLD);
-        int tx = x + 92;
+        uint32_t ink = s ? C_SLIP : C_INK;
+        int tx = x + 36;
         if (it.checkable) {
-            ui_text(tx, ry + (it.sub.empty() ? 26 : 12), it.checked ? "[x]" : "[ ]", 30, it.checked ? C_ACCENT : C_FAINT, F_MONO_BOLD);
-            tx += 88;
+            int bs = 38;
+            art_checkbox(tx, ry + (rowh - bs) / 2, bs, it.checked, s ? C_SLIP : C_INK2);
+            tx += bs + 28;
         }
-        int rw = it.right.empty() ? 0 : ui_text_width(it.right, 24) + 40;
-        int maxw = w - (tx - x) - rw - 30;
-        uint32_t tc = it.color == C_TEXT ? (s ? C_TEXT : 0xFFC9D1DBu) : it.color;
-        if (it.sub.empty()) ui_text(tx, ry + 26, it.text, 32, tc, s ? F_MONO_BOLD : F_MONO, maxw);
-        else {
-            ui_text(tx, ry + 12, it.text, 32, tc, s ? F_MONO_BOLD : F_MONO, maxw);
-            ui_text(tx, ry + 56, it.sub, 22, s ? C_DIM : C_FAINT, F_MONO, maxw);
+        if (!it.monogram.empty()) {
+            art_monogram(tx + 28, ry + rowh * 0.5f, 28, it.monogram, s ? on_ink(it.monogram_color) : it.monogram_color, false, 0);
+            tx += 56 + 26;
+        } else if (it.icon != IC_NONE) {
+            art_icon(it.icon, tx + 22, ry + rowh * 0.5f, 44, s ? C_SLIP : C_INK2);
+            tx += 44 + 26;
         }
-        if (rw) ui_text(x + w - rw + 10, ry + (it.sub.empty() ? 32 : 18), it.right, 24, it.right_color ? it.right_color : (s ? C_TEXT : C_DIM));
+        int rw = 0;
+        if (!it.right.empty()) rw = ui_text_width(it.right, it.right_mono ? 24 : 27, it.right_mono ? F_MONO : F_SERIF_IT) + 44;
+        int maxw = w - (tx - x) - rw - 36;
+        int psize = it.mono_text ? 29 : 36;
+        int pface = it.mono_text ? (s ? F_MONO_BOLD : F_MONO) : (s ? F_SERIF_BOLD : F_SERIF);
+        if (it.sub.empty()) {
+            int th = ui_text_height(psize, pface);
+            ui_text(tx, ry + (rowh - th) / 2 + 1, it.text, psize, ink, pface, maxw);
+        } else {
+            ui_text(tx, ry + 9, it.text, psize, ink, pface, maxw);
+            ui_text(tx, ry + 9 + ui_text_height(psize, pface) - 1, it.sub, 23, s ? 0xFFD3C8AEu : C_INK2, F_SERIF_IT, maxw);
+        }
+        if (!it.right.empty()) {
+            uint32_t rc = it.right_color ? it.right_color : (s ? 0xFFD3C8AEu : C_INK2);
+            if (s) rc = on_ink(it.right_color ? it.right_color : C_INK2);
+            int rsize = it.right_mono ? 24 : 27;
+            int rface = it.right_mono ? F_MONO : F_SERIF_IT;
+            int th = ui_text_height(rsize, rface);
+            ui_text_right(x + w - 36, ry + (rowh - th) / 2 + 1, it.right, rsize, rc, rface);
+        }
     }
-    if ((int)items.size() > rows) {
-        std::string pos = strf("%d/%d", (sel < 0 ? 0 : sel) + 1, (int)items.size());
-        ui_text(x + w - ui_text_width(pos, 22), y - 40, pos, 22, C_FAINT);
+    if ((int)items.size() > rows) {   // a slim scroll bar in the margin
+        int bx = x + w + 24, bh = rows * rowh - 8;
+        ui_fill(bx, y + 4, 3, bh, 0xFFCFC3A8u);
+        int th = std::max(36, bh * rows / (int)items.size());
+        int ty = y + 4 + (bh - th) * scroll / std::max(1, (int)items.size() - rows);
+        ui_rrect(bx - 1, ty, 5, th, 2, C_INK2);
     }
 }
 
@@ -142,22 +220,22 @@ static int menu(const std::string& title, const std::string& heading, const std:
         ui_begin_frame();
         draw_chrome(title, h);
         int y = BODY_Y;
-        if (!heading.empty()) { ui_text(MX, y, heading, 26, C_DIM, F_MONO, CONTENT_W); y += 64; }
-        if (items.empty()) ui_text(MX, y + 20, "nothing here.", 30, C_DIM);
-        draw_list(items, sel, scroll, MX, y, CONTENT_W, FOOT_Y - y - 30);
+        if (!heading.empty()) { ui_text(MX, y, heading, 28, C_INK2, F_SERIF_IT, CONTENT_W); y += 56; }
+        if (items.empty()) ui_text(MX, y + 20, "Nothing here.", 34, C_INK2, F_SERIF_IT);
+        draw_list(items, sel, scroll, MX, y, CONTENT_W, FOOT_Y - y - 24);
         ui_end_frame();
         uint32_t b = ui_buttons();
         if (b & BTN_UP && !items.empty()) sel = (sel + (int)items.size() - 1) % (int)items.size();
         if (b & BTN_DOWN && !items.empty()) sel = (sel + 1) % (int)items.size();
-        if (b & BTN_L1) sel = std::max(0, sel - 8);
-        if (b & BTN_R1) sel = std::min((int)items.size() - 1, sel + 8);
+        if (b & BTN_L1) sel = std::max(0, sel - 6);
+        if (b & BTN_R1) sel = std::min((int)items.size() - 1, sel + 6);
         if (extra && (b & ~(BTN_UP | BTN_DOWN | BTN_L1 | BTN_R1)) && extra(b, sel)) return -2;
         if (b & BTN_CROSS && !items.empty()) return sel;
         if (b & BTN_CIRCLE) return -1;
     }
 }
 
-static std::vector<std::string> wrap(const std::string& text, int size, int w)
+static std::vector<std::string> wrap(const std::string& text, int size, int w, int face = F_SERIF)
 {
     std::vector<std::string> out;
     size_t p = 0;
@@ -170,7 +248,7 @@ static std::vector<std::string> wrap(const std::string& text, int size, int w)
             size_t sp = para.find(' ', i);
             std::string word = para.substr(i, sp == std::string::npos ? std::string::npos : sp - i);
             std::string test = line.empty() ? word : line + " " + word;
-            if (!line.empty() && ui_text_width(test, size) > w) { out.push_back(line); line = word; }
+            if (!line.empty() && ui_text_width(test, size, face) > w) { out.push_back(line); line = word; }
             else line = test;
             if (sp == std::string::npos) break;
             i = sp + 1;
@@ -182,42 +260,108 @@ static std::vector<std::string> wrap(const std::string& text, int size, int w)
     return out;
 }
 
-// Full-screen note. The first line is the headline (in `color`), the rest is body text.
-// With yesno, returns true for X and false for O.
-static bool message(const std::string& title, const std::string& text, bool yesno = false, uint32_t color = C_TEXT)
+// Body text of a notice. Lines starting "# " are sub-headings, "- " bullets, "! " warnings.
+enum { RL_BODY, RL_HEAD, RL_BULLET, RL_CONT, RL_WARN, RL_GAP };
+struct RLine { std::string text; int kind; };
+
+static std::vector<RLine> rich_lines(const std::string& body, int size, int w)
+{
+    std::vector<RLine> out;
+    size_t p = 0;
+    while (p <= body.size()) {
+        size_t nl = body.find('\n', p);
+        std::string para = body.substr(p, nl == std::string::npos ? std::string::npos : nl - p);
+        p = nl == std::string::npos ? body.size() + 1 : nl + 1;
+        if (para.empty()) { if (!out.empty() && out.back().kind != RL_GAP) out.push_back({"", RL_GAP}); continue; }
+        int kind = RL_BODY, indent = 0;
+        if (para.compare(0, 2, "# ") == 0) { kind = RL_HEAD; para = para.substr(2); }
+        else if (para.compare(0, 2, "- ") == 0) { kind = RL_BULLET; indent = 34; para = para.substr(2); }
+        else if (para.compare(0, 2, "! ") == 0) { kind = RL_WARN; indent = 34; para = para.substr(2); }
+        auto ls = wrap(para, kind == RL_HEAD ? size + 6 : size, w - indent, kind == RL_HEAD ? F_SERIF_BOLD : F_SERIF);
+        for (size_t i = 0; i < ls.size(); i++) out.push_back({ls[i], i == 0 ? kind : (kind == RL_BULLET ? RL_CONT : kind == RL_WARN ? RL_CONT + 100 : kind)});
+    }
+    while (!out.empty() && out.back().kind == RL_GAP) out.pop_back();
+    return out;
+}
+
+static int rl_pitch(const RLine& l, int size)
+{
+    switch (l.kind) {
+    case RL_HEAD: return size + 26;
+    case RL_GAP: return size / 2 + 4;
+    default: return size + 12;
+    }
+}
+
+// A notice laid on the page like a card, with a rubber stamp that says what kind of notice it is. The first line of
+// `text` is the headline, the rest is body text. With yesno, returns true for X and false for O.
+static bool message(const std::string& title, const std::string& text, bool yesno = false, uint32_t color = C_INK)
 {
     std::string head = text, body;
     size_t nl = text.find('\n');
     if (nl != std::string::npos) { head = text.substr(0, nl); body = text.substr(nl + 1); while (!body.empty() && body[0] == '\n') body.erase(0, 1); }
-    std::vector<std::string> hl = wrap(head, 40, 1400);
-    std::vector<std::string> lines = wrap(body, 28, 1400);
+    const int TX = MX + 300, TW = CONTENT_W - 300 - 70, BODY = 30;
+    std::vector<std::string> hl = wrap(head, 46, TW, F_SERIF_BOLD);
+    std::vector<RLine> lines = rich_lines(body, BODY, TW);
+    int glyph = color == C_GREEN ? SG_TICK : (color == C_RED || color == C_DEEPRED) ? SG_CROSS : color == C_OCHRE ? SG_BANG : SG_QUESTION;
+    uint32_t stamp_color = color == C_INK ? C_BLUE : color;
+    const int card_y = BODY_Y + 8, max_h = FOOT_Y - 30 - card_y;
+    const int head_h = (int)hl.size() * 58;
+    const int avail = max_h - 90 - head_h - 30;   // room for body lines
     int top = 0;
-    const int max_lines = 13 - (int)hl.size();
     for (;;) {
+        // how many lines fit from `top`
+        int used = 0, shown = 0;
+        for (size_t i = top; i < lines.size(); i++) {
+            int ph = rl_pitch(lines[i], BODY);
+            if (used + ph > avail) break;
+            used += ph;
+            shown++;
+        }
+        int total_h = 90 + head_h + (lines.empty() ? 0 : 30 + used);
+        int card_h = std::max(290, std::min(max_h, total_h + 40));
         ui_begin_frame();
-        draw_chrome(title, yesno ? "x:yes|o:no" : "x:ok");
-        int y = BODY_Y + 10;
-        ui_fill(MX, y + 6, 6, (int)hl.size() * 54 - 12, color == C_TEXT ? C_ACCENT : color);
-        for (auto& l : hl) { ui_text(MX + 36, y, l, 40, color, F_MONO_BOLD); y += 54; }
+        draw_chrome(title, yesno ? "x:yes|o:no" : "x:ok", false, (top + shown < (int)lines.size()) ? "more below, press down" : "");
+        ui_shadow(MX, card_y, CONTENT_W, card_h, 22, 40, 12, 64);
+        ui_slip(MX, card_y, CONTENT_W, card_h, 22, 0, -1, -1, C_SLIP);
+        ui_stamp_glyph(MX + 150, card_y + 142, 84, glyph, stamp_color, -9);
+        int y = card_y + 52;
+        if (lines.empty()) y = card_y + 142 - head_h / 2 + 2;   // a lone headline sits level with the stamp
+        for (auto& l : hl) { ui_text(TX, y, l, 46, C_INK, F_SERIF_BOLD); y += 58; }
         y += 26;
-        for (int i = 0; i < max_lines && top + i < (int)lines.size(); i++)
-            ui_text(MX + 36, y + i * 42, lines[top + i], 28, lines[top + i].compare(0, 2, "! ") == 0 ? C_WARN : 0xFFC9D1DBu);
-        if (top + max_lines < (int)lines.size()) ui_text(MX + 36, FOOT_Y - 50, "more below", 22, C_FAINT);
+        for (int i = 0; i < shown; i++) {
+            const RLine& l = lines[top + i];
+            int kind = l.kind >= 100 ? l.kind - 100 : l.kind;
+            switch (l.kind) {
+            case RL_HEAD:
+                if (top + i > 0) y += 12;
+                ui_text(TX, y, l.text, BODY + 6, C_INK, F_SERIF_BOLD);
+                break;
+            case RL_BULLET:
+                ui_circle(TX + 8, y + BODY * 0.62f, 4.5f, C_RED);
+                ui_text(TX + 34, y, l.text, BODY, C_INK2);
+                break;
+            case RL_WARN:
+                ui_circle(TX + 8, y + BODY * 0.62f, 4.5f, C_OCHRE);
+                ui_text(TX + 34, y, l.text, BODY, C_OCHRE);
+                break;
+            case RL_CONT: ui_text(TX + 34, y, l.text, BODY, C_INK2); break;
+            case RL_CONT + 100: ui_text(TX + 34, y, l.text, BODY, C_OCHRE); break;
+            case RL_GAP: break;
+            default: ui_text(TX, y, l.text, BODY, C_INK2); break;
+            }
+            (void)kind;
+            y += rl_pitch(l, BODY);
+        }
         ui_end_frame();
         uint32_t b = ui_buttons();
-        if (b & BTN_DOWN && top + max_lines < (int)lines.size()) top++;
+        if (b & BTN_DOWN && top + shown < (int)lines.size()) top++;
         if (b & BTN_UP && top > 0) top--;
+        if (b & BTN_R1) top = std::min(top + 6, std::max(0, (int)lines.size() - 1));
+        if (b & BTN_L1) top = std::max(0, top - 6);
         if (b & BTN_CROSS) return true;
         if (b & BTN_CIRCLE) return false;
     }
-}
-
-static void draw_bar(int x, int y, int w, int h, double frac, uint32_t color)
-{
-    if (frac < 0) frac = 0;
-    if (frac > 1) frac = 1;
-    ui_fill(x, y, w, h, C_TRACK);
-    ui_fill(x, y, (int)(w * frac), h, color);
 }
 
 static std::string human_dur(double s)
@@ -238,6 +382,16 @@ struct Task {
     volatile bool cancel = false;
     volatile bool done = false;
 };
+
+// A paper plane that keeps flying a dotted arc from `x0` to `x1` while something happens.
+static void draw_flying(int x0, int x1, int y, float lift, float t)
+{
+    art_dotted_arc((float)x0, (float)y, (float)x1, (float)y, lift, 0, 1, 2.6f, 15, 0xFFB5A98Cu);
+    art_dotted_arc((float)x0, (float)y, (float)x1, (float)y, lift, 0, t, 3.0f, 15, C_INK2);
+    float px, py, ang;
+    art_arc_point((float)x0, (float)y, (float)x1, (float)y, lift, t, &px, &py, &ang);
+    art_plane(px, py, 64, ang, C_INK, C_RED);
+}
 
 // Runs fn on a worker thread while the screen shows `text` and whatever status the work reports. O cancels.
 // Returns false when the user cancelled.
@@ -260,20 +414,18 @@ static bool run_task(const std::string& title, const std::string& text, std::fun
     }, &t);
     pthread_attr_destroy(&at);
     int64_t t0 = now_ms();
-    int frame = 0;
     while (!t.done) {
         pthread_mutex_lock(&t.lock);
         std::string note = t.note;
         pthread_mutex_unlock(&t.lock);
         ui_begin_frame();
         draw_chrome(title, t.cancel ? "stopping" : "o:cancel");
-        ui_text(MX, BODY_Y + 10, text, 36, C_TEXT, F_MONO_BOLD, CONTENT_W);
-        if (!note.empty()) ui_text(MX, BODY_Y + 80, note, 28, C_DIM, F_MONO, CONTENT_W);
-        // three dots that chase each other, plus the time spent
-        for (int i = 0; i < 3; i++) ui_fill(MX + i * 34, BODY_Y + 160, 18, 18, ((frame / 8) % 3) == i ? C_ACCENT : C_TRACK);
-        ui_text(MX + 130, BODY_Y + 158, human_dur((now_ms() - t0) / 1000.0), 24, C_FAINT);
+        ui_text(MX, BODY_Y + 36, text, 48, C_INK, F_SERIF_BOLD, CONTENT_W);
+        if (!note.empty()) ui_text(MX, BODY_Y + 108, note, 30, C_INK2, F_SERIF_IT, CONTENT_W);
+        float tt = fmodf(ui_time() * 0.42f, 1.0f);
+        draw_flying(MX + 120, RX - 120, 700, 120, tt);
+        ui_text_center(SCREEN_W / 2, 780, human_dur((now_ms() - t0) / 1000.0), 22, C_INK3, F_LABEL, 3);
         ui_end_frame();
-        frame++;
         if (ui_buttons() & BTN_CIRCLE) t.cancel = true;
     }
     pthread_join(th, nullptr);
@@ -290,12 +442,13 @@ static void draw_qr(const std::string& text, int x, int y, int size)
         int mod = size / (n + 2 * quiet);
         if (mod < 2) mod = 2;
         int total = (n + 2 * quiet) * mod;
-        ui_fill(x, y, total, total, 0xFFF4F6F8u);
+        ui_fill(x, y, total, total, 0xFFFFFDF7u);
         for (int j = 0; j < n; j++)
             for (int i = 0; i < n; i++)
-                if (q.getModule(i, j)) ui_fill(x + (i + quiet) * mod, y + (j + quiet) * mod, mod, mod, 0xFF0A0D11u);
+                if (q.getModule(i, j)) ui_fill(x + (i + quiet) * mod, y + (j + quiet) * mod, mod, mod, 0xFF16140Fu);
+        ui_frame_rect(x, y, total, total, 0xFFCFC3A8u, 2);
     } catch (...) {
-        ui_text(x, y, "(address too long for a code)", 24, C_WARN);
+        ui_text(x, y, "(address too long for a code)", 24, C_OCHRE, F_SERIF_IT);
     }
 }
 
@@ -307,6 +460,13 @@ static std::string short_url(const std::string& u)
     return s;
 }
 
+// A small caps label with a red step number in front, like the fields on a form.
+static void step_label(int x, int y, const std::string& num, const std::string& label)
+{
+    int w = ui_text(x, y - 6, num, 34, C_RED, F_SERIF_BOLD);
+    ui_text(x + w + 14, y, upper(label), 20, C_INK2, F_LABEL, 0, 3);
+}
+
 // ---------------------------------------------------------------- sign in
 
 struct DeviceWait {
@@ -316,13 +476,40 @@ struct DeviceWait {
     std::string err;
 };
 
+// The boarding pass the device sign-in is drawn on: QR code on the stub, code in boxes on the main part.
+static const int PASS_Y = BODY_Y + 6, PASS_H = 650, STUB_W = 660;
+
+static void draw_pass()
+{
+    ui_shadow(MX, PASS_Y, CONTENT_W, PASS_H, 24, 40, 12, 64);
+    ui_slip(MX, PASS_Y, CONTENT_W, PASS_H, 24, 22, -1, MX + STUB_W, C_SLIP);
+    ui_dotted((float)(MX + STUB_W), (float)(PASS_Y + 36), (float)(MX + STUB_W), (float)(PASS_Y + PASS_H - 36), 1.6f, 11, 0xFFB5A98Cu);
+}
+
+// The code, one character per box.
+static void draw_code(int x, int y, const std::string& code, int max_w)
+{
+    int n = (int)code.size();
+    int cw = std::min(104, max_w / std::max(1, n));
+    int bw = cw - 10, bh = 136;
+    for (int i = 0; i < n; i++) {
+        char c = code[i];
+        int cx = x + i * cw;
+        if (c == '-' || c == ' ') { ui_line(cx + 14, y + bh / 2, cx + bw - 4, y + bh / 2, 5, C_INK3); continue; }
+        ui_rrect(cx, y, bw, bh, 12, 0xFFEFE6D0u);
+        ui_rrect_outline(cx, y, bw, bh, 12, 2.4f, C_INK2);
+        int fs = std::min(96, bw * 10 / 12);
+        ui_text_center(cx + bw / 2, y + (bh - ui_text_height(fs, F_MONO_BOLD)) / 2 + 2, std::string(1, c), fs, C_INK, F_MONO_BOLD);
+    }
+}
+
 static bool sign_in_device(Provider* p)
 {
     DevicePrompt dp;
     std::string err;
     bool began = false;
     if (!run_task("sign in", "Asking " + p->title() + " for a code...", [&](UploadControl&) { began = p->begin_device(dp, err); })) return false;
-    if (!began) { message("Sign in", err.empty() ? "Could not get a code." : err, false, C_ERR); return false; }
+    if (!began) { message("Sign in", err.empty() ? "Could not get a code." : err, false, C_RED); return false; }
 
     DeviceWait w;
     w.p = p;
@@ -350,32 +537,31 @@ static bool sign_in_device(Provider* p)
     }, &w);
     pthread_attr_destroy(&at);
     int64_t t0 = now_ms();
-    int frame = 0;
     while (!w.done) {
         ui_begin_frame();
-        draw_chrome("sign in", "o:cancel");
-        int y = BODY_Y - 30;
-        ui_text(MX, y, "1", 60, C_ACCENT, F_DISPLAY);
-        ui_text(MX + 70, y + 12, "open this on your phone", 28, C_DIM);
-        draw_qr(dp.url, MX, y + 80, 420);
-        ui_text(MX, y + 80 + 440, short_url(dp.url), 28, C_TEXT, F_MONO_BOLD, 640);
-        int x2 = 900;
-        ui_text(x2, y, "2", 60, C_ACCENT, F_DISPLAY);
-        ui_text(x2 + 70, y + 12, "type this code and approve", 28, C_DIM);
-        ui_text(x2, y + 100, dp.code, 120, C_TEXT, F_MONO_BOLD, SCREEN_W - MX - x2);
+        draw_chrome("Sign in to " + p->title(), "o:cancel");
+        draw_pass();
+        // stub: the QR code
+        int qx = MX + (STUB_W - 400) / 2;
+        step_label(MX + 56, PASS_Y + 52, "1", "Open this on your phone");
+        draw_qr(dp.url, qx, PASS_Y + 112, 400);
+        ui_text_center(MX + STUB_W / 2, PASS_Y + 112 + 420, short_url(dp.url), 26, C_INK, F_MONO_BOLD);
+        // main part: the code
+        int x2 = MX + STUB_W + 64, w2 = RX - x2 - 56;
+        step_label(x2, PASS_Y + 52, "2", "Type this code and approve");
+        draw_code(x2, PASS_Y + 116, dp.code, w2);
         double left = dp.expires_s - (now_ms() - t0) / 1000.0;
-        ui_text(x2, y + 300, "waiting for you to approve it", 28, C_TEXT);
-        ui_text(x2, y + 346, strf("code valid for another %s", human_dur(left).c_str()), 24, C_FAINT);
-        for (int i = 0; i < 3; i++) ui_fill(x2 + i * 34, y + 410, 18, 18, ((frame / 8) % 3) == i ? C_ACCENT : C_TRACK);
-        ui_text(x2, y + 480, "this console never sees your password. you can revoke access", 22, C_FAINT);
-        ui_text(x2, y + 510, "any time from your " + p->title() + " account settings.", 22, C_FAINT);
+        ui_text(x2, PASS_Y + 292, "Waiting for you to approve it", 36, C_INK, F_SERIF_BOLD, w2);
+        ui_text(x2, PASS_Y + 342, strf("The code stays good for another %s.", human_dur(left).c_str()), 26, C_INK2, F_SERIF_IT, w2);
+        draw_flying(x2 + 30, x2 + 430, PASS_Y + 470, 46, fmodf(ui_time() * 0.38f, 1.0f));
+        std::vector<std::string> fine = wrap("This console never sees your password. You can take the access away any time in your " + p->title() + " account settings.", 24, w2, F_SERIF_IT);
+        for (size_t i = 0; i < fine.size() && i < 2; i++) ui_text(x2, PASS_Y + 536 + (int)i * 32, fine[i], 24, C_INK3, F_SERIF_IT);
         ui_end_frame();
-        frame++;
         if (ui_buttons() & BTN_CIRCLE) w.cancel = true;
     }
     pthread_join(th, nullptr);
     if (w.cancel) return false;
-    if (!w.ok) { message("Sign in", w.err.empty() ? "Sign-in failed." : w.err, false, C_ERR); return false; }
+    if (!w.ok) { message("Sign in", w.err.empty() ? "Sign-in failed." : w.err, false, C_RED); return false; }
     return true;
 }
 
@@ -385,20 +571,26 @@ static bool sign_in_paste(Provider* p)
     std::string err;
     bool began = false;
     if (!run_task("sign in", "Getting a sign-in address...", [&](UploadControl&) { began = p->begin_paste(dp, err); })) return false;
-    if (!began) { message("Sign in", err, false, C_ERR); return false; }
+    if (!began) { message("Sign in", err, false, C_RED); return false; }
     for (;;) {
         ui_begin_frame();
-        draw_chrome("sign in", "x:type the code|o:cancel");
-        int y = BODY_Y - 30;
-        ui_text(MX, y, "1", 60, C_ACCENT, F_DISPLAY);
-        ui_text(MX + 70, y + 12, "open this on your phone and approve", 28, C_DIM);
-        draw_qr(dp.url, MX, y + 80, 480);
-        ui_text(MX, y + 80 + 500, short_url(dp.url), 26, C_TEXT, F_MONO_BOLD, 700);
-        int x2 = 960;
-        ui_text(x2, y, "2", 60, C_ACCENT, F_DISPLAY);
-        ui_text(x2 + 70, y + 12, "then type the code the page shows", 28, C_DIM);
-        std::vector<std::string> l = wrap(p->title() + " has no approve-on-your-phone option for apps like this, so it ends on a page with a code. Press X and type that code with the on-screen keyboard.", 26, SCREEN_W - MX - x2);
-        for (size_t i = 0; i < l.size(); i++) ui_text(x2, y + 100 + (int)i * 40, l[i], 26, 0xFFC9D1DBu);
+        draw_chrome("Sign in to " + p->title(), "x:type the code|o:cancel");
+        draw_pass();
+        int qx = MX + (STUB_W - 400) / 2;
+        step_label(MX + 56, PASS_Y + 52, "1", "Open this on your phone");
+        draw_qr(dp.url, qx, PASS_Y + 112, 400);
+        ui_text_center(MX + STUB_W / 2, PASS_Y + 112 + 420, short_url(dp.url), 26, C_INK, F_MONO_BOLD, 0);
+        int x2 = MX + STUB_W + 64, w2 = RX - x2 - 56;
+        step_label(x2, PASS_Y + 52, "2", "Then type the code the page shows");
+        std::vector<std::string> l = wrap(p->title() + " has no approve-on-your-phone option for apps like this one, so the page you open ends on a code. Press X here and type that code with the on-screen keyboard.", 32, w2);
+        for (size_t i = 0; i < l.size(); i++) ui_text(x2, PASS_Y + 128 + (int)i * 46, l[i], 32, C_INK);
+        // a ready-made empty code box, to show what is wanted
+        int by = PASS_Y + 128 + (int)l.size() * 46 + 40;
+        ui_rrect(x2, by, 360, 84, 14, 0xFFEFE6D0u);
+        ui_rrect_outline(x2, by, 360, 84, 14, 2.4f, C_INK2);
+        ui_text(x2 + 28, by + 18, "code from the page", 28, C_INK3, F_SERIF_IT);
+        ui_button_icon(x2 + 392, by + 20, 44, BTN_CROSS, C_RED);
+        ui_text(x2 + 450, by + 22, "to type it", 30, C_INK2, F_SERIF_IT);
         ui_end_frame();
         uint32_t b = ui_buttons();
         if (b & BTN_CIRCLE) return false;
@@ -408,7 +600,7 @@ static bool sign_in_paste(Provider* p)
             bool ok = false;
             if (!run_task("sign in", "Checking the code...", [&](UploadControl&) { ok = p->finish_paste(code, err); })) return false;
             if (ok) return true;
-            if (!message("Sign in", err.empty() ? "That code did not work." : err + "\nTry the code again? The same page works for a few minutes.", true, C_ERR)) return false;
+            if (!message("Sign in", err.empty() ? "That code did not work." : err + "\nTry the code again? The same page works for a few minutes.", true, C_RED)) return false;
         }
     }
 }
@@ -426,12 +618,12 @@ static bool sign_in_password(Provider* p)
         if (!run_task("sign in", "Signing in to " + p->title() + "...", [&](UploadControl& uc) { r = p->password_signin(email, password, mfa, uc, err); })) return false;
         if (r == MegaLogin::Ok) return true;
         if (r == MegaLogin::Need2FA) {
-            if (!mfa.empty() && !message("Two-factor code", err + "\nTry another code?", true, C_WARN)) return false;
+            if (!mfa.empty() && !message("Two-factor code", err + "\nTry another code?", true, C_OCHRE)) return false;
             mfa.clear();
             if (!ui_text_input("MEGA two-factor code (6 digits)", mfa, false, true)) return false;
             continue;
         }
-        message("Sign in", err.empty() ? "Sign-in failed." : err, false, C_ERR);
+        message("Sign in", err.empty() ? "Sign-in failed." : err, false, C_RED);
         return false;
     }
     return false;
@@ -447,7 +639,7 @@ static void sign_in(Provider* p)
     }
     if (ok) {
         platform_notify("Uplink: signed in to " + p->title());
-        message("Signed in", "Signed in to " + p->title() + "\nFiles you send will go to " + p->destination() + ". Sign out any time from accounts.", false, C_OK);
+        message("Signed in", "Signed in to " + p->title() + "\nFiles you send will go to " + p->destination() + ". Sign out any time from Accounts.", false, C_GREEN);
     }
 }
 
@@ -459,21 +651,31 @@ static void setup_provider(Provider* p)
     std::string need;
     for (size_t i = 0; i < keys.size(); i++) need += (i ? " and " : "") + keys[i].second;
     const std::string them = keys.size() > 1 ? "them" : "it";
-    if (!message("set up", p->title() + " needs a " + need + "\n" +
+    if (!message("Set up", p->title() + " needs a " + need + "\n" +
                  "Google, Dropbox and Microsoft only let an app sign people in once its maker has registered it with them, and this build has no registration for " +
                  p->title() + ". SETUP.md in the Uplink folder on GitHub has the steps, about five minutes. Once you have the " + need +
-                 ", type " + them + " in here (or put " + them + " in /data/uplink/clients.json).\n\nType " + them + " in now?", true, C_WARN)) return;
+                 ", type " + them + " in here (or put " + them + " in /data/uplink/clients.json).\n\nType " + them + " in now?", true, C_OCHRE)) return;
     for (auto& k : keys) {
         std::string v = client_id(k.first);
         if (!ui_text_input(k.second, v)) return;
         // trim stray spaces that a keyboard paste can leave
         while (!v.empty() && (v.back() == ' ' || v.back() == '\n')) v.pop_back();
         while (!v.empty() && v.front() == ' ') v.erase(v.begin());
-        if (v.empty()) { message(p->title(), "Nothing was typed, so nothing was saved.", false, C_WARN); return; }
-        if (!client_set(k.first, v)) { message(p->title(), "Could not save to /data/uplink/clients.json.", false, C_ERR); return; }
+        if (v.empty()) { message(p->title(), "Nothing was typed, so nothing was saved.", false, C_OCHRE); return; }
+        if (!client_set(k.first, v)) { message(p->title(), "Could not save to /data/uplink/clients.json.", false, C_RED); return; }
     }
     std::string again;
-    if (p->configured(again)) message(p->title(), "Saved. Now pick " + p->title() + " again to sign in.", false, C_OK);
+    if (p->configured(again)) message(p->title(), "Saved. Now pick " + p->title() + " again to sign in.", false, C_GREEN);
+}
+
+static std::string monogram_of(Provider* p)
+{
+    std::string id = p->id();
+    if (id == "gdrive") return "GD";
+    if (id == "dropbox") return "DB";
+    if (id == "onedrive") return "OD";
+    if (id == "mega") return "MG";
+    return upper(p->title().substr(0, 2));
 }
 
 static void accounts_screen()
@@ -484,10 +686,11 @@ static void accounts_screen()
         for (Provider* p : cloud_providers()) {
             Item it;
             it.text = p->title();
+            it.monogram = monogram_of(p);
             std::string why;
-            if (!p->configured(why)) { it.sub = why; it.right = "set up needed"; it.right_color = C_WARN; }
-            else if (p->signed_in()) { it.sub = p->account() + "  >  " + p->destination(); it.right = "signed in"; it.right_color = C_OK; }
-            else { it.sub = "not signed in"; it.right = "sign in"; }
+            if (!p->configured(why)) { it.sub = why; it.right = "needs set-up"; it.right_color = C_OCHRE; it.monogram_color = C_OCHRE; }
+            else if (p->signed_in()) { it.sub = p->account() + "  to  " + p->destination(); it.right = "signed in"; it.right_color = C_GREEN; it.monogram_color = C_GREEN; }
+            else { it.sub = "not signed in"; it.right = "sign in"; it.monogram_color = C_INK2; }
             items.push_back(it);
         }
         int c = menu("accounts", "Pick one to sign in or out. Nothing is uploaded until you choose files to send.", items, sel, "x:select|o:back");
@@ -543,22 +746,25 @@ static bool browse(const std::string& root, const std::string& title, bool newes
             Item it;
             std::string full = path_join(cwd, e.name);
             it.text = e.dir ? e.name + "/" : e.name;
+            it.mono_text = true;
+            it.icon = e.dir ? IC_FOLDER : IC_FILE;
             it.checkable = true;
             it.checked = sel.count(full) > 0;
             it.right = e.dir ? "folder" : fmt_size(e.size);
+            it.right_mono = !e.dir;
             items.push_back(it);
         }
         std::string rel = cwd.size() > root.size() ? cwd.substr(root.size()) : "/";
-        std::string heading = (rel == "/" ? title : title + rel) + (sel.empty() ? "" : strf("      %d picked", (int)sel.size()));
-        std::string hints = sel.empty() ? "x:open|s:pick|o:back" : strf("x:open|s:pick|t:send %d|o:back", (int)sel.size());
+        std::string where = title + (rel == "/" ? "" : rel);
+        std::string hints = sel.empty() ? "x:open|s:tick|o:back" : strf("x:open|s:tick|t:send %d|o:back", (int)sel.size());
         ui_begin_frame();
-        draw_chrome("send", hints);
-        ui_text(MX, BODY_Y, heading, 26, C_DIM, F_MONO, CONTENT_W);
-        if (items.empty()) ui_text(MX, BODY_Y + 90, "nothing in this folder.", 30, C_DIM);
-        draw_list(items, pos, scroll, MX, BODY_Y + 64, CONTENT_W, FOOT_Y - BODY_Y - 94);
         bool any_dir = false;
         for (auto& kv : sel) if (kv.second.dir) any_dir = true;
-        if (any_dir) ui_text(MX, FOOT_Y - 36, "picked folders are zipped before they go", 22, C_FAINT);
+        draw_chrome("send", hints, false, any_dir ? "ticked folders are zipped first" : "");
+        ui_text(MX, BODY_Y + 2, where, 26, C_INK2, F_MONO, CONTENT_W - 360);
+        if (!sel.empty()) ui_stamp_text(RX - 150, BODY_Y + 22, strf("%d TICKED", (int)sel.size()), 36, F_LABEL, C_RED, -5);
+        if (items.empty()) ui_text(MX, BODY_Y + 110, "Nothing in this folder.", 34, C_INK2, F_SERIF_IT);
+        draw_list(items, pos, scroll, MX, BODY_Y + 56, CONTENT_W, FOOT_Y - BODY_Y - 56 - 20, 76);
         ui_end_frame();
         uint32_t b = ui_buttons();
         int n = (int)ents.size();
@@ -571,7 +777,7 @@ static bool browse(const std::string& root, const std::string& title, bool newes
             else tick(ents[pos]);
         }
         if (b & BTN_SQUARE && n) tick(ents[pos]);
-        if (b & BTN_OPTIONS) {   // pick every file in this folder
+        if (b & BTN_OPTIONS) {   // tick every file in this folder
             bool all = true;
             for (auto& e : ents) if (!e.dir && !sel.count(path_join(cwd, e.name))) all = false;
             for (auto& e : ents) {
@@ -607,32 +813,46 @@ static void run_upload(Provider* p, const std::vector<SendItem>& items)
         pthread_mutex_unlock(&st.lock);
         double frac = all ? (double)done / (double)all : 0;
         if (stage == "zipping" && fs == 0) frac = 0;
+        if (frac > 1) frac = 1;
         ui_begin_frame();
-        draw_chrome("sending", st.cancel ? "stopping after this chunk" : "o:cancel");
-        int y = BODY_Y - 10;
-        ui_text(MX - 6, y, strf("%d%%", (int)(frac * 100)), 180, C_ACCENT, F_DISPLAY);
-        ui_text(MX + 560, y + 70, "to " + p->title(), 40, C_TEXT, F_MONO_BOLD, CONTENT_W - 560);
-        ui_text(MX + 560, y + 124, p->destination(), 24, C_DIM, F_MONO, CONTENT_W - 560);
-        y += 240;
-        draw_bar(MX, y, CONTENT_W, 6, frac, C_ACCENT);
-        y += 46;
+        draw_chrome("sending", st.cancel ? "stopping after this chunk" : "o:cancel", false, "keep the PS4 on and online");
+        int y = BODY_Y - 14;
+        // the big number, and where it is going
+        std::string pct = strf("%d", (int)(frac * 100));
+        int pw = ui_text(MX - 6, y, pct, 200, C_INK, F_SERIF_BOLD);
+        ui_text(MX - 6 + pw + 8, y + 70, "%", 80, C_RED, F_SERIF_BOLD);
+        ui_text(MX + 600, y + 26, "SENDING TO", 20, C_INK3, F_LABEL, 0, 3);
+        ui_text(MX + 600, y + 54, p->title(), 66, C_INK, F_SERIF_BOLD, CONTENT_W - 600);
+        ui_text(MX + 600, y + 138, p->destination(), 28, C_INK2, F_SERIF_IT, CONTENT_W - 600);
+        // flight path from the console to the cloud; the finished part is inked in, the rest is dotted
+        const int fy = 612;
+        const int fx0 = MX + 100, fx1 = RX - 100;
+        art_console(fx0 - 40, fy + 8, 100, C_INK2);
+        art_cloud(fx1 + 40, fy - 10, 96, C_INK2, C_PAPER);
+        art_dotted_arc((float)fx0, (float)fy, (float)fx1, (float)fy, 84, 0, 1, 2.6f, 15, 0xFFB5A98Cu);
+        float tp = (float)(0.03 + 0.94 * frac);
+        art_dotted_arc((float)fx0, (float)fy, (float)fx1, (float)fy, 84, 0, tp, 3.4f, 15, C_RED);
+        float px, py, ang;
+        art_arc_point((float)fx0, (float)fy, (float)fx1, (float)fy, 84, tp, &px, &py, &ang);
+        art_plane(px, py + 3 * sinf(ui_time() * 3.0f), 70, ang, C_INK, C_RED);
+        // typewriter details
+        y = 702;
         double eta = speed > 1 ? (double)(all - std::min(all, done)) / speed : 0;
         std::string rate = speed > 1 ? human_size((uint64_t)speed) + "/s" + (eta > 0 ? "   " + human_dur(eta) + " left" : "") : "-";
         std::string what = stage == "zipping" ? "zipping " + cur : cur;
-        const char* labels[4] = {"doing", "file", "sent", "speed"};
+        const char* labels[4] = {"DOING", "FILE", "SENT", "SPEED"};
         std::string vals[4] = {stage == "uploading" ? "uploading (" + strf("%d of %d", idx, total) + ")" : stage,
                                what,
                                human_size(done) + " of " + human_size(all),
                                rate};
         if (stage == "zipping") vals[2] = human_size(fd) + " zipped";
         for (int i = 0; i < 4; i++) {
-            ui_text(MX, y, labels[i], 26, C_FAINT);
-            ui_text(MX + 180, y, vals[i], 26, C_TEXT, F_MONO, CONTENT_W - 180);
-            y += 46;
+            ui_text(MX, y + 5, labels[i], 19, C_INK3, F_LABEL, 0, 3);
+            ui_text(MX + 190, y, vals[i], 27, C_INK, F_MONO, CONTENT_W - 190);
+            y += 42;
         }
-        if (!note.empty()) ui_text(MX, y + 10, note, 26, C_ACCENT, F_MONO, CONTENT_W);
-        if (nerr) ui_text(MX, y + 56, strf("%d problem(s) so far, listed at the end", (int)nerr), 26, C_WARN);
-        ui_text(MX, FOOT_Y - 56, "keep the ps4 on and online. you can leave this running while you wait.", 24, C_DIM);
+        if (!note.empty()) ui_text(MX, y + 14, note, 28, C_RED, F_SERIF_IT, CONTENT_W);
+        if (nerr) ui_text(MX, y + 54, strf("%d problem%s so far, listed at the end", (int)nerr, nerr == 1 ? "" : "s"), 28, C_OCHRE, F_SERIF_IT);
         ui_end_frame();
         if (ui_buttons() & BTN_CIRCLE) st.cancel = true;
     }
@@ -641,7 +861,7 @@ static void run_upload(Provider* p, const std::vector<SendItem>& items)
     if (!st.errors.empty()) text += "\n";
     for (auto& e : st.errors) text += "\n! " + e;
     platform_notify("Uplink: " + st.summary);
-    message("sent", text, false, st.ok ? C_OK : (st.ok_count > 0 ? C_WARN : C_ERR));
+    message("sent", text, false, st.ok ? C_GREEN : (st.ok_count > 0 ? C_OCHRE : C_RED));
 }
 
 static Provider* choose_provider(const std::vector<Provider*>& signed_in)
@@ -651,7 +871,8 @@ static Provider* choose_provider(const std::vector<Provider*>& signed_in)
     for (Provider* p : signed_in) {
         Item it;
         it.text = p->title();
-        it.sub = p->account() + "  >  " + p->destination();
+        it.monogram = monogram_of(p);
+        it.sub = p->account() + "  to  " + p->destination();
         items.push_back(it);
     }
     int c = menu("send to", "Which account should get these files?", items);
@@ -663,7 +884,7 @@ static void finish_send(std::vector<SendItem> items)
     if (items.empty()) return;
     std::vector<Provider*> in;
     for (Provider* p : cloud_providers()) if (p->signed_in()) in.push_back(p);
-    if (in.empty()) { message("No account yet", "Sign in to Google Drive, Dropbox, OneDrive or MEGA first.\nOpen accounts from the main menu.", false, C_WARN); return; }
+    if (in.empty()) { message("No account yet", "Sign in to Google Drive, Dropbox, OneDrive or MEGA first.\nOpen Accounts from the main menu.", false, C_OCHRE); return; }
     Provider* p = choose_provider(in);
     if (!p) return;
     // sizes of folders
@@ -693,18 +914,18 @@ static std::string stamp()
 static void send_saves()
 {
     std::vector<PsUser> users = platform_users();
-    if (users.empty()) { message("Save data", "No user folders found on this console.", false, C_WARN); return; }
+    if (users.empty()) { message("Save data", "No user folders found on this console.", false, C_OCHRE); return; }
     PsUser u = users[0];
     if (users.size() > 1) {
         std::vector<Item> items;
-        for (auto& us : users) { Item it; it.text = us.name; it.sub = us.hex; items.push_back(it); }
+        for (auto& us : users) { Item it; it.text = us.name; it.sub = us.hex; it.icon = IC_USER; items.push_back(it); }
         int c = menu("save data", "Whose saves?", items);
         if (c < 0) return;
         u = users[c];
     }
     std::vector<SaveEntry> saves;
     run_task("save data", "Looking through " + u.name + "'s saves...", [&](UploadControl&) { saves = saves_for_user(u); });
-    if (saves.empty()) { message("Save data", "No saves found for " + u.name + ".", false, C_WARN); return; }
+    if (saves.empty()) { message("Save data", "No saves found for " + u.name + ".", false, C_OCHRE); return; }
     std::vector<bool> ticked(saves.size(), false);
     int sel = 0;
     for (;;) {
@@ -715,13 +936,14 @@ static void send_saves()
             it.text = saves[i].name;
             it.sub = saves[i].title_id;
             it.right = human_size(saves[i].bytes);
+            it.right_mono = true;
             it.checkable = true;
             it.checked = ticked[i];
             if (ticked[i]) n++;
             items.push_back(it);
         }
         int c = menu("save data", "Each save goes up as one zip. The files stay encrypted, so only this console and user can restore them.", items, sel,
-                     n ? strf("x:pick|t:send %d|o:back", n) : "x:pick|o:back",
+                     n ? strf("x:tick|t:send %d|o:back", n) : "x:tick|o:back",
                      [&](uint32_t b, int s) { if (b & BTN_TRIANGLE && n) return true; (void)s; return false; });
         if (c == -2) break;
         if (c < 0) return;
@@ -741,12 +963,22 @@ static void send_saves()
     finish_send(out);
 }
 
+static int source_icon(const std::string& label)
+{
+    if (label == "Screenshots") return IC_CAMERA;
+    if (label == "Video clips") return IC_FILM;
+    if (label == "Save data") return IC_SAVE;
+    if (label.compare(0, 3, "USB") == 0) return IC_USB;
+    if (label == "Anywhere on the console") return IC_DISK;
+    return IC_FOLDER;
+}
+
 static void send_flow()
 {
     bool any = false;
     for (Provider* p : cloud_providers()) if (p->signed_in()) any = true;
     if (!any) {
-        if (message("No account yet", "Sign in to an account first\nGoogle Drive, Dropbox, OneDrive and MEGA all work. Open accounts from the main menu.\n\nPress X to open accounts now.", true, C_WARN)) accounts_screen();
+        if (message("No account yet", "Sign in to an account first\nGoogle Drive, Dropbox, OneDrive and MEGA all work. Open Accounts from the main menu.\n\nPress X to open Accounts now.", true, C_OCHRE)) accounts_screen();
         return;
     }
     int sel = 0;
@@ -755,14 +987,14 @@ static void send_flow()
         std::vector<Item> items;
         for (auto& s : srcs) {
             if (s.label == "Console storage") continue;   // listed last
-            Item it; it.text = s.label; it.sub = s.hint; items.push_back(it);
+            Item it; it.text = s.label; it.sub = s.hint; it.icon = source_icon(s.label); items.push_back(it);
         }
         // saves sit between captures and drives
         size_t saves_at = 0;
         for (size_t i = 0; i < srcs.size(); i++) if (srcs[i].label == "Screenshots" || srcs[i].label == "Video clips") saves_at = i + 1;
-        Item sv; sv.text = "Save data"; sv.sub = "your games' saves, zipped (encrypted, same console only)";
+        Item sv; sv.text = "Save data"; sv.sub = "your games' saves, zipped (encrypted, same console only)"; sv.icon = IC_SAVE;
         items.insert(items.begin() + std::min(saves_at, items.size()), sv);
-        Item any_item; any_item.text = "Anywhere on the console"; any_item.sub = "browse /data, /user and the rest"; items.push_back(any_item);
+        Item any_item; any_item.text = "Anywhere on the console"; any_item.sub = "browse /data, /user and the rest"; any_item.icon = IC_DISK; items.push_back(any_item);
         int c = menu("send", "What do you want to send?", items, sel);
         if (c < 0) return;
         sel = c;
@@ -785,69 +1017,120 @@ static void send_flow()
 static void help_screen()
 {
     message("Help",
-            "What it does\n"
+            "Sending things off the console\n"
+            "# What it does\n"
             "Uplink sends files from this PS4 to your Google Drive, Dropbox, OneDrive or MEGA. Pick a source (screenshots, video clips, "
             "saves, a USB drive or any folder), tick what you want with square, press triangle to send. Ticked folders are zipped first.\n"
             "\n"
-            "Signing in\n"
+            "# Signing in\n"
             "Google Drive and OneDrive show a code: open the address on your phone and type it. Dropbox shows a link and asks for a code "
             "from its page. MEGA has no phone option, so you type your e-mail and password (and your two-factor code if you use one). "
             "Your password is never stored; only the session MEGA hands back is.\n"
             "\n"
-            "Where files go\n"
+            "# Where files go\n"
             "Drive and MEGA: a folder called PS4 Uplink. Dropbox and OneDrive: the app folder under Apps that the service makes for the app "
             "registration. Drive, Dropbox and OneDrive only let Uplink see what it uploaded itself. MEGA has no such limit, so a MEGA sign-in "
             "can reach the whole account, although Uplink only makes its own folder and uploads into it.\n"
             "\n"
-            "Good to know\n"
+            "# Good to know\n"
             "- MEGA encrypts on the console before it leaves. That is slower than the others, and its sign-in makes the PS4 work for "
             "about ten seconds.\n"
             "- Saves stay encrypted, so a zip restores only on this console, for the same user.\n"
             "- Uploads pick up where they stopped after a dropped connection.\n"
+            "- The music on the main screen can be switched off with triangle. It is remembered.\n"
             "- Accounts are kept in " + platform_data_dir() + "/accounts.json. Delete the file to forget everything. A log is in "
             + platform_data_dir() + "/log.txt.\n"
             "\n"
             "Version " APP_VERSION);
 }
 
+struct HomeTicket { const char* name; const char* desc; };
+
+// One of the three tickets on the main screen.
+static void draw_ticket(int idx, int x, int y, int w, int h, bool sel, const std::string& stub, bool no_account)
+{
+    static const HomeTicket T[3] = {
+        {"Send", "Pick captures, saves or any file and send them off."},
+        {"Accounts", "Sign in or out of Drive, Dropbox, OneDrive and MEGA."},
+        {"Help", "What Uplink does and where your files go."},
+    };
+    if (sel) y -= 18;
+    ui_shadow(x, y, w, h, 22, sel ? 48 : 28, sel ? 20 : 8, sel ? 78 : 44);
+    ui_slip(x, y, w, h, 22, 17, y + h - 100, -1, sel ? C_SLIP : 0xFFF2EBD8u);
+    uint32_t ink = sel ? C_INK : C_INK2;
+    int cx = x + w / 2, cy = y + 136;
+    if (idx == 0) {
+        art_cloud(cx + 62, cy - 44, 118, sel ? C_INK : C_INK3, sel ? C_SLIP : 0xFFF2EBD8u);
+        art_dotted_arc((float)cx - 150, (float)cy + 58, (float)cx + 30, (float)cy - 8, 36, 0, 1, 3, 15, sel ? C_INK2 : C_INK3);
+        art_plane((float)cx - 40, (float)cy + 22, 84, -24, ink, sel ? C_RED : C_INK3);
+    } else if (idx == 1) {
+        const char* m[4] = {"GD", "DB", "OD", "MG"};
+        for (int i = 0; i < 4; i++) art_monogram(cx - 123 + i * 82.0f, (float)cy + (i % 2 ? 22 : -14), 38, m[i], sel ? (i == 0 ? C_INK : i == 1 ? C_RED : i == 2 ? C_BLUE : C_GREEN) : C_INK3, false, 0);
+    } else {
+        ui_stamp_glyph((float)cx, (float)cy, 70, SG_QUESTION, sel ? C_RED : C_INK3, -7);
+    }
+    ui_text_center(cx, y + 234, T[idx].name, 58, sel ? C_INK : C_INK2, F_SERIF_BOLD);
+    std::vector<std::string> d = wrap(T[idx].desc, 25, w - 90, F_SERIF_IT);
+    for (size_t i = 0; i < d.size() && i < 3; i++) ui_text_center(cx, y + 308 + (int)i * 32, d[i], 25, sel ? C_INK2 : C_INK3, F_SERIF_IT);
+    // perforation, then the stub
+    int py = y + h - 100;
+    ui_dotted((float)(x + 30), (float)py, (float)(x + w - 30), (float)py, 1.6f, 11, 0xFFB5A98Cu);
+    ui_text_center(cx, py + 36, upper(stub), 19, no_account && idx == 1 ? C_RED : (sel ? C_INK2 : C_INK3), F_LABEL, 3);
+    if (sel) {   // a red bookmark ribbon says which ticket is picked
+        float rib[] = {(float)(x + w - 86), (float)y, (float)(x + w - 36), (float)y, (float)(x + w - 36), (float)y + 76, (float)(x + w - 61), (float)y + 56, (float)(x + w - 86), (float)y + 76};
+        ui_poly(rib, 5, C_RED);
+    }
+}
+
 static int home_menu(int sel)
 {
-#ifdef __PS4__
-    const int n = 3;   // leave with the PS button
-#else
-    const int n = 4;
-#endif
-    const char* names[4] = {"send", "accounts", "help", "exit"};
-    const char* subs[4] = {"pick files, captures or saves and upload them", "sign in or out of drive, dropbox, onedrive, mega",
-                           "what it does, and what it can't", "quit"};
+    const int n = 3;
+    const int TW = 528, GAP = 44, TY = 300, TH = 500;
     for (;;) {
-        ui_begin_frame();
-        draw_chrome("", "x:select");
-        int y = 170;
-        for (int i = 0; i < n; i++) {
-            bool s = i == sel;
-            if (s) ui_fill(MX - 6, y + 22, 6, 84, C_ACCENT);
-            ui_text(MX + 34, y, names[i], 96, s ? C_TEXT : C_FAINT, F_DISPLAY);
-            if (s) ui_text(MX + 40, y + 118, subs[i], 24, C_DIM);
-            y += s ? 172 : 128;
-        }
-        int x = 1240, sy = 210;
-        auto row = [&](const char* k, const std::string& v, uint32_t c) {
-            ui_text(x, sy, k, 22, C_FAINT);
-            ui_text(x, sy + 32, v, 26, c, F_MONO, SCREEN_W - MX - x);
-            sy += 100;
-        };
-        ui_fill(x - 50, 200, 1, 500, C_RULE);
         std::string acc;
-        for (Provider* p : cloud_providers()) if (p->signed_in()) acc += (acc.empty() ? "" : ", ") + p->title();
-        row("signed in", acc.empty() ? "nothing yet, open accounts" : acc, acc.empty() ? C_WARN : C_TEXT);
-        row("this ps4", g_net.ok ? g_net.ip_str : "not connected", g_net.ok ? C_TEXT : C_ERR);
-        row("sources", strf("%d folder%s found", (int)sources_list().size(), sources_list().size() == 1 ? "" : "s"), C_TEXT);
+        int nacc = 0;
+        for (Provider* p : cloud_providers()) if (p->signed_in()) { acc += (acc.empty() ? "" : ", ") + p->title(); nacc++; }
+        size_t nsrc = sources_list().size();
+        bool music = music_enabled();
+        ui_begin_frame();
+        draw_chrome("", music ? "x:open|t:music off" : "x:open|t:music on", true);
+        std::string stubs[3] = {nacc ? "to " + acc : "no account yet", strf("%d of %d signed in", nacc, (int)cloud_providers().size()), "version " APP_VERSION};
+        for (int i = 0; i < n; i++) draw_ticket(i, MX + i * (TW + GAP), TY, TW, TH, i == sel, stubs[i], nacc == 0);
+        if (nacc == 0) {   // a note in red pen, pointing at Accounts
+            int ax = MX + TW + GAP + TW / 2;
+            ui_dotted((float)ax, 846, (float)ax, 824, 2.2f, 9, C_RED);
+            float head[] = {(float)ax - 10, 834, (float)ax, 820, (float)ax + 10, 834};
+            ui_polyline(head, 3, 3.4f, C_RED);
+            ui_stamp_text((float)ax, 872, "start here: sign in to an account", 34, F_SERIF_IT, C_RED, -2, false, 0);
+        }
+        // status line
+        const int sy = 918;
+        ui_dotted((float)MX, (float)sy - 14, (float)RX, (float)sy - 14, 1.2f, 8, 0xFFB5A98Cu);
+        ui_circle(MX + 8, (float)sy + 20, 7, g_net.ok ? C_GREEN : C_RED);
+        ui_text(MX + 28, sy + 3, g_net.ok ? "PS4 online, " + g_net.ip_str : "PS4 not connected", 27, C_INK2, F_SERIF_IT);
+        std::string srcs = strf("%d place%s to send from", (int)nsrc, nsrc == 1 ? "" : "s");
+        ui_text_center(SCREEN_W / 2 + 40, sy + 3, srcs, 27, C_INK2, F_SERIF_IT);
+        std::string mt = !music_available() ? "no sound output" : music ? "music on" : "music off";
+        int mw = ui_text_width(mt, 27, F_SERIF_IT);
+        art_note(RX - mw - 38, (float)sy + 20, 30, music ? C_INK : C_INK3);
+        if (!music) ui_line(RX - mw - 56, (float)sy + 36, RX - mw - 20, (float)sy + 4, 3, C_RED);
+        ui_text_right(RX, sy + 3, mt, 27, music ? C_INK2 : C_INK3, F_SERIF_IT);
         ui_end_frame();
         uint32_t b = ui_buttons();
-        if (b & BTN_UP) sel = (sel + n - 1) % n;
-        if (b & BTN_DOWN) sel = (sel + 1) % n;
+        if (b & BTN_LEFT) sel = (sel + n - 1) % n;
+        if (b & BTN_RIGHT) sel = (sel + 1) % n;
+        if (b & BTN_L1) sel = (sel + n - 1) % n;
+        if (b & BTN_R1) sel = (sel + 1) % n;
+        if (b & BTN_TRIANGLE) {
+            music_set_enabled(!music);
+            cloud_pow_threads() = music ? 6 : 4;
+            store_set("settings.music", music ? "0" : "1");
+            store_save();
+        }
         if (b & BTN_CROSS) return sel;
+#ifndef __PS4__
+        if (b & BTN_CIRCLE) return 3;   // desktop test build only: leave the program
+#endif
     }
 }
 
@@ -874,12 +1157,12 @@ int main()
     }
     if (!ok) {
         logf("Platform init failed: %s", err.c_str());
-        message("Cannot start", err, false, C_ERR);
+        message("Cannot start", err, false, C_RED);
         return 1;
     }
     if (!ca_ok || !net_load_ca(ca_pem, err)) {
         logf("CA bundle: %s", ca_ok ? err.c_str() : "cacert.pem missing from the package");
-        message("Cannot start", "The certificate list is missing from the package, so secure connections cannot be checked.\nReinstall Uplink.", false, C_ERR);
+        message("Cannot start", "The certificate list is missing from the package, so secure connections cannot be checked.\nReinstall Uplink.", false, C_RED);
         return 1;
     }
     store_open(path_join(platform_data_dir(), "accounts.json"));
@@ -895,10 +1178,15 @@ int main()
 #endif
     platform_net_info(g_net);
 
+    // Background music: on unless the user switched it off (the choice is remembered).
+    music_set_enabled(store_get("settings.music", "1") != "0");
+    cloud_pow_threads() = music_enabled() ? 4 : 6;
+    music_start();
+
     int sel = 0;
     for (;;) {
         int c = home_menu(sel);
-        if (c >= 0) sel = c;
+        if (c >= 0 && c < 3) sel = c;
         if (c == 0) send_flow();
         else if (c == 1) accounts_screen();
         else if (c == 2) help_screen();
