@@ -941,11 +941,17 @@ private:
         m.on_status = uc.status;
         m.cancel = uc.cancel;
         m.app_key = client_id("mega.app_key");
-        m.pow_threads = 6;
+        m.pow_threads = cloud_pow_threads();
     }
 };
 
 } // namespace
+
+int& cloud_pow_threads()
+{
+    static int n = 6;
+    return n;
+}
 
 std::vector<Provider*>& cloud_providers()
 {
