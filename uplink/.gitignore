@@ -1,0 +1,10 @@
+source/build/
+source/bin/
+source/deps/host/
+source/deps/ps4/
+source/deps/src/
+source/deps/build-*/
+source/eboot.bin
+source/pkg.gp4
+source/sce_sys/param.sfo
+source/*.pkg
