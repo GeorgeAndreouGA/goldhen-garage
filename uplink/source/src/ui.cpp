@@ -268,7 +268,7 @@ static uint32_t read_raw()
 }
 
 #ifndef __PS4__
-// Host test build: NETSAVE_SCRIPT drives the UI. Tokens separated by spaces:
+// Host test build: UPLINK_SCRIPT drives the UI. Tokens separated by spaces:
 //   U D L R X O S T (buttons: up down left right cross circle square triangle), 1 (L1), 2 (R1)
 //   W (wait one frame)  Wn (wait n frames)  @name (save screenshot name.ppm)  'text (answer next keyboard prompt)
 // When the script runs out, the program exits.
@@ -280,7 +280,7 @@ static uint32_t script_next()
 {
     if (!g_script_loaded) {
         g_script_loaded = true;
-        const char* sc = getenv("NETSAVE_SCRIPT");
+        const char* sc = getenv("UPLINK_SCRIPT");
         if (!sc) return 0;
         std::string s = sc, tok;
         size_t i = 0;
@@ -303,7 +303,7 @@ static uint32_t script_next()
         case '1': return BTN_L1; case '2': return BTN_R1;
         }
     }
-    if (getenv("NETSAVE_SCRIPT")) { logf("script finished"); exit(0); }
+    if (getenv("UPLINK_SCRIPT")) { logf("script finished"); exit(0); }
     return 0;
 }
 
@@ -368,7 +368,7 @@ bool ui_init(const std::string& font_dir, std::string& err)
     if (!ui_load_fonts(font_dir, err)) return false;
 #ifdef __PS4__
     if (SDL_Init(SDL_INIT_VIDEO) != 0) { err = std::string("SDL_Init: ") + SDL_GetError(); return false; }
-    g_win = SDL_CreateWindow("netsave", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, SCREEN_W, SCREEN_H, 0);
+    g_win = SDL_CreateWindow("uplink", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, SCREEN_W, SCREEN_H, 0);
     if (!g_win) { err = std::string("SDL_CreateWindow: ") + SDL_GetError(); return false; }
     g_surf = SDL_GetWindowSurface(g_win);
     if (!g_surf) { err = std::string("SDL_GetWindowSurface: ") + SDL_GetError(); return false; }

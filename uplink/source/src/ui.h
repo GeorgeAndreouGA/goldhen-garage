@@ -1,4 +1,4 @@
-// PS4 NetSave - minimal immediate-mode UI: 1920x1080 software framebuffer, TrueType text, DualShock input
+// Uplink - minimal immediate-mode UI: 1920x1080 software framebuffer, TrueType text, DualShock input
 #pragma once
 
 #include "common.h"

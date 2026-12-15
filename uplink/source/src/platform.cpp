@@ -33,7 +33,7 @@ int sceNetCtlInit(void);
 #include <sys/random.h>
 #endif
 
-// mbedTLS entropy source (MBEDTLS_ENTROPY_HARDWARE_ALT). libssh2 uses it for SFTP key exchange.
+// mbedTLS entropy source (MBEDTLS_ENTROPY_HARDWARE_ALT): the console has no /dev/urandom we can rely on.
 extern "C" int mbedtls_hardware_poll(void* data, unsigned char* output, size_t len, size_t* olen)
 {
     (void)data;
@@ -115,7 +115,7 @@ bool platform_net_info(NetInfo& out)
 
 std::string platform_home_root() { return "/user/home"; }
 std::vector<std::string> platform_appmeta_roots() { return {"/user/appmeta", "/system_data/priv/appmeta"}; }
-std::string platform_data_dir() { return "/data/netsave"; }
+std::string platform_data_dir() { return "/data/uplink"; }
 std::string platform_system_data_root() { return "/system_data"; }
 
 void platform_notify(const std::string& msg)
@@ -137,74 +137,12 @@ static std::string user_name(int id)
     return "";
 }
 
-// ---- save image mounting (same mechanism the system and Apollo Save Tool use)
-// The sealed key in <DIR>.bin is decrypted by the secure kernel through /dev/sbl_srv, then
-// libSceFsInternalForVsh mounts the PFS image with it.
-struct FsMountOpt { bool read_only; const char* budget; };
-struct FsUmountOpt { bool dummy; };
-static int (*p_init_mount)(FsMountOpt*) = nullptr;
-static int (*p_mount)(FsMountOpt*, const char*, const char*, uint8_t*) = nullptr;
-static int (*p_init_umount)(FsUmountOpt*) = nullptr;
-static int (*p_umount)(FsUmountOpt*, const char*, int, bool) = nullptr;
-
-static bool load_fs_lib(std::string& err)
-{
-    if (p_mount) return true;
-    int h = (int)sceKernelLoadStartModule("/system/priv/lib/libSceFsInternalForVsh.sprx", 0, NULL, 0, NULL, NULL);
-    if (h < 0) { err = strf("cannot load libSceFsInternalForVsh (0x%08x)", h); return false; }
-    sceKernelDlsym(h, "sceFsInitMountSaveDataOpt", (void**)&p_init_mount);
-    sceKernelDlsym(h, "sceFsMountSaveData", (void**)&p_mount);
-    sceKernelDlsym(h, "sceFsInitUmountSaveDataOpt", (void**)&p_init_umount);
-    sceKernelDlsym(h, "sceFsUmountSaveData", (void**)&p_umount);
-    if (!p_init_mount || !p_mount || !p_init_umount || !p_umount) { p_mount = nullptr; err = "save mount functions not found"; return false; }
-    return true;
-}
-
-extern "C" int ioctl(int, unsigned long, ...);
-
-bool platform_save_mount(const std::string& volume, const std::string& key, const std::string& mount_dir, std::string& err)
-{
-    if (!load_fs_lib(err)) return false;
-    uint8_t buf[0x60 + 0x20];
-    memset(buf, 0, sizeof(buf));
-    int fd = open(key.c_str(), O_RDONLY);
-    if (fd < 0) { err = "cannot open " + key; return false; }
-    bool got = read(fd, buf, 0x60) == 0x60;
-    close(fd);
-    if (!got) { err = "sealed key too short: " + key; return false; }
-    fd = open("/dev/sbl_srv", O_RDWR);
-    if (fd < 0) { err = "cannot open /dev/sbl_srv"; return false; }
-    int rc = ioctl(fd, 0xc0845302UL, buf);   // unseal: 0x60 bytes in, 0x20-byte key out after them
-    close(fd);
-    if (rc < 0) { err = "this console could not unseal the save key (it came from another console or user?)"; return false; }
-    local_mkdirs(mount_dir);
-    FsMountOpt opt;
-    memset(&opt, 0, sizeof(opt));
-    p_init_mount(&opt);
-    opt.budget = "system";
-    rc = p_mount(&opt, volume.c_str(), mount_dir.c_str(), buf + 0x60);
-    memset(buf, 0, sizeof(buf));
-    if (rc < 0) { err = strf("mount failed (0x%08x)", rc); rmdir(mount_dir.c_str()); return false; }
-    return true;
-}
-
-void platform_save_umount(const std::string& mount_dir)
-{
-    if (!p_umount) return;
-    FsUmountOpt opt;
-    memset(&opt, 0, sizeof(opt));
-    p_init_umount(&opt);
-    int rc = p_umount(&opt, mount_dir.c_str(), 0, false);
-    if (rc < 0) logf("save unmount of %s failed (0x%08x)", mount_dir.c_str(), rc);
-    rmdir(mount_dir.c_str());
-}
-
 #else // ---------------------------------------------------------------- host test build
 
 static std::string host_root()
 {
-    const char* r = getenv("NETSAVE_ROOT");
-    return r ? r : "/tmp/netsave-root";
+    const char* r = getenv("UPLINK_ROOT");
+    return r ? r : "/tmp/uplink-root";
 }
 
 bool platform_init(std::string& err) { (void)err; return true; }
@@ -221,7 +159,7 @@ bool platform_net_info(NetInfo& out)
         break;
     }
     freeifaddrs(ifa);
-    if (const char* f = getenv("NETSAVE_FAKE_NET")) { // e.g. "127.0.0.1/255.255.255.0"
+    if (const char* f = getenv("UPLINK_FAKE_NET")) { // e.g. "127.0.0.1/255.255.255.0"
         char ip[32], mask[32];
         if (sscanf(f, "%31[^/]/%31s", ip, mask) == 2) {
             struct in_addr a, m;
@@ -239,14 +177,8 @@ bool platform_net_info(NetInfo& out)
 
 std::string platform_home_root() { return host_root() + "/user/home"; }
 std::vector<std::string> platform_appmeta_roots() { return {host_root() + "/user/appmeta"}; }
-std::string platform_data_dir() { return host_root() + "/data/netsave"; }
+std::string platform_data_dir() { return host_root() + "/data/uplink"; }
 std::string platform_system_data_root() { return host_root() + "/system_data"; }
-bool platform_save_mount(const std::string&, const std::string&, const std::string&, std::string& err)
-{
-    err = "save images can only be mounted on a PS4";
-    return false;
-}
-void platform_save_umount(const std::string&) {}
 void platform_notify(const std::string& msg) { printf("[notify] %s\n", msg.c_str()); }
 int platform_initial_user() { return 0x10000000; }
 static std::string user_name(int) { return ""; }

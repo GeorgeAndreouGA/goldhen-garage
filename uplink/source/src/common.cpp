@@ -69,7 +69,7 @@ void logf(const char* fmt, ...)
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     pthread_mutex_lock(&g_log_lock);
-    printf("[netsave] %s\n", buf);
+    printf("[uplink] %s\n", buf);
     if (g_log) {
         fprintf(g_log, "%s %s\n", timestamp_now().c_str(), buf);
         fflush(g_log);

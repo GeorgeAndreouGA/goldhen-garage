@@ -1,4 +1,4 @@
-// PS4 NetSave - common helpers
+// Uplink - common helpers
 #pragma once
 
 #include <stdint.h>
@@ -6,8 +6,8 @@
 #include <string>
 #include <vector>
 
-#define APP_NAME    "PS4 NetSave"
-#define APP_VERSION "0.1.6"
+#define APP_NAME    "Uplink"
+#define APP_VERSION "1.00"
 
 // Logging: goes to stdout (GoldHEN klog on console) and to the log file.
 void log_init(const std::string& path);

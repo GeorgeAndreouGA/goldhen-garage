@@ -1,0 +1,78 @@
+// Uplink - cloud providers: Google Drive, Dropbox, OneDrive, MEGA.
+#pragma once
+
+#include "common.h"
+#include "mega.h"
+#include <functional>
+
+struct UploadControl {
+    std::function<void(uint64_t, uint64_t)> progress;   // bytes of this file sent, file size
+    std::function<bool()> cancel;                         // true = stop
+    std::function<void(const std::string&)> status;       // short text for the screen ("Solving MEGA's sign-in challenge...")
+    bool cancelled() const { return cancel && cancel(); }
+    void say(const std::string& s) const { if (status) status(s); }
+};
+
+// How the user signs in to a provider.
+enum class SignInKind {
+    DeviceCode,   // the screen shows a short code and a web address; the user approves on a phone
+    PasteCode,    // the user opens a web address on a phone, approves, and types the code the site shows
+    Password,     // e-mail + password typed with the on-screen keyboard (MEGA)
+};
+
+struct DevicePrompt {
+    std::string url;        // address to open on the phone
+    std::string code;       // code to type there (DeviceCode only)
+    int expires_s = 900;
+    int interval_s = 5;
+};
+
+class Provider {
+public:
+    virtual ~Provider() {}
+    virtual const char* id() const = 0;                       // "gdrive"
+    virtual std::string title() const = 0;                    // "Google Drive"
+    virtual SignInKind kind() const = 0;
+    // false (with the reason for the user) when this build has no developer-app ID for the service
+    virtual bool configured(std::string& why) const = 0;
+    virtual bool signed_in() const = 0;
+    virtual std::string account() const = 0;                  // what to show next to "signed in"
+    virtual void sign_out() = 0;
+    virtual std::string destination() const = 0;              // "Drive folder: PS4 Uplink"
+
+    // sign-in: DeviceCode
+    enum class Poll { Pending, SlowDown, Done, Failed };
+    virtual bool begin_device(DevicePrompt&, std::string& err) { err = "not supported"; return false; }
+    virtual Poll poll_device(std::string& err) { err = "not supported"; return Poll::Failed; }
+    // sign-in: PasteCode
+    virtual bool begin_paste(DevicePrompt&, std::string& err) { err = "not supported"; return false; }
+    virtual bool finish_paste(const std::string&, std::string& err) { err = "not supported"; return false; }
+    // sign-in: Password
+    virtual MegaLogin password_signin(const std::string&, const std::string&, const std::string&, UploadControl&, std::string& err)
+    { err = "not supported"; return MegaLogin::Error; }
+
+    // Called once before a batch: refreshes tokens, finds or creates the destination folder.
+    virtual bool prepare(UploadControl& uc, std::string& err) = 0;
+    // Uploads one local file as `name` in the destination folder. Resumes after network hiccups.
+    virtual bool upload(const std::string& local_path, const std::string& name, UploadControl& uc, std::string& err) = 0;
+};
+
+// All providers, in display order. Owned by the module.
+std::vector<Provider*>& cloud_providers();
+Provider* cloud_provider(const std::string& id);
+
+// Service addresses. Tests point these at a local mock server.
+struct CloudEndpoints {
+    std::string google_device = "https://oauth2.googleapis.com/device/code";
+    std::string google_token = "https://oauth2.googleapis.com/token";
+    std::string google_api = "https://www.googleapis.com";
+    std::string ms_oauth = "https://login.microsoftonline.com/common/oauth2/v2.0";
+    std::string ms_graph = "https://graph.microsoft.com/v1.0";
+    std::string dropbox_authorize = "https://www.dropbox.com/oauth2/authorize";
+    std::string dropbox_api = "https://api.dropboxapi.com";
+    std::string dropbox_content = "https://content.dropboxapi.com";
+};
+CloudEndpoints& cloud_endpoints();
+
+// Characters that are not allowed in file names on most services are replaced.
+std::string safe_remote_name(const std::string& name);
