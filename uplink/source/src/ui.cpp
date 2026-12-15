@@ -539,8 +539,15 @@ static void draw_sprite(const Sprite& sp, float cx, float cy, uint32_t color)
     }
 }
 
+// Stamps whose text changes (the "N TICKED" counter) would otherwise pile up one sprite per value for ever.
+static void trim_sprite_cache()
+{
+    if (g_sprites.size() > 160) g_sprites.clear();   // everything is rebuilt on demand
+}
+
 void ui_stamp_text(float cx, float cy, const std::string& s, int size, int face, uint32_t color, float angle_deg, bool box, int tracking)
 {
+    trim_sprite_cache();
     std::string key = strf("T|%s|%d|%d|%.2f|%d|%d", s.c_str(), size, face, angle_deg, box ? 1 : 0, tracking);
     auto it = g_sprites.find(key);
     if (it == g_sprites.end()) {
@@ -1000,6 +1007,7 @@ bool ui_text_input(const std::string& title, std::string& value, bool password, 
     sceImeDialogTerm();
     g_prev = read_raw();  // don't treat the button that closed the keyboard as a new press
     if (ok) value = password ? from_utf16(buf) : trim(from_utf16(buf));
+    memset(buf, 0, sizeof(buf));   // a typed password must not stay in this static buffer
     return ok;
 #else
     (void)title; (void)numeric; (void)password;

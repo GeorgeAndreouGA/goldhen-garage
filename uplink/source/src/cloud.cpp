@@ -31,6 +31,14 @@ std::string safe_remote_name(const std::string& name)
     return o;
 }
 
+bool cloud_error_is_transient(const std::string& e)
+{
+    static const char* words[] = {"timed out", "closed", "reset", "busy", "HTTP 5", "HTTP 429", "HTTP 408", "DNS", "connect", "receive", "send",
+                                  "rate limited", "temporarily"};
+    for (const char* w : words) if (e.find(w) != std::string::npos) return true;
+    return false;
+}
+
 namespace {
 
 typedef std::vector<std::pair<std::string, std::string>> Headers;
@@ -380,10 +388,15 @@ private:
             cJSON_AddItemToArray(parents, cJSON_CreateString(store_get(key("folder")).c_str()));
             std::string body = json_text(o);
             cJSON_Delete(o);
-            Headers h = bearer();
-            h.push_back({"Content-Type", "application/json; charset=UTF-8"});
             HttpResponse rs;
-            if (!call("POST", cloud_endpoints().google_api + "/drive/v3/files?fields=id", h, (const uint8_t*)body.data(), body.size(), rs, err, uc.cancel)) return false;
+            for (int attempt = 0; attempt < 2; attempt++) {   // the token may have run out during a long batch
+                if (!token(err)) return false;
+                Headers h = bearer();
+                h.push_back({"Content-Type", "application/json; charset=UTF-8"});
+                if (!call("POST", cloud_endpoints().google_api + "/drive/v3/files?fields=id", h, (const uint8_t*)body.data(), body.size(), rs, err, uc.cancel)) return false;
+                if (rs.status == 401) { access_.clear(); continue; }
+                break;
+            }
             if (rs.status != 200) { err = "Google Drive: " + api_error(rs); return false; }
             if (uc.progress) uc.progress(0, 0);
             return true;
@@ -392,7 +405,7 @@ private:
         if (!start_session(size, name, session, err)) return false;
         const uint64_t kChunk = 8u << 20;   // multiple of 256 KiB, as the API requires
         uint64_t off = 0;
-        int fails = 0;
+        int fails = 0, stalls = 0;
         std::vector<uint8_t> buf;
         while (off < size) {
             if (uc.cancelled()) { err = "cancelled"; return false; }
@@ -407,9 +420,14 @@ private:
                             [&](uint64_t sent, uint64_t) { if (uc.progress) uc.progress(base + sent, size); });
             if (got && (rs.status == 200 || rs.status == 201)) { off = size; break; }
             if (got && rs.status == 308) {
+                uint64_t before = off;
                 off = parse_range_end(rs.header("range"));
                 fails = 0;
                 if (uc.progress) uc.progress(off, size);
+                if (off <= before) {   // the server took nothing new: do not spin on it for ever
+                    if (++stalls > 8) { err = "Google Drive is not taking the data"; return false; }
+                    if (!nap(uc, 1)) { err = "cancelled"; return false; }
+                } else stalls = 0;
                 continue;
             }
             if (err == "cancelled") return false;
@@ -551,9 +569,14 @@ private:
         std::string item = cloud_endpoints().ms_graph + "/me/drive/special/approot:/" + url_encode(name);
         HttpResponse rs;
         if (size == 0) {
-            Headers h = bearer();
-            h.push_back({"Content-Type", "application/octet-stream"});
-            if (!call("PUT", item + ":/content?@microsoft.graph.conflictBehavior=rename", h, nullptr, 0, rs, err, uc.cancel)) return false;
+            for (int attempt = 0; attempt < 2; attempt++) {   // the token may have run out during a long batch
+                if (!token(err)) return false;
+                Headers h = bearer();
+                h.push_back({"Content-Type", "application/octet-stream"});
+                if (!call("PUT", item + ":/content?@microsoft.graph.conflictBehavior=rename", h, nullptr, 0, rs, err, uc.cancel)) return false;
+                if (rs.status == 401) { access_.clear(); continue; }
+                break;
+            }
             if (rs.status != 200 && rs.status != 201) { err = "OneDrive: " + api_error(rs); return false; }
             if (uc.progress) uc.progress(0, 0);
             return true;
@@ -576,7 +599,7 @@ private:
         const uint64_t kUnit = 327680;              // fragments must be multiples of 320 KiB
         const uint64_t kChunk = kUnit * 32;         // 10 MiB
         uint64_t off = 0;
-        int fails = 0;
+        int fails = 0, stalls = 0;
         std::vector<uint8_t> buf;
         while (off < size) {
             if (uc.cancelled()) { err = "cancelled"; return false; }
@@ -590,14 +613,21 @@ private:
                             [&](uint64_t sent, uint64_t) { if (uc.progress) uc.progress(base + sent, size); });
             if (got && (rs.status == 200 || rs.status == 201)) { off = size; break; }
             if (got && rs.status == 202) {
+                uint64_t before = off;
                 off = next_expected(rs.body, off + n);
                 fails = 0;
                 if (uc.progress) uc.progress(off, size);
+                if (off <= before) {   // nothing new was taken: do not spin on it for ever
+                    if (++stalls > 8) { err = "OneDrive is not taking the data"; return false; }
+                    if (!nap(uc, 1)) { err = "cancelled"; return false; }
+                } else stalls = 0;
                 continue;
             }
             if (err == "cancelled") return false;
             if (got && rs.status == 416) {   // fragment already there
+                uint64_t before = off;
                 off = query_offset(session, off, uc);
+                if (off <= before && ++stalls > 8) { err = "OneDrive upload is stuck"; return false; }
                 continue;
             }
             if (got && (rs.status == 404 || rs.status == 410)) { err = "The upload session expired."; return false; }
@@ -906,7 +936,8 @@ public:
     bool upload(const std::string& path, const std::string& name, UploadControl& uc, std::string& err) override
     {
         hook(mega_, uc);
-        for (int attempt = 0; attempt < 2; attempt++) {
+        bool refound_folder = false, dropped_state = false;
+        for (int attempt = 0; attempt < 3; attempt++) {
             // resume an interrupted upload of this same file if we have its state
             MegaUploadState st;
             bool have = false;
@@ -920,12 +951,21 @@ public:
             }
             if (uc.cancelled()) return false;
             // the folder may have been deleted on MEGA: look it up again once
-            if (attempt == 0 && (err.find("not found") != std::string::npos || err.find("access denied") != std::string::npos)) {
+            if (!refound_folder && (err.find("not found") != std::string::npos || err.find("access denied") != std::string::npos)) {
+                refound_folder = true;
                 store_remove_prefix("mega.resume.");
                 store_set("mega.folder", "");
                 std::string h;
                 if (!mega_.find_or_create_folder("PS4 Uplink", h, err)) return false;
                 store_set("mega.folder", h);
+                continue;
+            }
+            // A saved upload address can go stale. If this was a resume and the failure is not just a dropped connection,
+            // forget the saved state and send the file again from the start, once, so one bad address cannot block it for good.
+            if (have && !dropped_state && !cloud_error_is_transient(err)) {
+                dropped_state = true;
+                logf("MEGA: the saved upload state did not work (%s), starting the file again", err.c_str());
+                store_remove_prefix("mega.resume.");
                 continue;
             }
             return false;

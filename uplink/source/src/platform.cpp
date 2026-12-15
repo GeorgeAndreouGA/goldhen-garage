@@ -97,6 +97,7 @@ void platform_shutdown() {}
 
 bool platform_net_info(NetInfo& out)
 {
+    out = NetInfo();   // a failed read must not leave the last answer ("online") standing
     OrbisNetCtlInfo info;
     memset(&info, 0, sizeof(info));
     if (sceNetCtlGetInfo(ORBIS_NET_CTL_INFO_IP_ADDRESS, &info) < 0) return false;
@@ -151,6 +152,7 @@ void platform_shutdown() {}
 
 bool platform_net_info(NetInfo& out)
 {
+    out = NetInfo();
     struct ifaddrs* ifa = nullptr;
     if (getifaddrs(&ifa) != 0) return false;
     for (struct ifaddrs* i = ifa; i; i = i->ifa_next) {

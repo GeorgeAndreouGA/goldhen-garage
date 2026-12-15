@@ -301,6 +301,7 @@ static bool message(const std::string& title, const std::string& text, bool yesn
     size_t nl = text.find('\n');
     if (nl != std::string::npos) { head = text.substr(0, nl); body = text.substr(nl + 1); while (!body.empty() && body[0] == '\n') body.erase(0, 1); }
     const int TX = MX + 300, TW = CONTENT_W - 300 - 70, BODY = 30;
+    head = cap(head);   // error texts from the services start in lower case
     std::vector<std::string> hl = wrap(head, 46, TW, F_SERIF_BOLD);
     std::vector<RLine> lines = rich_lines(body, BODY, TW);
     int glyph = color == C_GREEN ? SG_TICK : (color == C_RED || color == C_DEEPRED) ? SG_CROSS : color == C_OCHRE ? SG_BANG : SG_QUESTION;
@@ -403,7 +404,7 @@ static bool run_task(const std::string& title, const std::string& text, std::fun
     pthread_attr_t at;
     pthread_attr_init(&at);
     pthread_attr_setstacksize(&at, 4 * 1024 * 1024);
-    pthread_create(&th, &at, [](void* p) -> void* {
+    auto body = [](void* p) -> void* {
         Task* t = (Task*)p;
         UploadControl uc;
         uc.cancel = [t]() { return t->cancel; };
@@ -411,8 +412,14 @@ static bool run_task(const std::string& title, const std::string& text, std::fun
         t->fn(uc);
         t->done = true;
         return nullptr;
-    }, &t);
+    };
+    int prc = pthread_create(&th, &at, body, &t);
     pthread_attr_destroy(&at);
+    if (prc != 0) {   // no thread to be had: do the work right here rather than wait for ever for something that never started
+        logf("could not start a worker thread (%d), working on the screen thread", prc);
+        body(&t);
+        return true;
+    }
     int64_t t0 = now_ms();
     while (!t.done) {
         pthread_mutex_lock(&t.lock);
@@ -605,9 +612,17 @@ static bool sign_in_paste(Provider* p)
     }
 }
 
+// Overwrites a string's bytes when it goes out of scope (a typed password should not linger in freed memory).
+struct Wipe {
+    std::string& s;
+    explicit Wipe(std::string& x) : s(x) {}
+    ~Wipe() { volatile char* p = (volatile char*)&s[0]; for (size_t i = 0; i < s.size(); i++) p[i] = 0; }
+};
+
 static bool sign_in_password(Provider* p)
 {
     std::string email = store_get(std::string(p->id()) + ".last_email"), password, err;
+    Wipe wipe_password(password);
     if (!ui_text_input(p->title() + " e-mail", email)) return false;
     store_set(std::string(p->id()) + ".last_email", email);
     if (!ui_text_input(p->title() + " password", password, true)) return false;
@@ -861,7 +876,7 @@ static void run_upload(Provider* p, const std::vector<SendItem>& items)
     if (!st.errors.empty()) text += "\n";
     for (auto& e : st.errors) text += "\n! " + e;
     platform_notify("Uplink: " + st.summary);
-    message("sent", text, false, st.ok ? C_GREEN : (st.ok_count > 0 ? C_OCHRE : C_RED));
+    message(st.cancel ? "stopped" : "sent", text, false, st.ok ? C_GREEN : (st.cancel || st.ok_count > 0) ? C_OCHRE : C_RED);
 }
 
 static Provider* choose_provider(const std::vector<Provider*>& signed_in)
@@ -887,16 +902,17 @@ static void finish_send(std::vector<SendItem> items)
     if (in.empty()) { message("No account yet", "Sign in to Google Drive, Dropbox, OneDrive or MEGA first.\nOpen Accounts from the main menu.", false, C_OCHRE); return; }
     Provider* p = choose_provider(in);
     if (!p) return;
-    // sizes of folders
+    // sizes of folders (a big tree takes a while to add up, so the screen keeps moving meanwhile)
     uint64_t total = 0;
-    bool folders = false;
-    for (auto& it : items) {
-        if (it.dir) {
-            folders = true;
-            if (it.size == 0) it.size = dir_size(it.path);
-        }
-        total += it.size;
-    }
+    bool folders = false, measure = false;
+    for (auto& it : items) if (it.dir) { folders = true; if (it.size == 0) measure = true; }
+    if (measure && !run_task("send", "Measuring the folders...", [&](UploadControl& uc) {
+            for (auto& it : items) {
+                if (uc.cancelled()) return;
+                if (it.dir && it.size == 0) it.size = dir_size(it.path);
+            }
+        })) return;
+    for (auto& it : items) total += it.size;
     std::string q = strf("Send %d item%s (%s) to %s?", (int)items.size(), items.size() == 1 ? "" : "s", human_size(total).c_str(), p->title().c_str());
     std::string body = "They will land in " + p->destination() + ".";
     if (folders) body += "\nFolders are zipped on the console first, so they need that much free space for a moment.";
@@ -1086,11 +1102,19 @@ static int home_menu(int sel)
 {
     const int n = 3;
     const int TW = 528, GAP = 44, TY = 300, TH = 500;
+    // The online light and the count of places to send from are looked up now and then, not on every frame:
+    // the console may be plugged in or a USB drive pushed in while this screen is open.
+    int64_t last_look = now_ms();
+    size_t nsrc = sources_list().size();
     for (;;) {
+        if (now_ms() - last_look > 3000) {
+            last_look = now_ms();
+            platform_net_info(g_net);
+            nsrc = sources_list().size();
+        }
         std::string acc;
         int nacc = 0;
         for (Provider* p : cloud_providers()) if (p->signed_in()) { acc += (acc.empty() ? "" : ", ") + p->title(); nacc++; }
-        size_t nsrc = sources_list().size();
         bool music = music_enabled();
         ui_begin_frame();
         draw_chrome("", music ? "x:open|t:music off" : "x:open|t:music on", true);
@@ -1167,6 +1191,7 @@ int main()
     }
     store_open(path_join(platform_data_dir(), "accounts.json"));
     clients_open(path_join(platform_data_dir(), "clients.json"));
+    upload_clean_temp();
 #ifndef __PS4__
     if (const char* m = getenv("UPLINK_MOCK")) {   // host tests: talk to tests/mock_cloud.py instead of the real services
         std::string base = m;

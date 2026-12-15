@@ -76,6 +76,9 @@ struct CloudEndpoints {
 };
 CloudEndpoints& cloud_endpoints();
 
+// True for failures worth another try after a pause (dropped connection, timeout, server busy, rate limit).
+bool cloud_error_is_transient(const std::string& error_text);
+
 // Characters that are not allowed in file names on most services are replaced.
 std::string safe_remote_name(const std::string& name);
 

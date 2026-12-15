@@ -32,3 +32,5 @@ struct UploadStatus {
 // Starts the worker; returns immediately. Join with upload_wait().
 void upload_start(Provider* p, const std::vector<SendItem>& items, UploadStatus* st);
 void upload_wait();
+// Deletes temporary zips that an earlier run left behind (call once at start-up, before anything is uploading).
+void upload_clean_temp();
