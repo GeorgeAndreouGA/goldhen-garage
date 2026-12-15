@@ -102,7 +102,8 @@ void* run(void* arg)
             local_mkdirs(dir);
             // make room: a zip as big as the folder lands next to our data
             struct statvfs sv;
-            if (statvfs(dir.c_str(), &sv) == 0) {
+            // statvfs on the console may report nothing useful; a zero answer is treated as "unknown" and the write itself will fail if it must
+            if (statvfs(dir.c_str(), &sv) == 0 && sv.f_frsize != 0 && sv.f_bavail != 0) {
                 uint64_t freeb = (uint64_t)sv.f_bavail * sv.f_frsize;
                 if (freeb < it.size + (64u << 20)) {
                     pthread_mutex_lock(&st->lock);

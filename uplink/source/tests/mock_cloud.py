@@ -8,7 +8,7 @@ connection, one 503) to check that uploads carry on where they left off.
   mock_cloud.py PORT OUTDIR
 Received files land in OUTDIR/<provider>/<name>.
 """
-import hashlib, json, os, sys, threading, urllib.parse
+import hashlib, json, os, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1]); OUT = sys.argv[2]
@@ -79,6 +79,7 @@ class H(BaseHTTPRequestHandler):
             state["sessions"][sid] = {"name": meta["name"], "total": int(self.headers["X-Upload-Content-Length"]), "data": bytearray()}
             return self.send(200, {}, {"Location": f"{BASE}/google/session/{sid}"})
         if p.startswith("/google/session/") and method == "PUT":
+            time.sleep(float(os.environ.get("MOCK_DELAY", "0")))   # slow the server down for screenshots
             s = state["sessions"][p.rsplit("/", 1)[1]]
             cr = self.headers["Content-Range"]
             if cr.startswith("bytes */"):

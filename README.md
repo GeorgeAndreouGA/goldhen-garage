@@ -1,6 +1,6 @@
 # GoldHEN Garage
 
-![emby_ps4, Lumen, Pad Tester and Ambient Frame](.github/banner.png)
+![emby_ps4, Lumen, Pad Tester, Ambient Frame and Uplink](.github/banner.png)
 
 Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/GoldHEN). Every app comes with its full source and a fake-signed PKG you can install straight away. Each one has its own title ID, so they sit next to each other and don't replace anything.
 
@@ -10,10 +10,11 @@ Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/
 | [**Lumen**](lumen/) | Offline AI chat on the PS4's own GPU, Qwen3.5 0.8B to 9B | 1.21 | Yes, every model works | [PKG, 10.5 GB](https://huggingface.co/json78347/lumen-ps4/resolve/main/Lumen-1.21-full.pkg) (Hugging Face) |
 | [**Pad Tester**](pad-tester/) | Everything your controller reports, live: drift, triggers, touchpad, motion | 1.00 | Not yet | [PKG, 6.8 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/pad-tester/IV0000-PADT00001_00-PADTESTER0000000.pkg) |
 | [**Ambient Frame**](ambient-frame/) | Clock, photo frame and ambient music for when the PS4 sits idle | 1.02 | Not yet | [PKG, 6.3 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/ambient-frame/AmbientFrame_v1.02.pkg) |
+| [**Uplink**](uplink/) | Send screenshots, clips, saves and files to Google Drive, Dropbox, OneDrive or MEGA | 1.00 | Not yet | [PKG, 8.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/uplink/IV0000-UPLK00001_00-UPLINKPS40000000.pkg) |
 
 The same PKGs are on the [Releases](https://github.com/GeorgeAndreouGA/goldhen-garage/releases) page.
 
-emby_ps4 and Lumen have been installed and used on a real PS4, and they work. Pad Tester and Ambient Frame build and run in desktop test builds, but nobody has run them on a console yet. If you try one, [an issue saying whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml) helps a lot.
+emby_ps4 and Lumen have been installed and used on a real PS4, and they work. Pad Tester, Ambient Frame and Uplink build and run in desktop test builds, but nobody has run them on a console yet. If you try one, [an issue saying whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml) helps a lot.
 
 ## emby_ps4
 
@@ -55,6 +56,14 @@ Turns the PS4 into a smart display: a big clock, photos (Wikimedia picture of th
 
 <img src="ambient-frame/previews/screens/centre.png" alt="Ambient Frame clock over a photo" width="720">
 
+## Uplink
+
+Sends things off the console to **Google Drive, Dropbox, OneDrive or MEGA**: your screenshots and video clips, your saves (zipped), anything on a USB drive, or any folder. You sign in by scanning a QR code and typing a short code on your phone, so your password never goes near the console. MEGA, which has no phone option, takes your e-mail and password (and two-factor code) typed on the console, and encrypts everything on the console before it leaves. Uploads resume after a dropped connection.
+
+MEGA works as soon as you install it. Google Drive, Dropbox and OneDrive need a five-minute registration first, because those services only let a registered app sign people in; [SETUP.md](uplink/SETUP.md) has the steps. Only MEGA has been tried against the real service so far.
+
+<img src="uplink/screenshots/sign-in-device.png" alt="Uplink sign-in screen with a QR code and a code to type" width="720">
+
 The screenshots come from each app's desktop test build, not from a console capture.
 
 ## Install
@@ -74,6 +83,7 @@ Lumen needs firmware 9.00 to 14.00 (Garlic LLM's tested range). The other apps o
 | emby_ps4 | `/data/Emberly/playfin.log` |
 | Lumen | `/data/lumen_log.txt` |
 | Ambient Frame | `/data/photoframe/log.txt` |
+| Uplink | `/data/uplink/log.txt` |
 
 You can pull them off the console with GoldHEN's FTP server.
 
@@ -81,7 +91,7 @@ You can pull them off the console with GoldHEN's FTP server.
 
 Each app's README has a **Build** section. In short:
 
-- **Pad Tester and Ambient Frame:** [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2. Set `OO_PS4_TOOLCHAIN`, then run `make` inside the app's `source/` folder. On newer Linux distros PkgTool also needs `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and OpenSSL 1.1 on `LD_LIBRARY_PATH`.
+- **Pad Tester, Ambient Frame and Uplink:** [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2. Set `OO_PS4_TOOLCHAIN`, then run `make` inside the app's `source/` folder. Uplink needs `./deps/build-deps.sh` once first, to build mbedTLS. On newer Linux distros PkgTool also needs `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and OpenSSL 1.1 on `LD_LIBRARY_PATH`.
 - **emby_ps4:** `emberly/source/scripts/build-ps4.sh`, which builds inside Docker with the `xfangfang/pacbrew` image.
 - **Lumen:** `lumen/source/build_chat.py`, which needs the OpenOrbis toolchain, clang with the amdgcn target, and Python with NumPy and Pillow.
 
@@ -99,7 +109,7 @@ Releases are published by a workflow; see [`.github/RELEASING.md`](.github/RELEA
 
 - **emby_ps4** (folder `emberly/`, its working name) is GPL-3.0-or-later, the same as [Playfin](https://github.com/LowganDev/PlayfinPS4) by LowganDev, which it is forked from. Its full source is in [`emberly/source/`](emberly/source/), with the [licence](emberly/LICENSE) and third-party notices.
 - **Lumen** is GPL-3.0, the same as [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm) by Leonardo Alegría, which it is forked from. The models and voices keep their own licences: see [`lumen/source/CREDITS.md`](lumen/source/CREDITS.md).
-- **Pad Tester and Ambient Frame** are original code. Each README lists the third-party libraries and fonts it uses and their licences (MIT, public domain and the SIL Open Font License).
+- **Pad Tester, Ambient Frame and Uplink** are original code. Each README lists the third-party libraries and fonts it uses and their licences (MIT, public domain and the SIL Open Font License).
 - `sce_module/` and `sce_sys/about/right.sprx` in each app come from the OpenOrbis toolchain samples.
 
 PlayStation and PS4 are trademarks of Sony Interactive Entertainment. Emby is a trademark of its owners. This project is not affiliated with or endorsed by Sony or Emby.

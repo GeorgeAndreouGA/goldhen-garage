@@ -1,5 +1,5 @@
 name: It works on my PS4
-description: Tell us an app runs on your console (most useful for Pad Tester and Ambient Frame, which nobody has tested on a console yet)
+description: Tell us an app runs on your console (most useful for Pad Tester, Ambient Frame and Uplink, which nobody has tested on a console yet)
 labels: [works-on-console]
 body:
   - type: dropdown
@@ -9,6 +9,7 @@ body:
       options:
         - Pad Tester
         - Ambient Frame
+        - Uplink
         - emby_ps4
         - Lumen
     validations:

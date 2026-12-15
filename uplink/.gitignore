@@ -8,4 +8,5 @@ source/eboot.bin
 source/pkg.gp4
 source/sce_sys/param.sfo
 source/*.pkg
-uplink/source/assets/cacert.pem
+source/assets/cacert.pem
+source/src/clients.local.h

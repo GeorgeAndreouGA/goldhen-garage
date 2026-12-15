@@ -20,6 +20,7 @@ namespace {
 pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 std::map<std::string, std::string> g_kv;
 std::map<std::string, std::string> g_clients;
+std::string g_clients_path;
 std::string g_path;
 
 void parse_flat(const std::string& text, std::map<std::string, std::string>& out)
@@ -88,6 +89,7 @@ void clients_open(const std::string& json_path)
 {
     pthread_mutex_lock(&g_lock);
     g_clients.clear();
+    g_clients_path = json_path;
     parse_flat(kBuiltinClients, g_clients);
     std::string text;
     if (read_text_file(json_path, text)) parse_flat(text, g_clients);   // the user's file wins
@@ -101,4 +103,25 @@ std::string client_id(const std::string& key)
     std::string v = it == g_clients.end() ? "" : it->second;
     pthread_mutex_unlock(&g_lock);
     return v;
+}
+
+bool client_set(const std::string& key, const std::string& value)
+{
+    pthread_mutex_lock(&g_lock);
+    std::string path = g_clients_path;
+    g_clients[key] = value;
+    pthread_mutex_unlock(&g_lock);
+    if (path.empty()) return false;
+    // Only what the user typed goes in the file; IDs compiled into the build stay out of it.
+    std::map<std::string, std::string> mine;
+    std::string text;
+    if (read_text_file(path, text)) parse_flat(text, mine);
+    mine[key] = value;
+    cJSON* o = cJSON_CreateObject();
+    for (auto& kv : mine) cJSON_AddStringToObject(o, kv.first.c_str(), kv.second.c_str());
+    char* out = cJSON_Print(o);
+    std::string json = out ? out : "{}";
+    if (out) cJSON_free(out);
+    cJSON_Delete(o);
+    return write_text_file(path, json + "\n");
 }

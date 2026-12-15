@@ -14,3 +14,5 @@ bool store_save();
 //   2. IDs compiled in from src/clients.local.h (kept out of git)
 std::string client_id(const std::string& key);
 void clients_open(const std::string& json_path);
+// Saves one ID into <data dir>/clients.json (typed in on the console) and uses it straight away.
+bool client_set(const std::string& key, const std::string& value);

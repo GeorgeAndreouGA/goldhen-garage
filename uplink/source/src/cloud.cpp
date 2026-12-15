@@ -209,6 +209,10 @@ public:
     std::string title() const override { return "Google Drive"; }
     SignInKind kind() const override { return SignInKind::DeviceCode; }
     std::string destination() const override { return "Drive folder \"PS4 Uplink\""; }
+    std::vector<std::pair<std::string, std::string>> setup_keys() const override
+    {
+        return {{"google.client_id", "Google client ID"}, {"google.client_secret", "Google client secret"}};
+    }
     bool configured(std::string& why) const override
     {
         if (client_id("google.client_id").empty() || client_id("google.client_secret").empty()) {
@@ -444,7 +448,8 @@ public:
     const char* id() const override { return "onedrive"; }
     std::string title() const override { return "OneDrive"; }
     SignInKind kind() const override { return SignInKind::DeviceCode; }
-    std::string destination() const override { return "OneDrive folder Apps/Uplink"; }
+    std::string destination() const override { return "OneDrive app folder (under Apps)"; }
+    std::vector<std::pair<std::string, std::string>> setup_keys() const override { return {{"microsoft.client_id", "Microsoft application (client) ID"}}; }
     bool configured(std::string& why) const override
     {
         if (client_id("microsoft.client_id").empty()) { why = "needs a Microsoft app ID in clients.json (see SETUP.md)"; return false; }
@@ -637,7 +642,8 @@ public:
     const char* id() const override { return "dropbox"; }
     std::string title() const override { return "Dropbox"; }
     SignInKind kind() const override { return SignInKind::PasteCode; }
-    std::string destination() const override { return "Dropbox folder Apps/Uplink"; }
+    std::string destination() const override { return "Dropbox app folder (under Apps)"; }
+    std::vector<std::pair<std::string, std::string>> setup_keys() const override { return {{"dropbox.app_key", "Dropbox app key"}}; }
     bool configured(std::string& why) const override
     {
         if (client_id("dropbox.app_key").empty()) { why = "needs a Dropbox app key in clients.json (see SETUP.md)"; return false; }

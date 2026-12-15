@@ -1,5 +1,5 @@
 // Offline check of MEGA's sign-in maths against vectors made by mega.py's crypto + pycryptodome.
-//   mega_crypto_test <cacert.pem> <vectors.json>
+//   mega_crypto_test <cacert.pem> tests/mega_vectors.json  (made by tests/gen_mega_vectors.py)
 #include "../src/mega.h"
 #include "../src/net.h"
 #include <stdio.h>

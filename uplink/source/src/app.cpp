@@ -451,6 +451,31 @@ static void sign_in(Provider* p)
     }
 }
 
+// A service that needs its maker's registration ID (see SETUP.md). The IDs can be typed in here instead of editing clients.json.
+static void setup_provider(Provider* p)
+{
+    auto keys = p->setup_keys();
+    if (keys.empty()) return;
+    std::string need;
+    for (size_t i = 0; i < keys.size(); i++) need += (i ? " and " : "") + keys[i].second;
+    const std::string them = keys.size() > 1 ? "them" : "it";
+    if (!message("set up", p->title() + " needs a " + need + "\n" +
+                 "Google, Dropbox and Microsoft only let an app sign people in once its maker has registered it with them, and this build has no registration for " +
+                 p->title() + ". SETUP.md in the Uplink folder on GitHub has the steps, about five minutes. Once you have the " + need +
+                 ", type " + them + " in here (or put " + them + " in /data/uplink/clients.json).\n\nType " + them + " in now?", true, C_WARN)) return;
+    for (auto& k : keys) {
+        std::string v = client_id(k.first);
+        if (!ui_text_input(k.second, v)) return;
+        // trim stray spaces that a keyboard paste can leave
+        while (!v.empty() && (v.back() == ' ' || v.back() == '\n')) v.pop_back();
+        while (!v.empty() && v.front() == ' ') v.erase(v.begin());
+        if (v.empty()) { message(p->title(), "Nothing was typed, so nothing was saved.", false, C_WARN); return; }
+        if (!client_set(k.first, v)) { message(p->title(), "Could not save to /data/uplink/clients.json.", false, C_ERR); return; }
+    }
+    std::string again;
+    if (p->configured(again)) message(p->title(), "Saved. Now pick " + p->title() + " again to sign in.", false, C_OK);
+}
+
 static void accounts_screen()
 {
     int sel = 0;
@@ -471,9 +496,7 @@ static void accounts_screen()
         Provider* p = cloud_providers()[c];
         std::string why;
         if (!p->configured(why)) {
-            message(p->title(), "Not set up in this build\n" + why +
-                    "\n\nWhy: Google, Dropbox and Microsoft only let an app sign people in once its maker has registered it with them. "
-                    "SETUP.md in the Uplink folder on GitHub has the steps (about five minutes each). MEGA needs nothing.", false, C_WARN);
+            setup_provider(p);
         } else if (p->signed_in()) {
             if (message(p->title(), "Sign out of " + p->title() + "?\n" + p->account() + "\nThis console forgets the account. Files already sent stay where they are.", true)) p->sign_out();
         } else {
@@ -772,8 +795,9 @@ static void help_screen()
             "Your password is never stored; only the session MEGA hands back is.\n"
             "\n"
             "Where files go\n"
-            "Drive: a folder called PS4 Uplink. MEGA: the same. Dropbox and OneDrive: their own Apps/Uplink folder. Uplink can only see "
-            "what it uploaded itself.\n"
+            "Drive and MEGA: a folder called PS4 Uplink. Dropbox and OneDrive: the app folder under Apps that the service makes for the app "
+            "registration. Drive, Dropbox and OneDrive only let Uplink see what it uploaded itself. MEGA has no such limit, so a MEGA sign-in "
+            "can reach the whole account, although Uplink only makes its own folder and uploads into it.\n"
             "\n"
             "Good to know\n"
             "- MEGA encrypts on the console before it leaves. That is slower than the others, and its sign-in makes the PS4 work for "

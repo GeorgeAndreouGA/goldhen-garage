@@ -35,6 +35,8 @@ public:
     virtual SignInKind kind() const = 0;
     // false (with the reason for the user) when this build has no developer-app ID for the service
     virtual bool configured(std::string& why) const = 0;
+    // The developer-app IDs this service needs: {clients.json key, what to call it on screen}
+    virtual std::vector<std::pair<std::string, std::string>> setup_keys() const { return {}; }
     virtual bool signed_in() const = 0;
     virtual std::string account() const = 0;                  // what to show next to "signed in"
     virtual void sign_out() = 0;

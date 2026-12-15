@@ -1,0 +1,21 @@
+{
+ "v2": {
+  "version": 2,
+  "email": "someone@example.com",
+  "password": "correct horse battery staple \u00fcn\u00ef",
+  "salt": "3eFwHwSQ-33aa4MphfV79XqyH0baA-f6Uqopztajny8",
+  "pw_key": "0a3404fee8e6e7938a37d255d46fea94",
+  "uh": "ots97nbH2IX5E7QRAB7yoA",
+  "master": "222741da7c8ca0aeec6069853702e05f",
+  "reply": "{\"k\": \"ArjSLDz7gwZz2GiHu3myeg\", \"csid\": \"B_4qrJc-bepaa1UkdMavy21-qSw95g_D6yMPYRE6I4bdUYyZfp7erZqKekJ0zF8xkxEiWx5bIMAtzjh3S6fYxz0BVr1yfW5dY4ljNaRqbHpO2Fj5qIIsmfAxb2nteemgYpa6mXYns5Na_dlqz10g_zi9YNKj7g_DfN6-VCgae1YcSSaT7CNztFSs2K4x7NcjOHwXVUPlWMXhcjHldkENyk7sycVGDAYaeGNd21tpf9YQXmnCeUIVCgC1q_YLszJtb6u_S642MxkMDHSzqnubNoYM8r-ZWUsEY3PHjjZ2Fivbr1ftPRathXdfwFfGT5jXaP6qQJ9r6UI0d5N4unBq2LzC\", \"privk\": \"Wxlko1BEXoOMD__fYBpvbGusvhwpF2J2JMBAzAfW49T_N7-MS1A1f5wZIhHxXd9Mfnzwdaoff_S1zvYrZI2eu7clK09kgF_cAIRp23ihTWCGLbVmDxjJ4v96a8l3G1yfSkwgdXgQe11swERcMLzUbQLHrGixPplg9gayUQv3Hmc_Cms3_6CmmHGN8vwUYmkxLNE5tqzgIFvGRgoWEfWsj-ATVRRI73XxShNDoZsjD2bBawNIO2uex1COmstjBuTvY6RzB7V4kdpTd1NoyXAaF_gClQGeysPvBR6RJhMOVfufN6UHldIAgaoPRKUCDDgM33JgMFMEZQDLFXykiTIU1mqszA-37kODsVC2hLeNPd_hile74kYFsb142RFiHN-hty5YcnYwx1oTVG3Lf6BPkIVdJDD8HsvNvcgkvD2J3JWMmtmAuBPW8nlv29r-EkVxFUhtw8qZywVwqZ7LGp0q7U8cn0NcwLzfPfgn7dBmNJrEqBkw_hF94L_77hezT4NVHqWk8G_FeQQqWAQsTztzix8RZPimja8G05BwdpcWtAhl_yPewsSqykbk2qTL8nqm9v1tAW9Ij_UHGSbNlkjICZZiaPwCO6igEUyTONQOWUBfitb3jgt1-fGXcEvu5cyrjE5USke1PCb26pPmSs18-YeoNiU4436zffdc5ODB4bD3fAOltIDgUGk4vW5yMrGdUzrpVBD_auKj_HaU1XGJxTYeEYBKDwgHrqPTccVaGqiJsh3NMPQARXnFVMzcDrlWFB6lSqUZ5bkLRs-jKfScc1V7Eo8T8lKexI0UbR_vexGRurdEz6zcoKNBcSTUZsp-8N4vlEu-1SeuS6BFKgTnJIGEJx82RS11197-mAkzkgw\", \"u\": \"abcdefghijk\"}",
+  "sid": "MaveXgaATn4U0mt-2EZWudAdraEpVy0XhtTETB_5OrDj5Uct2B0JEAFWng"
+ },
+ "v1": {
+  "version": 1,
+  "email": "legacy@example.com",
+  "password": "oldpassword1",
+  "salt": "",
+  "pw_key": "7b1afac6ea620077a4836562a60ef4d3",
+  "uh": "t-XnD-6Ggzk"
+ }
+}
