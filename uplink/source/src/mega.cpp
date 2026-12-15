@@ -1,0 +1,973 @@
+#include "mega.h"
+#include "net.h"
+#include "hashcash.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
+
+#include <mbedtls/aes.h>
+#include <mbedtls/bignum.h>
+#include <mbedtls/md.h>
+#include <mbedtls/pkcs5.h>
+
+#include "../third_party/cJSON.h"
+
+namespace {
+
+const char* kApi = "https://g.api.mega.co.nz/cs";
+
+// ---- small crypto helpers (AES-128 as MEGA uses it)
+
+struct AesKey {
+    mbedtls_aes_context enc, dec;
+    explicit AesKey(const uint8_t* key16)
+    {
+        mbedtls_aes_init(&enc);
+        mbedtls_aes_init(&dec);
+        mbedtls_aes_setkey_enc(&enc, key16, 128);
+        mbedtls_aes_setkey_dec(&dec, key16, 128);
+    }
+    ~AesKey() { mbedtls_aes_free(&enc); mbedtls_aes_free(&dec); }
+    AesKey(const AesKey&) = delete;
+    AesKey& operator=(const AesKey&) = delete;
+};
+
+// ECB over a multiple of 16 bytes.
+void ecb(const uint8_t* key16, const uint8_t* in, size_t n, uint8_t* out, bool encrypt)
+{
+    AesKey k(key16);
+    for (size_t i = 0; i + 16 <= n; i += 16)
+        mbedtls_aes_crypt_ecb(encrypt ? &k.enc : &k.dec, encrypt ? MBEDTLS_AES_ENCRYPT : MBEDTLS_AES_DECRYPT, in + i, out + i);
+}
+
+std::vector<uint8_t> ecb_vec(const std::vector<uint8_t>& key, const std::vector<uint8_t>& in, bool encrypt)
+{
+    std::vector<uint8_t> out(in.size() / 16 * 16);
+    ecb(key.data(), in.data(), out.size(), out.data(), encrypt);
+    return out;
+}
+
+// CBC with a zero IV, input padded with zeros to a multiple of 16 when encrypting.
+std::vector<uint8_t> cbc_zero(const uint8_t* key16, std::vector<uint8_t> in, bool encrypt)
+{
+    if (encrypt) while (in.size() % 16) in.push_back(0);
+    in.resize(in.size() / 16 * 16);
+    std::vector<uint8_t> out(in.size());
+    AesKey k(key16);
+    uint8_t iv[16] = {0};
+    if (!in.empty())
+        mbedtls_aes_crypt_cbc(encrypt ? &k.enc : &k.dec, encrypt ? MBEDTLS_AES_ENCRYPT : MBEDTLS_AES_DECRYPT, in.size(), iv, in.data(), out.data());
+    return out;
+}
+
+std::string b64(const std::vector<uint8_t>& v) { return base64url_encode(v.data(), v.size()); }
+std::string b64(const uint8_t* d, size_t n) { return base64url_encode(d, n); }
+
+std::string json_escape_name(const std::string& name)
+{
+    cJSON* o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "n", name.c_str());
+    char* s = cJSON_PrintUnformatted(o);
+    std::string r = s ? s : "{}";
+    if (s) cJSON_free(s);
+    cJSON_Delete(o);
+    return r;
+}
+
+std::string make_attr(const std::string& name, const uint8_t* key16)
+{
+    std::string txt = "MEGA" + json_escape_name(name);
+    std::vector<uint8_t> v(txt.begin(), txt.end());
+    return b64(cbc_zero(key16, v, true));
+}
+
+bool parse_attr_name(const std::string& a_b64, const uint8_t* key16, std::string& name)
+{
+    std::vector<uint8_t> raw;
+    if (!base64url_decode(a_b64, raw) || raw.size() < 16) return false;
+    std::vector<uint8_t> pt = cbc_zero(key16, raw, false);
+    if (pt.size() < 5 || memcmp(pt.data(), "MEGA", 4) != 0) return false;
+    std::string js((const char*)pt.data() + 4, pt.size() - 4);
+    while (!js.empty() && js.back() == 0) js.pop_back();
+    cJSON* o = cJSON_Parse(js.c_str());
+    if (!o) return false;
+    cJSON* n = cJSON_GetObjectItem(o, "n");
+    bool ok = cJSON_IsString(n);
+    if (ok) name = n->valuestring;
+    cJSON_Delete(o);
+    return ok;
+}
+
+std::string json_print(cJSON* o)
+{
+    char* s = cJSON_PrintUnformatted(o);
+    std::string r = s ? s : "";
+    if (s) cJSON_free(s);
+    return r;
+}
+
+// Legacy (v1) accounts: 65536 rounds of AES keyed by the password, then a hash of the e-mail address.
+std::vector<uint8_t> v1_prepare_key(const std::string& password)
+{
+    std::vector<uint8_t> pw(password.begin(), password.end());
+    while (pw.size() % 16) pw.push_back(0);
+    uint8_t pkey[16] = {0x93, 0xC4, 0x67, 0xE3, 0x7D, 0xB0, 0xC7, 0xA4, 0xD1, 0xBE, 0x3F, 0x81, 0x01, 0x52, 0xCB, 0x56};
+    std::vector<AesKey*> keys;
+    for (size_t j = 0; j < pw.size(); j += 16) keys.push_back(new AesKey(pw.data() + j));
+    for (int r = 0; r < 0x10000; r++)
+        for (AesKey* k : keys) mbedtls_aes_crypt_ecb(&k->enc, MBEDTLS_AES_ENCRYPT, pkey, pkey);
+    for (AesKey* k : keys) delete k;
+    return std::vector<uint8_t>(pkey, pkey + 16);
+}
+
+std::string v1_user_hash(const std::string& email, const std::vector<uint8_t>& pw_key)
+{
+    uint8_t h[16] = {0};
+    std::vector<uint8_t> e(email.begin(), email.end());
+    while (e.size() % 4) e.push_back(0);
+    // XOR the e-mail, as big-endian 32-bit words, into four accumulators (word i goes into accumulator i % 4).
+    for (size_t i = 0; i < e.size(); i += 4)
+        for (int b = 0; b < 4; b++) h[((i / 4) % 4) * 4 + b] ^= e[i + b];
+    AesKey k(pw_key.data());
+    for (int r = 0; r < 0x4000; r++) mbedtls_aes_crypt_ecb(&k.enc, MBEDTLS_AES_ENCRYPT, h, h);
+    uint8_t out[8];
+    memcpy(out, h, 4);          // words 0 and 2
+    memcpy(out + 4, h + 8, 4);
+    return b64(out, 8);
+}
+
+// MEGA multi-precision integer: 2-byte bit length, then the big-endian bytes.
+bool read_mpi(const std::vector<uint8_t>& d, size_t& pos, mbedtls_mpi* out)
+{
+    if (pos + 2 > d.size()) return false;
+    size_t bits = (size_t)d[pos] << 8 | d[pos + 1];
+    size_t n = (bits + 7) / 8;
+    pos += 2;
+    if (pos + n > d.size()) return false;
+    int rc = mbedtls_mpi_read_binary(out, d.data() + pos, n);
+    pos += n;
+    return rc == 0;
+}
+
+// The storage server answers the last request with a 36-byte binary token (older servers sent it as base64 text).
+std::string upload_token(const std::string& raw)
+{
+    if (raw.size() == 36) return base64url_encode((const uint8_t*)raw.data(), raw.size());
+    return trim(raw);
+}
+
+std::string b64_of_random(size_t n)
+{
+    std::vector<uint8_t> r(n);
+    net_random(r.data(), n);
+    return b64(r);
+}
+
+} // namespace
+
+// ---------------------------------------------------------------- state (de)serialisation
+
+std::string MegaUploadState::to_json() const
+{
+    cJSON* o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "url", url.c_str());
+    cJSON_AddStringToObject(o, "key", b64(key).c_str());
+    cJSON_AddStringToObject(o, "nonce", b64(nonce).c_str());
+    cJSON_AddStringToObject(o, "mac", b64(file_mac).c_str());
+    cJSON_AddNumberToObject(o, "offset", (double)offset);
+    cJSON_AddNumberToObject(o, "size", (double)size);
+    cJSON_AddNumberToObject(o, "mtime", (double)mtime);
+    std::string s = json_print(o);
+    cJSON_Delete(o);
+    return s;
+}
+
+bool MegaUploadState::from_json(const std::string& s, MegaUploadState& out)
+{
+    cJSON* o = cJSON_Parse(s.c_str());
+    if (!o) return false;
+    MegaUploadState st;
+    auto str = [&](const char* k) { cJSON* v = cJSON_GetObjectItem(o, k); return cJSON_IsString(v) ? std::string(v->valuestring) : std::string(); };
+    auto num = [&](const char* k) { cJSON* v = cJSON_GetObjectItem(o, k); return cJSON_IsNumber(v) ? v->valuedouble : 0.0; };
+    st.url = str("url");
+    base64url_decode(str("key"), st.key);
+    base64url_decode(str("nonce"), st.nonce);
+    base64url_decode(str("mac"), st.file_mac);
+    st.offset = (uint64_t)num("offset");
+    st.size = (uint64_t)num("size");
+    st.mtime = (int64_t)num("mtime");
+    cJSON_Delete(o);
+    if (!st.valid()) return false;
+    out = st;
+    return true;
+}
+
+std::string Mega::error_text(int c)
+{
+    switch (c) {
+    case -1: return "internal error";
+    case -2: return "invalid arguments";
+    case -3: return "MEGA is busy, try again";
+    case -4: return "rate limited by MEGA";
+    case -5: return "upload failed";
+    case -6: return "too many connections or sign-ins";
+    case -7: return "out of range";
+    case -8: return "expired";
+    case -9: return "not found";
+    case -10: return "circular link";
+    case -11: return "access denied";
+    case -12: return "already exists";
+    case -13: return "incomplete";
+    case -14: return "invalid key";
+    case -15: return "session expired, sign in again";
+    case -16: return "account blocked";
+    case -17: return "storage full or transfer quota exceeded";
+    case -18: return "temporarily unavailable";
+    case -19: return "connection limit";
+    case -20: return "write error";
+    case -21: return "read error";
+    case -22: return "invalid application key";
+    case -26: return "two-factor code required or wrong";
+    default: return strf("MEGA error %d", c);
+    }
+}
+
+// ---------------------------------------------------------------- API transport
+
+int Mega::api(const std::string& command_json, cJSON** out, std::string& err, bool solve_pow)
+{
+    if (out) *out = nullptr;
+    std::string body = "[" + command_json + "]";
+    std::string hashcash_header;
+    int busy_tries = 0;
+    // The challenge answer is tied to the request id and the body, so every resend of this call keeps both.
+    const unsigned req_id = (unsigned)(++seq_ + (uint32_t)0x1000);
+    for (int attempt = 0; attempt < 12; attempt++) {
+        if (cancel && cancel()) { err = "cancelled"; return kMegaLocalError; }
+        std::string url = strf("%s?id=%u&lang=en", kApi, req_id);
+        if (!app_key.empty()) url += "&ak=" + url_encode(app_key);
+        if (!sess_.sid.empty()) url += "&sid=" + url_encode(sess_.sid);
+        HttpRequest rq;
+        rq.method = "POST";
+        rq.url = url;
+        rq.body = (const uint8_t*)body.data();
+        rq.body_len = body.size();
+        rq.headers.push_back({"Content-Type", "application/json"});
+        if (!hashcash_header.empty()) rq.headers.push_back({"X-Hashcash", hashcash_header});
+        rq.cancel = cancel;
+        HttpResponse rs;
+        if (!http_do(rq, rs, err)) {
+            // transport trouble: a couple of quick retries before giving up
+            if (attempt < 2 && !(cancel && cancel())) { usleep(500000); continue; }
+            return kMegaLocalError;
+        }
+        if (getenv("MEGA_DEBUG")) fprintf(stderr, "MEGA http %d (sent hashcash: %s) %s\n", rs.status, hashcash_header.empty() ? "no" : "yes", body.substr(0, 60).c_str());
+        if (rs.status == 402) {
+            if (!solve_pow) { err = "MEGA asked for a sign-in challenge"; return kMegaLocalError; }
+            if (!solve_hashcash(rs, hashcash_header, err)) return kMegaLocalError;
+            continue;
+        }
+        hashcash_header.clear();
+        if (rs.status == 429 || rs.status == 500 || rs.status == 502 || rs.status == 503 || rs.status == 504) {
+            if (++busy_tries > 6) { err = strf("MEGA answered HTTP %d", rs.status); return kMegaLocalError; }
+            usleep(400000u << (busy_tries > 4 ? 4 : busy_tries));
+            continue;
+        }
+        if (rs.status != 200) { err = strf("MEGA answered HTTP %d", rs.status); return kMegaLocalError; }
+        if (getenv("MEGA_DEBUG")) fprintf(stderr, "MEGA -> %s\nMEGA <- %.300s\n", body.substr(0, 200).c_str(), rs.body.c_str());
+        cJSON* root = cJSON_Parse(rs.body.c_str());
+        if (!root) { err = "unreadable reply from MEGA"; return kMegaLocalError; }
+        cJSON* first = cJSON_IsArray(root) ? cJSON_DetachItemFromArray(root, 0) : root;
+        if (first != root) cJSON_Delete(root);
+        if (!first) { err = "empty reply from MEGA"; return kMegaLocalError; }
+        if (cJSON_IsNumber(first) && first->valuedouble < 0) {
+            int code = (int)first->valuedouble;
+            cJSON_Delete(first);
+            last_api_code_ = code;
+            if (code == -3 || code == -4 || code == -18) {   // EAGAIN / rate limit / temporarily unavailable
+                if (++busy_tries > 6) { err = error_text(code); return code; }
+                usleep(300000u << busy_tries);
+                continue;
+            }
+            err = error_text(code);
+            return code;
+        }
+        last_api_code_ = 0;
+        if (out) *out = first; else cJSON_Delete(first);
+        return 0;
+    }
+    err = "MEGA did not accept the request";
+    return kMegaLocalError;
+}
+
+bool Mega::solve_hashcash(const HttpResponse& rs, std::string& header_out, std::string& err)
+{
+    // "1:<easiness>:<timestamp>:<64 char token>"
+    std::string hc = rs.header("x-hashcash");
+    int ver = 0, easy = 0;
+    long long ts = 0;
+    char tok[96] = {0};
+    if (sscanf(hc.c_str(), "%d:%d:%lld:%90[A-Za-z0-9_-]", &ver, &easy, &ts, tok) != 4 || ver != 1 || strlen(tok) != 64) {
+        err = "MEGA asked for a challenge this app does not understand";
+        return false;
+    }
+    std::vector<uint8_t> tokraw;
+    base64url_decode(tok, tokraw);
+    status("Solving MEGA's sign-in challenge...");
+    logf("MEGA: hashcash easiness %d", easy);
+    if (getenv("MEGA_DEBUG")) fprintf(stderr, "MEGA hashcash header: %s\n", hc.c_str());
+    std::string nonce;
+    uint64_t tries = 0;
+    if (!hashcash_solve(tokraw, easy, pow_threads, cancel, nonce, &tries)) {
+        err = (cancel && cancel()) ? "cancelled" : "could not solve the MEGA challenge";
+        return false;
+    }
+    logf("MEGA: challenge solved in %llu tries", (unsigned long long)tries);
+    if (getenv("MEGA_DEBUG")) fprintf(stderr, "MEGA nonce %s tok %s\n", nonce.c_str(), tok);
+    header_out = strf("1:%s:%s", tok, nonce.c_str());
+    return true;
+}
+
+// ---------------------------------------------------------------- login
+
+bool Mega::finish_login(cJSON* r, const std::vector<uint8_t>& pw_key, std::string& err)
+{
+    cJSON* k = cJSON_GetObjectItem(r, "k");
+    if (!cJSON_IsString(k)) { err = "MEGA reply has no master key"; return false; }
+    std::vector<uint8_t> kb;
+    base64url_decode(k->valuestring, kb);
+    if (kb.size() < 16) { err = "bad master key length"; return false; }
+    std::vector<uint8_t> master(16);
+    ecb(pw_key.data(), kb.data(), 16, master.data(), false);
+
+    std::string sid;
+    cJSON* tsid = cJSON_GetObjectItem(r, "tsid");
+    cJSON* csid = cJSON_GetObjectItem(r, "csid");
+    if (cJSON_IsString(tsid)) {
+        std::vector<uint8_t> t;
+        base64url_decode(tsid->valuestring, t);
+        if (t.size() < 32) { err = "bad session token"; return false; }
+        uint8_t chk[16];
+        ecb(master.data(), t.data(), 16, chk, true);
+        if (memcmp(chk, t.data() + t.size() - 16, 16) != 0) { err = "session token check failed (wrong password?)"; return false; }
+        sid = tsid->valuestring;
+    } else if (cJSON_IsString(csid)) {
+        cJSON* pk = cJSON_GetObjectItem(r, "privk");
+        if (!cJSON_IsString(pk)) { err = "MEGA reply has no private key"; return false; }
+        std::vector<uint8_t> pkb, cs;
+        base64url_decode(pk->valuestring, pkb);
+        base64url_decode(csid->valuestring, cs);
+        std::vector<uint8_t> priv = ecb_vec(master, pkb, false);
+        mbedtls_mpi p, q, d, n, m, res;
+        mbedtls_mpi_init(&p); mbedtls_mpi_init(&q); mbedtls_mpi_init(&d); mbedtls_mpi_init(&n); mbedtls_mpi_init(&m); mbedtls_mpi_init(&res);
+        size_t pos = 0;
+        bool ok = read_mpi(priv, pos, &p) && read_mpi(priv, pos, &q) && read_mpi(priv, pos, &d);
+        if (ok) {
+            // csid is an MPI too: 2-byte bit length, then the RSA ciphertext
+            size_t cp = 0;
+            ok = read_mpi(cs, cp, &m) && mbedtls_mpi_mul_mpi(&n, &p, &q) == 0 && mbedtls_mpi_exp_mod(&res, &m, &d, &n, nullptr) == 0;
+        }
+        if (ok) {
+            std::vector<uint8_t> plain(mbedtls_mpi_size(&res));
+            mbedtls_mpi_write_binary(&res, plain.data(), plain.size());
+            if (plain.size() < 43) ok = false;
+            else sid = b64(plain.data(), 43);
+        }
+        mbedtls_mpi_free(&p); mbedtls_mpi_free(&q); mbedtls_mpi_free(&d); mbedtls_mpi_free(&n); mbedtls_mpi_free(&m); mbedtls_mpi_free(&res);
+        if (!ok) { err = "could not decrypt the MEGA session (wrong password?)"; return false; }
+    } else {
+        err = "MEGA reply has no session id";
+        return false;
+    }
+    sess_.sid = sid;
+    sess_.master = master;
+    return true;
+}
+
+bool Mega::derive_login_keys(int version, const std::string& email, const std::string& password, const std::string& salt_b64,
+                             std::vector<uint8_t>& pw_key, std::string& uh, std::string& err)
+{
+    if (version >= 2 && !salt_b64.empty()) {
+        std::vector<uint8_t> saltb;
+        base64url_decode(salt_b64, saltb);
+        uint8_t dk[32];
+        int prc = mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA512, (const unsigned char*)password.data(), password.size(), saltb.data(), saltb.size(),
+                                                100000, 32, dk);
+        if (prc != 0) { err = "password hashing failed"; return false; }
+        pw_key.assign(dk, dk + 16);
+        uh = b64(dk + 16, 16);
+    } else {
+        pw_key = v1_prepare_key(password);
+        uh = v1_user_hash(email, pw_key);
+    }
+    return true;
+}
+
+bool Mega::login_from_reply(const std::string& reply_json, const std::vector<uint8_t>& pw_key, std::string& err)
+{
+    cJSON* r = cJSON_Parse(reply_json.c_str());
+    if (!r) { err = "bad JSON"; return false; }
+    bool ok = finish_login(r, pw_key, err);
+    cJSON_Delete(r);
+    return ok;
+}
+
+MegaLogin Mega::login(const std::string& email_in, const std::string& password, const std::string& mfa, std::string& err)
+{
+    std::string email = trim(email_in);
+    for (auto& c : email) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+    sess_ = MegaSession();
+    sess_.email = email;
+
+    status("Contacting MEGA...");
+    cJSON* pre = nullptr;
+    cJSON* c0 = cJSON_CreateObject();
+    cJSON_AddStringToObject(c0, "a", "us0");
+    cJSON_AddStringToObject(c0, "user", email.c_str());
+    std::string cmd0 = json_print(c0);
+    cJSON_Delete(c0);
+    int rc = api(cmd0, &pre, err);
+    if (rc != 0) return rc == -16 ? MegaLogin::Blocked : MegaLogin::Error;
+    int version = 1;
+    std::string salt;
+    cJSON* v = cJSON_GetObjectItem(pre, "v");
+    if (cJSON_IsNumber(v)) version = (int)v->valuedouble;
+    cJSON* s = cJSON_GetObjectItem(pre, "s");
+    if (cJSON_IsString(s)) salt = s->valuestring;
+    cJSON_Delete(pre);
+
+    status("Checking your password...");
+    std::vector<uint8_t> pw_key;
+    std::string uh;
+    if (!derive_login_keys(version, email, password, salt, pw_key, uh, err)) return MegaLogin::Error;
+    pend_pw_key_ = pw_key;
+    pend_uh_ = uh;
+    return finish_password_login(mfa, err);
+}
+
+bool Mega::has_pending_2fa(const std::string& email) const
+{
+    std::string e = trim(email);
+    for (auto& c : e) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+    return !pend_uh_.empty() && e == sess_.email;
+}
+
+MegaLogin Mega::login_2fa(const std::string& mfa, std::string& err)
+{
+    if (pend_uh_.empty()) { err = "no sign-in in progress"; return MegaLogin::Error; }
+    return finish_password_login(mfa, err);
+}
+
+MegaLogin Mega::finish_password_login(const std::string& mfa, std::string& err)
+{
+    if (cancel && cancel()) { err = "cancelled"; return MegaLogin::Error; }
+    const std::string& email = sess_.email;
+    cJSON* c1 = cJSON_CreateObject();
+    cJSON_AddStringToObject(c1, "a", "us");
+    cJSON_AddStringToObject(c1, "user", email.c_str());
+    cJSON_AddStringToObject(c1, "uh", pend_uh_.c_str());
+    if (!mfa.empty()) cJSON_AddStringToObject(c1, "mfa", mfa.c_str());
+    std::string cmd1 = json_print(c1);
+    cJSON_Delete(c1);
+    cJSON* reply = nullptr;
+    status("Signing in...");
+    int rc = api(cmd1, &reply, err);
+    if (rc == -26) { err = mfa.empty() ? "MEGA wants your two-factor code" : "that two-factor code was not accepted"; return MegaLogin::Need2FA; }
+    if (rc == -9 || rc == -8 || rc == -2) { err = "wrong e-mail or password"; return MegaLogin::BadCredentials; }
+    if (rc == -16) { err = "this MEGA account is blocked"; return MegaLogin::Blocked; }
+    if (rc != 0) return MegaLogin::Error;
+    bool ok = finish_login(reply, pend_pw_key_, err);
+    cJSON_Delete(reply);
+    pend_pw_key_.clear();
+    pend_uh_.clear();
+    if (!ok) { sess_ = MegaSession(); return MegaLogin::BadCredentials; }
+    return MegaLogin::Ok;
+}
+
+bool Mega::resume(const MegaSession& s, std::string& err)
+{
+    if (!s.valid()) { err = "no saved MEGA session"; return false; }
+    sess_ = s;
+    cJSON* r = nullptr;
+    int rc = api("{\"a\":\"ug\"}", &r, err);
+    if (r) cJSON_Delete(r);
+    if (rc != 0) { if (rc == -15 || rc == -9 || rc == -8) err = "MEGA session expired, sign in again"; sess_ = MegaSession(); return false; }
+    return true;
+}
+
+bool Mega::quota(uint64_t& used, uint64_t& total, std::string& err)
+{
+    cJSON* r = nullptr;
+    int rc = api("{\"a\":\"uq\",\"strg\":1,\"v\":1}", &r, err);
+    if (rc != 0) return false;
+    cJSON* cs = cJSON_GetObjectItem(r, "cstrg");
+    cJSON* ms = cJSON_GetObjectItem(r, "mstrg");
+    used = cJSON_IsNumber(cs) ? (uint64_t)cs->valuedouble : 0;
+    total = cJSON_IsNumber(ms) ? (uint64_t)ms->valuedouble : 0;
+    cJSON_Delete(r);
+    return true;
+}
+
+bool Mega::create_anonymous(std::string& err)
+{
+    std::vector<uint8_t> master(16), pwk(16), chal(16);
+    net_random(master.data(), 16);
+    net_random(pwk.data(), 16);
+    net_random(chal.data(), 16);
+    std::vector<uint8_t> k = ecb_vec(pwk, master, true);
+    std::vector<uint8_t> ts = chal;
+    std::vector<uint8_t> enc = ecb_vec(master, chal, true);
+    ts.insert(ts.end(), enc.begin(), enc.end());
+    cJSON* c = cJSON_CreateObject();
+    cJSON_AddStringToObject(c, "a", "up");
+    cJSON_AddStringToObject(c, "k", b64(k).c_str());
+    cJSON_AddStringToObject(c, "ts", b64(ts).c_str());
+    std::string cmd = json_print(c);
+    cJSON_Delete(c);
+    cJSON* r = nullptr;
+    sess_ = MegaSession();
+    int rc = api(cmd, &r, err);
+    if (rc != 0) return false;
+    // the reply is the user handle, either bare or as [0, "<handle>"]
+    cJSON* hv = cJSON_IsArray(r) && cJSON_GetArraySize(r) >= 2 ? cJSON_GetArrayItem(r, 1) : r;
+    if (!cJSON_IsString(hv)) { err = "unexpected reply to account creation: " + json_print(r); cJSON_Delete(r); return false; }
+    std::string handle = hv->valuestring;
+    cJSON_Delete(r);
+    cJSON* c2 = cJSON_CreateObject();
+    cJSON_AddStringToObject(c2, "a", "us");
+    cJSON_AddStringToObject(c2, "user", handle.c_str());
+    std::string cmd2 = json_print(c2);
+    cJSON_Delete(c2);
+    rc = api(cmd2, &r, err);
+    if (rc != 0) return false;
+    bool ok = finish_login(r, pwk, err);
+    cJSON_Delete(r);
+    sess_.email = "anonymous:" + handle;
+    return ok;
+}
+
+// ---------------------------------------------------------------- folders
+
+namespace {
+
+// Pulls the objects of the "f" array out of a (possibly huge) node listing without keeping the whole reply in memory.
+struct NodeScanner {
+    int depth = 0;
+    bool in_str = false, esc = false;
+    std::string cur;
+    std::function<void(const std::string&)> on_object;   // called for every object at depth 4: [ { "f": [ {HERE} ] } ]
+    void feed(const uint8_t* d, size_t n)
+    {
+        for (size_t i = 0; i < n; i++) {
+            char c = (char)d[i];
+            bool capture = depth >= 4 || (depth == 3 && c == '{');
+            if (in_str) {
+                if (capture) cur += c;
+                if (esc) esc = false;
+                else if (c == '\\') esc = true;
+                else if (c == '"') in_str = false;
+                continue;
+            }
+            if (c == '"') { in_str = true; if (capture) cur += c; continue; }
+            if (c == '{' || c == '[') {
+                depth++;
+                if (depth == 4 && c == '{') { cur.clear(); cur += c; }
+                else if (depth > 4) cur += c;
+                continue;
+            }
+            if (c == '}' || c == ']') {
+                if (depth == 4 && c == '}') { cur += c; if (on_object) on_object(cur); cur.clear(); }
+                else if (depth > 4) cur += c;
+                depth--;
+                continue;
+            }
+            if (depth >= 4) cur += c;
+        }
+    }
+};
+
+bool looks_like_folder(const std::string& o, int* t)
+{
+    for (int want = 1; want <= 2; want++) {
+        std::string pat = strf("\"t\":%d", want);
+        size_t p = o.find(pat);
+        if (p != std::string::npos) {
+            char nx = p + pat.size() < o.size() ? o[p + pat.size()] : ',';
+            if (nx < '0' || nx > '9') { *t = want; return true; }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+bool Mega::list_top_folders(std::string& root, std::vector<std::pair<std::string, std::string>>& named, std::string& err)
+{
+    // The tree request is POSTed like any command but the answer can be tens of megabytes: stream it.
+    status("Looking at your MEGA folders...");
+    struct Item { std::string h, p, k, a; int t; };
+    std::vector<Item> folders;
+    NodeScanner sc;
+    std::function<void(const std::string&)> on_object = [&](const std::string& js) {
+        int t = 0;
+        if (!looks_like_folder(js, &t)) return;
+        cJSON* o = cJSON_Parse(js.c_str());
+        if (!o) return;
+        Item it;
+        it.t = t;
+        cJSON* h = cJSON_GetObjectItem(o, "h"); cJSON* p = cJSON_GetObjectItem(o, "p");
+        cJSON* k = cJSON_GetObjectItem(o, "k"); cJSON* a = cJSON_GetObjectItem(o, "a");
+        if (cJSON_IsString(h)) it.h = h->valuestring;
+        if (cJSON_IsString(p)) it.p = p->valuestring;
+        if (cJSON_IsString(k)) it.k = k->valuestring;
+        if (cJSON_IsString(a)) it.a = a->valuestring;
+        cJSON_Delete(o);
+        if (!it.h.empty()) folders.push_back(it);
+    };
+
+    std::string body = "[{\"a\":\"f\",\"c\":1,\"r\":1}]";
+    int busy = 0;
+    std::string hashcash_header;
+    const unsigned req_id = (unsigned)(++seq_ + 0x2000);   // kept across resends: the challenge answer is tied to it
+    for (;;) {
+        if (cancel && cancel()) { err = "cancelled"; return false; }
+        std::string url = strf("%s?id=%u&lang=en&sid=%s", kApi, req_id, url_encode(sess_.sid).c_str());
+        if (!app_key.empty()) url += "&ak=" + url_encode(app_key);
+        HttpRequest rq;
+        rq.method = "POST";
+        rq.url = url;
+        rq.body = (const uint8_t*)body.data();
+        rq.body_len = body.size();
+        rq.headers.push_back({"Content-Type", "application/json"});
+        if (!hashcash_header.empty()) rq.headers.push_back({"X-Hashcash", hashcash_header});
+        rq.timeout_ms = 60000;
+        rq.cancel = cancel;
+        std::string head_bytes;
+        bool first = true, is_err = false;
+        folders.clear();
+        sc = NodeScanner();
+        sc.on_object = on_object;
+        rq.on_body = [&](const uint8_t* d, size_t n) {
+            if (first) {
+                first = false;
+                size_t i = 0;
+                while (i < n && (d[i] == ' ' || d[i] == '\n')) i++;
+                if (i + 1 < n && d[i] == '[' && d[i + 1] != '{') is_err = true;   // an error reply looks like "[-3]"
+            }
+            if (is_err) { if (head_bytes.size() < 64) head_bytes.append((const char*)d, n > 64 ? 64 : n); return true; }
+            sc.feed(d, n);
+            return true;
+        };
+        HttpResponse rs;
+        if (!http_do(rq, rs, err)) return false;
+        hashcash_header.clear();
+        if (rs.status == 402) {
+            if (++busy > 4 || !solve_hashcash(rs, hashcash_header, err)) { if (err.empty()) err = "MEGA keeps asking for a challenge"; return false; }
+            continue;
+        }
+        if (rs.status == 500 || rs.status == 503) {
+            if (++busy > 4) { err = strf("MEGA answered HTTP %d", rs.status); return false; }
+            usleep(500000);
+            continue;
+        }
+        if (rs.status != 200) { err = strf("MEGA answered HTTP %d", rs.status); return false; }
+        if (is_err) {
+            int code = atoi(head_bytes.c_str() + 1);
+            if (code == -3 && ++busy <= 6) { usleep(400000); continue; }
+            err = error_text(code);
+            return false;
+        }
+        break;
+    }
+
+    root.clear();
+    named.clear();
+    for (auto& f : folders) if (f.t == 2) root = f.h;
+    if (root.empty()) { err = "MEGA returned no Cloud Drive"; return false; }
+    for (auto& f : folders) {
+        if (f.t != 1 || f.p != root) continue;
+        // k is "<owner handle>:<encrypted key, base64>" (several, comma separated, for shared folders)
+        size_t colon = f.k.find(':');
+        if (colon == std::string::npos) continue;
+        std::string kk = f.k.substr(colon + 1);
+        size_t comma = kk.find(',');
+        if (comma != std::string::npos) kk = kk.substr(0, comma);
+        std::vector<uint8_t> kb;
+        base64url_decode(kk, kb);
+        if (kb.size() != 16) continue;
+        uint8_t key[16];
+        ecb(sess_.master.data(), kb.data(), 16, key, false);
+        std::string name;
+        if (parse_attr_name(f.a, key, name)) named.push_back({name, f.h});
+    }
+    return true;
+}
+
+bool Mega::find_or_create_folder(const std::string& name, std::string& handle, std::string& err)
+{
+    std::string root;
+    std::vector<std::pair<std::string, std::string>> named;
+    if (!list_top_folders(root, named, err)) return false;
+    for (auto& n : named) if (n.first == name) { handle = n.second; return true; }
+
+    status("Creating the " + name + " folder...");
+    uint8_t key[16];
+    net_random(key, 16);
+    std::vector<uint8_t> ek = ecb_vec(sess_.master, std::vector<uint8_t>(key, key + 16), true);
+    cJSON* c = cJSON_CreateObject();
+    cJSON_AddStringToObject(c, "a", "p");
+    cJSON_AddStringToObject(c, "t", root.c_str());
+    cJSON_AddStringToObject(c, "i", b64_of_random(8).c_str());
+    cJSON* arr = cJSON_AddArrayToObject(c, "n");
+    cJSON* n = cJSON_CreateObject();
+    cJSON_AddStringToObject(n, "h", "xxxxxxxx");
+    cJSON_AddNumberToObject(n, "t", 1);
+    cJSON_AddStringToObject(n, "a", make_attr(name, key).c_str());
+    cJSON_AddStringToObject(n, "k", b64(ek).c_str());
+    cJSON_AddItemToArray(arr, n);
+    std::string cmd = json_print(c);
+    cJSON_Delete(c);
+    cJSON* r = nullptr;
+    int rc = api(cmd, &r, err);
+    if (rc != 0) return false;
+    cJSON* f = cJSON_GetObjectItem(r, "f");
+    cJSON* f0 = cJSON_IsArray(f) ? cJSON_GetArrayItem(f, 0) : nullptr;
+    cJSON* h = f0 ? cJSON_GetObjectItem(f0, "h") : nullptr;
+    if (!cJSON_IsString(h)) { err = "MEGA did not return the new folder"; cJSON_Delete(r); return false; }
+    handle = h->valuestring;
+    cJSON_Delete(r);
+    return true;
+}
+
+// ---------------------------------------------------------------- upload
+
+bool Mega::upload_file(const std::string& local_path, const std::string& parent, const std::string& name,
+                       const std::function<void(uint64_t, uint64_t)>& progress, MegaUploadState* state_io,
+                       const std::function<void(const MegaUploadState&)>& checkpoint, MegaUploadResult* result, std::string& err)
+{
+    FILE* f = fopen(local_path.c_str(), "rb");
+    if (!f) { err = strf("cannot open %s: %s", local_path.c_str(), sys_err(errno)); return false; }
+    struct stat st;
+    if (fstat(fileno(f), &st) != 0) { err = "cannot stat the file"; fclose(f); return false; }
+    uint64_t size = (uint64_t)st.st_size;
+
+    MegaUploadState us;
+    bool resumed = false;
+    if (state_io && state_io->valid() && state_io->size == size && state_io->mtime == (int64_t)st.st_mtime && state_io->offset <= size) {
+        us = *state_io;
+        resumed = true;
+    }
+    if (!resumed) {
+        status("Asking MEGA for an upload slot...");
+        cJSON* c = cJSON_CreateObject();
+        cJSON_AddStringToObject(c, "a", "u");
+        cJSON_AddNumberToObject(c, "s", (double)size);
+        cJSON_AddNumberToObject(c, "ssl", 2);
+        cJSON_AddNumberToObject(c, "v", 3);
+        std::string cmd = json_print(c);
+        cJSON_Delete(c);
+        cJSON* r = nullptr;
+        int rc = api(cmd, &r, err);
+        if (rc != 0) { fclose(f); return false; }
+        cJSON* p = cJSON_GetObjectItem(r, "p");
+        if (!cJSON_IsString(p)) { err = "MEGA gave no upload address"; cJSON_Delete(r); fclose(f); return false; }
+        us.url = p->valuestring;
+        cJSON_Delete(r);
+        us.key.resize(16);
+        us.nonce.resize(8);
+        net_random(us.key.data(), 16);
+        net_random(us.nonce.data(), 8);
+        us.file_mac.assign(16, 0);
+        us.offset = 0;
+        us.size = size;
+        us.mtime = (int64_t)st.st_mtime;
+        if (state_io) *state_io = us;
+    }
+
+    AesKey key(us.key.data());
+    uint8_t mac[16];
+    memcpy(mac, us.file_mac.data(), 16);
+
+    // CTR state (counter = block index of the current offset)
+    uint8_t ctr[16] = {0}, stream[16] = {0};
+    size_t nc_off = 0;
+    memcpy(ctr, us.nonce.data(), 8);
+    uint64_t blk = us.offset / 16;
+    for (int i = 0; i < 8; i++) ctr[15 - i] = (uint8_t)(blk >> (8 * i));
+
+    if (us.offset > 0 && fseeko(f, (off_t)us.offset, SEEK_SET) != 0) { err = "cannot seek in the file"; fclose(f); return false; }
+
+    std::string completion;
+    if (size == 0) {
+        HttpRequest rq;
+        rq.method = "POST";
+        rq.url = us.url + "/0";
+        rq.cancel = cancel;
+        rq.timeout_ms = 60000;
+        HttpResponse rs;
+        if (!http_do(rq, rs, err)) { fclose(f); return false; }
+        if (rs.status != 200) { err = strf("MEGA storage answered HTTP %d", rs.status); fclose(f); return false; }
+        completion = upload_token(rs.body);
+    }
+
+    // Chunk schedule: 128K, 256K, ... 1M, then 1M each. Several chunks go in one request to save round trips.
+    auto chunk_len_at = [&](uint64_t off, uint64_t& chunk_start_out) -> uint64_t {
+        uint64_t p = 0, s = 0x20000;
+        while (p + s < size) {
+            if (off < p + s) { chunk_start_out = p; return s; }
+            p += s;
+            if (s < 0x100000) s += 0x20000;
+        }
+        chunk_start_out = p;
+        return size - p;
+    };
+
+    const size_t kPostTarget = 4u << 20;
+    std::vector<uint8_t> plain, cipher, scratch;
+    uint64_t offset = us.offset;
+    int retries = 0;
+    while (size > 0 && offset < size) {
+        if (cancel && cancel()) { err = "cancelled"; fclose(f); return false; }
+        // collect whole MAC chunks until the request is big enough
+        uint64_t req_start = offset;
+        std::vector<uint8_t> req_body;
+        uint8_t mac_try[16];
+        memcpy(mac_try, mac, 16);
+        // (a failed request must not advance the CTR/MAC state, so work on copies and commit on success)
+        uint8_t ctr_try[16], stream_try[16];
+        memcpy(ctr_try, ctr, 16); memcpy(stream_try, stream, 16);
+        size_t nc_try = nc_off;
+        uint64_t cur = offset;
+        if (fseeko(f, (off_t)cur, SEEK_SET) != 0) { err = "cannot seek in the file"; fclose(f); return false; }
+        while (cur < size && req_body.size() < kPostTarget) {
+            uint64_t cs;
+            uint64_t len = chunk_len_at(cur, cs);
+            if (cs != cur) { err = "internal error: upload offset is not on a chunk boundary"; fclose(f); return false; }
+            plain.resize((size_t)len);
+            size_t got = fread(plain.data(), 1, (size_t)len, f);
+            if (got != len) { err = strf("read error on %s", local_path.c_str()); fclose(f); return false; }
+            // chunk MAC: CBC over the plaintext, IV = nonce || nonce, last block zero padded
+            size_t padded = ((size_t)len + 15) / 16 * 16;
+            scratch.assign(padded, 0);
+            std::vector<uint8_t> pp(plain);
+            pp.resize(padded, 0);
+            uint8_t iv[16];
+            memcpy(iv, us.nonce.data(), 8); memcpy(iv + 8, us.nonce.data(), 8);
+            mbedtls_aes_crypt_cbc(&key.enc, MBEDTLS_AES_ENCRYPT, padded, iv, pp.data(), scratch.data());
+            for (int i = 0; i < 16; i++) mac_try[i] ^= iv[i];
+            mbedtls_aes_crypt_ecb(&key.enc, MBEDTLS_AES_ENCRYPT, mac_try, mac_try);
+            // encrypt
+            size_t old = req_body.size();
+            req_body.resize(old + (size_t)len);
+            mbedtls_aes_crypt_ctr(&key.enc, (size_t)len, &nc_try, ctr_try, stream_try, plain.data(), req_body.data() + old);
+            cur += len;
+        }
+
+        HttpRequest rq;
+        rq.method = "POST";
+        rq.url = strf("%s/%llu", us.url.c_str(), (unsigned long long)req_start);
+        rq.body = req_body.data();
+        rq.body_len = req_body.size();
+        rq.headers.push_back({"Content-Type", "application/octet-stream"});
+        rq.timeout_ms = 60000;
+        rq.cancel = cancel;
+        uint64_t base = req_start;
+        if (progress) rq.on_send_progress = [&, base](uint64_t sent, uint64_t) { progress(base + sent, size); };
+        HttpResponse rs;
+        if (!http_do(rq, rs, err) || rs.status != 200) {
+            if (rs.status && rs.status != 200) err = strf("MEGA storage answered HTTP %d", rs.status);
+            if (cancel && cancel()) { fclose(f); return false; }
+            if (++retries > 5) { fclose(f); return false; }
+            logf("MEGA upload: retrying chunk at %llu (%s)", (unsigned long long)req_start, err.c_str());
+            net_close_all();
+            usleep(1000000u * (unsigned)retries);
+            continue;
+        }
+        std::string body = rs.body.size() < 8 ? trim(rs.body) : rs.body;
+        if (!body.empty() && (body[0] == '-' || (body[0] >= '0' && body[0] <= '9')) && body.size() < 8) {
+            int code = atoi(body.c_str());
+            err = "MEGA storage refused the data: " + error_text(code);
+            if (code == -3 && ++retries <= 5) { net_close_all(); usleep(1000000u * (unsigned)retries); continue; }
+            fclose(f);
+            return false;
+        }
+        retries = 0;
+        // accepted: commit state
+        memcpy(mac, mac_try, 16);
+        memcpy(ctr, ctr_try, 16); memcpy(stream, stream_try, 16);
+        nc_off = nc_try;
+        offset = cur;
+        if (offset >= size) completion = upload_token(rs.body);
+        us.offset = offset;
+        us.file_mac.assign(mac, mac + 16);
+        if (state_io) *state_io = us;
+        if (checkpoint) checkpoint(us);
+        if (progress) progress(offset, size);
+    }
+    fclose(f);
+    if (completion.empty()) { err = "MEGA did not confirm the upload"; return false; }
+
+    // meta MAC and node key
+    uint32_t m[4], k[4], n[2];
+    for (int i = 0; i < 4; i++) {
+        m[i] = (uint32_t)mac[4 * i] << 24 | (uint32_t)mac[4 * i + 1] << 16 | (uint32_t)mac[4 * i + 2] << 8 | mac[4 * i + 3];
+        k[i] = (uint32_t)us.key[4 * i] << 24 | (uint32_t)us.key[4 * i + 1] << 16 | (uint32_t)us.key[4 * i + 2] << 8 | us.key[4 * i + 3];
+    }
+    for (int i = 0; i < 2; i++)
+        n[i] = (uint32_t)us.nonce[4 * i] << 24 | (uint32_t)us.nonce[4 * i + 1] << 16 | (uint32_t)us.nonce[4 * i + 2] << 8 | us.nonce[4 * i + 3];
+    uint32_t meta0 = m[0] ^ m[1], meta1 = m[2] ^ m[3];
+    uint32_t nk[8] = {k[0] ^ n[0], k[1] ^ n[1], k[2] ^ meta0, k[3] ^ meta1, n[0], n[1], meta0, meta1};
+    std::vector<uint8_t> nodekey(32);
+    for (int i = 0; i < 8; i++) {
+        nodekey[4 * i] = (uint8_t)(nk[i] >> 24); nodekey[4 * i + 1] = (uint8_t)(nk[i] >> 16);
+        nodekey[4 * i + 2] = (uint8_t)(nk[i] >> 8); nodekey[4 * i + 3] = (uint8_t)nk[i];
+    }
+    std::vector<uint8_t> enckey = ecb_vec(sess_.master, nodekey, true);
+
+    cJSON* c = cJSON_CreateObject();
+    cJSON_AddStringToObject(c, "a", "p");
+    cJSON_AddStringToObject(c, "t", parent.c_str());
+    cJSON_AddStringToObject(c, "i", b64_of_random(8).c_str());
+    cJSON* arr = cJSON_AddArrayToObject(c, "n");
+    cJSON* node = cJSON_CreateObject();
+    cJSON_AddStringToObject(node, "h", completion.c_str());
+    cJSON_AddNumberToObject(node, "t", 0);
+    cJSON_AddStringToObject(node, "a", make_attr(name, us.key.data()).c_str());
+    cJSON_AddStringToObject(node, "k", b64(enckey).c_str());
+    cJSON_AddItemToArray(arr, node);
+    std::string cmd = json_print(c);
+    cJSON_Delete(c);
+    status("Finishing the upload...");
+    cJSON* r = nullptr;
+    int rc = api(cmd, &r, err);
+    if (rc != 0) return false;
+    if (result) {
+        cJSON* ff = cJSON_GetObjectItem(r, "f");
+        cJSON* f0 = cJSON_IsArray(ff) ? cJSON_GetArrayItem(ff, 0) : nullptr;
+        cJSON* hh = f0 ? cJSON_GetObjectItem(f0, "h") : nullptr;
+        result->handle = cJSON_IsString(hh) ? hh->valuestring : "";
+        result->node_key = nodekey;
+    }
+    cJSON_Delete(r);
+    if (state_io) *state_io = MegaUploadState();
+    return true;
+}
+
+bool Mega::export_link(const std::string& handle, const std::vector<uint8_t>& node_key, std::string& link, std::string& err)
+{
+    cJSON* c = cJSON_CreateObject();
+    cJSON_AddStringToObject(c, "a", "l");
+    cJSON_AddStringToObject(c, "n", handle.c_str());
+    std::string cmd = json_print(c);
+    cJSON_Delete(c);
+    cJSON* r = nullptr;
+    int rc = api(cmd, &r, err);
+    if (rc != 0) return false;
+    if (!cJSON_IsString(r)) { err = "MEGA did not return a link"; cJSON_Delete(r); return false; }
+    link = std::string("https://mega.nz/file/") + r->valuestring + "#" + b64(node_key);
+    cJSON_Delete(r);
+    return true;
+}
