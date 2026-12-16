@@ -344,7 +344,7 @@ Fetch fetch_to_file(const std::string& method, const std::string& url, const Hea
         };
         bool ok = http_do(rq, rs, err);
         if (f) { if (fclose(f) != 0) write_failed = true; }
-        if (write_failed) { err = "write error (is the disk full?)"; return Fetch::Failed; }
+        if (write_failed) { err = "write error (the disk is full, or the drive cannot hold a file this big)"; return Fetch::Failed; }
         if (uc.cancelled()) { err = "cancelled"; return Fetch::Failed; }
         if (ok && (rs.status == 200 || rs.status == 206)) {
             if (expected == 0 || have == expected) break;
