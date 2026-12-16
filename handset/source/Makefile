@@ -4,7 +4,7 @@
 # No third-party libraries to build first: the app has no TLS and no audio.
 
 TITLE       := Handset
-VERSION     := 1.00
+VERSION     := 1.01
 TITLE_ID    := HNDS00001
 CONTENT_ID  := IV0000-HNDS00001_00-HANDSETPS4000000
 

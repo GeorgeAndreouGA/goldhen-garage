@@ -111,7 +111,10 @@ std::string pretty_ua(const std::string& ua);
 
 struct Capture { std::string path, name; uint64_t size = 0; int64_t mtime = 0; bool video = false; };
 std::vector<Capture> captures_list(int max);
-bool thumb_cells(const std::string& path, int cols, int rows, std::vector<SixCell>& out);
+// A picture shrunk to fit maxw x maxh, for the phone to print itself: 4 bytes (width and height, 16-bit little endian) then
+// width * height * 3 bytes of RGB. Transparent parts come out white. `real_path` is a path on the console as it is.
+bool thumb_rgb(const std::string& real_path, int maxw, int maxh, std::string& out);
+bool game_icon_rgb(const std::string& id, std::string& out);
 
 // transfers
 int transfer_begin(const std::string& name, const std::string& where, const std::string& who, uint64_t total, uint64_t at);

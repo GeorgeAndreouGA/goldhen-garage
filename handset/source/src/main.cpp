@@ -17,7 +17,10 @@ static void load_assets(const std::string& dir)
         {"index.html", "text/html; charset=utf-8"},
         {"app.js", "text/javascript; charset=utf-8"},
         {"style.css", "text/css; charset=utf-8"},
-        {"bedstead.woff2", "font/woff2"},
+        {"gothic.woff2", "font/woff2"},
+        {"serif.woff2", "font/woff2"},
+        {"serif-italic.woff2", "font/woff2"},
+        {"paper.png", "image/png"},
         {"manifest.webmanifest", "application/manifest+json"},
         {"icon.png", "image/png"},
     };

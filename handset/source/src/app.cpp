@@ -489,14 +489,13 @@ std::vector<Capture> captures_list(int max)
     return out;
 }
 
-bool thumb_cells(const std::string& path, int cols, int rows, std::vector<SixCell>& out)
+bool thumb_rgb(const std::string& real, int maxw, int maxh, std::string& out)
 {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-    static std::map<std::string, std::vector<SixCell>> cache;
-    std::string real = platform_path(path);
+    static std::map<std::string, std::string> cache;
     struct stat st;
     if (stat(real.c_str(), &st) != 0) return false;
-    std::string key = strf("%s|%lld|%d|%d", path.c_str(), (long long)st.st_mtime, cols, rows);
+    std::string key = strf("%s|%lld|%d|%d", real.c_str(), (long long)st.st_mtime, maxw, maxh);
     {
         Lock l(mu);
         auto it = cache.find(key);
@@ -508,12 +507,45 @@ bool thumb_cells(const std::string& path, int cols, int rows, std::vector<SixCel
     int w = 0, h = 0, n = 0;
     unsigned char* px = stbi_load_from_memory((const unsigned char*)d.data(), (int)d.size(), &w, &h, &n, 4);
     if (!px) return false;
-    tele_quantise(px, w, h, cols, rows, out);
+    d.clear(); d.shrink_to_fit();
+    double sc = std::min((double)maxw / w, (double)maxh / h);
+    if (sc > 1.0) sc = 1.0;
+    int dw = std::max(1, (int)(w * sc + 0.5)), dh = std::max(1, (int)(h * sc + 0.5));
+    // area average: every source pixel adds to the destination pixel it falls in
+    std::vector<uint32_t> acc((size_t)dw * dh * 3, 0), cnt((size_t)dw * dh, 0);
+    for (int y = 0; y < h; y++) {
+        int dy = (int)((int64_t)y * dh / h);
+        for (int x = 0; x < w; x++) {
+            const unsigned char* q = px + ((size_t)y * w + x) * 4;
+            int dx = (int)((int64_t)x * dw / w);
+            size_t di = (size_t)dy * dw + dx;
+            unsigned a = q[3];
+            acc[di * 3 + 0] += (q[0] * a + 255 * (255 - a)) / 255;
+            acc[di * 3 + 1] += (q[1] * a + 255 * (255 - a)) / 255;
+            acc[di * 3 + 2] += (q[2] * a + 255 * (255 - a)) / 255;
+            cnt[di]++;
+        }
+    }
     stbi_image_free(px);
+    out.assign(4 + (size_t)dw * dh * 3, '\0');
+    out[0] = (char)(dw & 255); out[1] = (char)(dw >> 8); out[2] = (char)(dh & 255); out[3] = (char)(dh >> 8);
+    for (size_t i = 0; i < (size_t)dw * dh; i++)
+        for (int c = 0; c < 3; c++) out[4 + i * 3 + c] = (char)(cnt[i] ? acc[i * 3 + c] / cnt[i] : 255);
     Lock l(mu);
     if (cache.size() > 80) cache.clear();
     cache[key] = out;
     return true;
+}
+
+bool game_icon_rgb(const std::string& id, std::string& out)
+{
+    std::string dir;
+    {
+        Lock l(g.m);
+        for (auto& x : g.games) if (x.id == id) { dir = x.dir; break; }
+    }
+    if (dir.empty()) return false;
+    return thumb_rgb(path_join(dir, "icon0.png"), 128, 128, out);
 }
 
 // ---------------------------------------------------------------- transfers

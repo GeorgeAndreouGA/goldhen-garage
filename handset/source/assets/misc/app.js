@@ -1,117 +1,113 @@
-/* Handset - the phone side. Pages are numbered like a teletext service: 100 index, 200 games, 300 files, 400 notes, 500 console.
-   Everything is drawn as rows of a 40-cell teletext screen (see style.css); pictures are 2x3 mosaic blocks. */
+/* Handset, the phone side: a printed programme guide for the PS4 in front of you.
+   Pages: 100 front, 200 games, 300 files (310 send, 320 pictures and clips, 330 browse), 400 notes, 500 console. */
 (function () {
 'use strict';
 
 // ---------------------------------------------------------------- basics
-var COLS = 40;
-var PAL = ['#000', '#ee1c24', '#16d63d', '#ffe812', '#1f3cf0', '#e81cd4', '#12e4e4', '#f4f4f4'];   // teletext colour numbers 0..7
 var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var $ = function (id) { return document.getElementById(id); };
-var hd = $('hd'), pg = $('pg'), fx = $('fx'), pnum = $('pnum'), pick = $('pick');
+var pg = $('pg'), tabs = $('tabs'), pick = $('pick'), sig = $('sig'), slip = $('slip');
 
 function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
-function len(s) { return Array.from(String(s)).length; }
-function cut(s, n) { var a = Array.from(String(s)); return a.length <= n ? a.join('') : a.slice(0, Math.max(0, n - 1)).join('') + '…'; }
-function pad(s, n) { s = String(s); var l = len(s); return l >= n ? s : s + new Array(n - l + 1).join(' '); }
-function padl(s, n) { s = String(s); var l = len(s); return l >= n ? s : new Array(n - l + 1).join(' ') + s; }
-function span(c, s) { return '<span class="f-' + c + '">' + esc(s) + '</span>'; }
 function two(n) { return (n < 10 ? '0' : '') + n; }
 function size(n) { var u = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return i === 0 ? n + ' B' : (n >= 100 ? n.toFixed(0) : n.toFixed(1)) + ' ' + u[i]; }
-function when(ts) { var d = new Date(ts * 1000); return d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()); }
+function when(ts) { var d = new Date(ts * 1000); return d.getDate() + ' ' + MONTHS[d.getMonth()] + ', ' + two(d.getHours()) + ':' + two(d.getMinutes()); }
 function hm(ts) { var d = new Date(ts * 1000); return two(d.getHours()) + ':' + two(d.getMinutes()); }
+function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
+function dayOfYear(d) { return Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 86400000); }
 
-// one line of the screen. opts: fg, bg (colour letters), dbl (double height), go (page or action), cls
-function row(html, o) {
-  o = o || {};
-  var cls = 'r' + (o.dbl ? ' dbl' : '') + (o.bg ? ' b-' + o.bg : '') + (o.fg ? ' f-' + o.fg : '') + (o.go ? ' go' : '') + (o.cls ? ' ' + o.cls : '');
-  var attr = o.go ? ' data-go="' + esc(o.go) + '"' : '';
-  var inner = o.dbl ? '<span class="dh">' + html + '</span>' : html;
-  return '<div class="' + cls + '"' + attr + '>' + inner + '</div>';
-}
-function text(s, o) { return row(esc(s), o); }
-function sp(n) { return '<div class="' + (n === 2 ? 'sp2' : 'sp') + '"></div>'; }
-// a line with something at each end
-function lr(left, right, o) { o = o || {}; var n = COLS - 2 - len(right); return row(' ' + esc(pad(cut(left, n), n)) + esc(right) + ' ', o); }
-function band(left, right, bg, fg, dbl) { return lr(left, right || '', {bg: bg || 'b', fg: fg || 'w', dbl: dbl}); }
-function wrap(s, w) {
-  var out = [], words = String(s).replace(/\r/g, '').split('\n');
-  words.forEach(function (line) {
-    var cur = '';
-    line.split(' ').forEach(function (word) {
-      while (len(word) > w) { if (cur) { out.push(cur); cur = ''; } var a = Array.from(word); out.push(a.slice(0, w).join('')); word = a.slice(w).join(''); }
-      if (cur && len(cur) + 1 + len(word) > w) { out.push(cur); cur = word; } else cur = cur ? cur + ' ' + word : word;
-    });
-    out.push(cur);
-  });
-  return out;
-}
-// a big button: double-height bar with centred text
-function button(label, go, bg, fg) { return row(esc(' ' + pad(label, COLS - 2) + ' '), {dbl: true, bg: bg || 'g', fg: fg || 'k', go: go}); }
-function buttons(items) {   // several buttons side by side in one double-height row; items: [label, go, bg, fg]
-  var w = Math.floor(COLS / items.length), h = '';
-  items.forEach(function (it, i) {
-    var cell = pad(' ' + it[0], w), last = i === items.length - 1;
-    if (last) cell = pad(' ' + it[0], COLS - w * i);
-    h += '<span class="go b-' + (it[2] || 'g') + ' f-' + (it[3] || 'k') + '" data-go="' + esc(it[1]) + '" style="display:inline-block;white-space:pre">' + esc(cell) + '</span>';
-  });
-  return '<div class="r dbl"><span class="dh">' + h + '</span></div>';
-}
+// ---------------------------------------------------------------- sections
+var SECS = {
+  100: {sec: 'front', tab: 100, letter: 'A', name: 'Front'},
+  200: {sec: 'games', tab: 200, letter: 'B', name: 'Games'},
+  300: {sec: 'files', tab: 300, letter: 'C', name: 'Files'},
+  310: {sec: 'files', tab: 300, letter: 'C', name: 'Send'},
+  320: {sec: 'files', tab: 300, letter: 'C', name: 'Pictures'},
+  330: {sec: 'files', tab: 300, letter: 'C', name: 'Browse'},
+  400: {sec: 'notes', tab: 400, letter: 'D', name: 'Notes'},
+  500: {sec: 'console', tab: 500, letter: 'E', name: 'Console'}
+};
+var TABS = [[100, 'Front', '#1b1a17'], [200, 'Games', '#c5361e'], [300, 'Files', '#21489a'], [400, 'Notes', '#2b7649'], [500, 'Console', '#1b1a17']];
+var page = 100;
 
-// ---------------------------------------------------------------- mosaics
-// Cells come from the console as three characters each: pattern (6 bits: top-left, top-right, mid-left, mid-right, bottom-left, bottom-right), foreground, background.
-function drawCells(cv, str, cols, rows) {
-  var emPx = parseFloat(getComputedStyle(document.body).fontSize), dpr = window.devicePixelRatio || 1;
-  var cw = emPx * 0.6 * dpr, ch = emPx * dpr;
-  cv.width = Math.round(cols * cw); cv.height = Math.round(rows * ch);
-  cv.style.width = (cols * 0.6) + 'em'; cv.style.height = rows + 'em';
-  var x = cv.getContext('2d');
-  x.fillStyle = '#000'; x.fillRect(0, 0, cv.width, cv.height);
-  var sw = cw / 2, sh = ch / 3;
-  for (var i = 0; i < cols * rows; i++) {
-    var pat = str.charCodeAt(i * 3) - 48, fg = str.charCodeAt(i * 3 + 1) - 48, bg = str.charCodeAt(i * 3 + 2) - 48;
-    var cx = i % cols, cy = Math.floor(i / cols);
-    for (var k = 0; k < 6; k++) {
-      var sx = cx * 2 + (k & 1), sy = cy * 3 + (k >> 1);
-      var x0 = Math.round(sx * sw), x1 = Math.round((sx + 1) * sw), y0 = Math.round(sy * sh), y1 = Math.round((sy + 1) * sh);
-      x.fillStyle = PAL[(pat >> k) & 1 ? fg : bg];
-      x.fillRect(x0, y0, x1 - x0, y1 - y0);
+function head(letter, right, title, deck) {
+  return '<header class="head"><div class="kicker"><span>Section ' + letter + '</span><span>' + esc(right || '') + '</span></div><h1>' + esc(title) + '</h1>' + (deck ? '<p class="deck">' + esc(deck) + '</p>' : '') + '</header>';
+}
+function leader(k, v, small) { return '<div class="leader"><span class="k">' + esc(k) + '</span><span class="dot"></span><span class="v' + (small ? ' s' : '') + '">' + esc(v) + '</span></div>'; }
+
+// ---------------------------------------------------------------- printing pictures
+// The console sends a small RGB picture; we print it as a halftone: coloured dots on a 45 degree screen, plus black dots on a
+// second screen in the shadows, the way a cheap two-pass press does it. Dot size follows darkness, so white stays paper.
+function printPic(cv, buf, pitch) {
+  var dv = new DataView(buf), w = dv.getUint16(0, true), h = dv.getUint16(2, true), px = new Uint8Array(buf, 4);
+  var dpr = Math.min(3, window.devicePixelRatio || 1);
+  var cw = cv.clientWidth || 68, ch = cv.clientHeight || 68;
+  cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+  var g = cv.getContext('2d'), W = cv.width, H = cv.height;
+  g.clearRect(0, 0, W, H);
+  var p = pitch * dpr, sc = Math.max(W / w, H / h), ox = (W - w * sc) / 2, oy = (H - h * sc) / 2;
+  function at(x, y) {
+    var sx = Math.max(0, Math.min(w - 1, Math.floor((x - ox) / sc))), sy = Math.max(0, Math.min(h - 1, Math.floor((y - oy) / sc))), i = (sy * w + sx) * 3;
+    return [px[i], px[i + 1], px[i + 2]];
+  }
+  function screen(angle, fn) {
+    var c = Math.cos(angle) * p, s = Math.sin(angle) * p, n = Math.ceil(Math.hypot(W, H) / p) + 2;
+    for (var u = -n; u <= n; u++) for (var v = -n; v <= n; v++) {
+      var x = W / 2 + u * c - v * s, y = H / 2 + u * s + v * c;
+      if (x < -p || y < -p || x > W + p || y > H + p) continue;
+      fn(x, y);
     }
   }
-}
-function pic(str, cols, rows) { return '<canvas class="pic" data-cells="' + esc(str) + '" data-cols="' + cols + '" data-rows="' + rows + '"></canvas>'; }
-function paintPics(root) {
-  Array.prototype.forEach.call((root || document).querySelectorAll('canvas[data-cells]'), function (cv) {
-    if (cv.dataset.done) return;
-    cv.dataset.done = '1';
-    drawCells(cv, cv.dataset.cells, +cv.dataset.cols, +cv.dataset.rows);
+  var rmax = p * 0.74;
+  screen(Math.PI / 4, function (x, y) {
+    var c = at(x, y), lum = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255, d = Math.pow(Math.max(0, 1 - lum), 0.8) * 1.05;
+    var r = rmax * Math.sqrt(Math.min(1, d));
+    if (r < 0.45 * dpr) return;
+    g.fillStyle = 'rgb(' + Math.round(c[0] * 0.78) + ',' + Math.round(c[1] * 0.78) + ',' + Math.round(c[2] * 0.78) + ')';
+    g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill();
+  });
+  screen(Math.PI / 12, function (x, y) {
+    var c = at(x + 0.7 * dpr, y + 0.5 * dpr), lum = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255, d = (0.5 - lum) * 2;
+    if (d <= 0) return;
+    var r = rmax * 0.82 * Math.sqrt(Math.min(1, d));
+    if (r < 0.45 * dpr) return;
+    g.fillStyle = '#1b1a17';
+    g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill();
   });
 }
-// Hand-drawn block letters for the logo: 3 x 5 pixels per letter, each pixel 2 x 2 blocks.
-var LOGO = {
-  H: ['101', '101', '111', '101', '101'], A: ['010', '101', '111', '101', '101'], N: ['101', '111', '111', '111', '101'],
-  D: ['110', '101', '101', '101', '110'], S: ['011', '100', '010', '001', '110'], E: ['111', '100', '110', '100', '111'], T: ['111', '010', '010', '010', '010']
-};
-function logo(word, colours) {
-  var cols = word.length * 4 + 0, rows = 4, cells = '';
-  var sixW = cols * 2, sixH = rows * 3, grid = [];
-  for (var y = 0; y < sixH; y++) { grid.push(new Array(sixW).fill(0)); }
-  for (var i = 0; i < word.length; i++) {
-    var g = LOGO[word[i]];
-    for (var py = 0; py < 5; py++) for (var px = 0; px < 3; px++) if (g[py][px] === '1')
-      for (var dy = 0; dy < 2; dy++) for (var dx = 0; dx < 2; dx++) grid[1 + py * 2 + dy][i * 8 + px * 2 + dx] = colours[i];
-  }
-  for (var cy = 0; cy < rows; cy++) for (var cx = 0; cx < cols; cx++) {
-    var pat = 0, fg = 7;
-    for (var k = 0; k < 6; k++) { var v = grid[cy * 3 + (k >> 1)][cx * 2 + (k & 1)]; if (v) { pat |= 1 << k; fg = v; } }
-    cells += String.fromCharCode(48 + pat, 48 + fg, 48);
-  }
-  return {cells: cells, cols: cols, rows: rows};
+
+// pictures are fetched one or two at a time (the console makes each one on request) and kept for the next time the list is drawn
+var picCache = {}, picQueue = [], picBusy = 0, picObs = null;
+function picKey(cv) { return cv.dataset.game ? 'g:' + cv.dataset.game : 'p:' + cv.dataset.cap; }
+function paintPics(root) {
+  var cvs = Array.prototype.slice.call(root.querySelectorAll('canvas[data-game], canvas[data-cap]'));
+  var need = [];
+  cvs.forEach(function (cv) {
+    var k = picKey(cv);
+    if (picCache[k] && picCache[k] !== 'none') printPic(cv, picCache[k], +cv.dataset.pitch || 3);
+    else if (!picCache[k]) need.push(cv);
+  });
+  if (picObs) picObs.disconnect();
+  if ('IntersectionObserver' in window) {
+    picObs = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) { picObs.unobserve(e.target); queuePic(e.target); } }); }, {rootMargin: '300px'});
+    need.forEach(function (cv) { picObs.observe(cv); });
+  } else need.forEach(queuePic);
+}
+function queuePic(cv) { picQueue.push(cv); picPump(); }
+function picPump() {
+  if (picBusy >= 2 || !picQueue.length) return;
+  var cv = picQueue.shift(), k = picKey(cv);
+  if (!document.body.contains(cv) || picCache[k]) { if (picCache[k] && picCache[k] !== 'none' && document.body.contains(cv)) printPic(cv, picCache[k], +cv.dataset.pitch || 3); return picPump(); }
+  picBusy++;
+  apiBin('/api/pic', cv.dataset.game ? {game: cv.dataset.game} : {p: cv.dataset.cap}).then(function (buf) {
+    picCache[k] = buf;
+    if (document.body.contains(cv)) printPic(cv, buf, +cv.dataset.pitch || 3);
+  }, function () { picCache[k] = 'none'; }).then(function () { picBusy--; picPump(); });
 }
 
 // ---------------------------------------------------------------- talking to the console
-var appVersion = '1.00', KEY = '', offline = false, authFail = '', state = {rev: 0, events: [], transfers: [], phones: 0, launching: ''};
+var appVersion = '1.01', KEY = '', offline = false, authFail = '', state = {rev: 0, events: [], transfers: [], phones: 0, launching: '', games: 0, notes: 0};
 function loadKey() {
   var m = /^#?(\d{6})$/.exec(location.hash || '');
   if (m) { KEY = m[1]; try { localStorage.setItem('hs.k', KEY); } catch (e) {} history.replaceState(null, '', location.pathname); }
@@ -123,231 +119,190 @@ function urlFor(path, params) {
   q.push('k=' + KEY);
   return path + '?' + q.join('&');
 }
+function setOffline(v) { if (offline === v) return; offline = v; sig.hidden = !v; }
 function api(path, params, body) {
   var o = {cache: 'no-store'};
   if (body !== undefined) { o.method = 'POST'; o.body = typeof body === 'string' ? body : JSON.stringify(body); o.headers = {'Content-Type': 'application/json'}; }
   return fetch(urlFor(path, params), o).then(function (r) {
     return r.json().catch(function () { return {ok: false, err: 'bad answer (' + r.status + ')'}; }).then(function (j) {
-      offline = false;
-      if (r.status === 401) { signedOut('wrong code'); throw new Error('wrong code'); }
+      setOffline(false);
+      if (r.status === 401) { signedOut('That code is wrong.'); throw new Error('wrong code'); }
       if (!j.ok) throw new Error(j.err || ('error ' + r.status));
       return j;
     });
-  }, function (e) { offline = true; drawHeader(); throw e; });
+  }, function (e) { setOffline(true); throw e; });
+}
+function apiBin(path, params) {
+  return fetch(urlFor(path, params)).then(function (r) { setOffline(false); if (!r.ok) throw new Error('no picture'); return r.arrayBuffer(); }, function (e) { setOffline(true); throw e; });
 }
 
-// ---------------------------------------------------------------- header, fast keys, paging
-var PAGES = {100: 'HOME', 200: 'GAMES', 300: 'FILES', 310: 'SEND', 320: 'CAPTURES', 330: 'BROWSE', 400: 'NOTES', 500: 'CONSOLE'};
-var page = 100, hdAnim = null, typed = '';
-function drawHeader() {
+// ---------------------------------------------------------------- masthead, tabs, paging
+function drawMast() {
   var d = new Date();
-  var shown = 'P' + page;
-  if (typed) shown = 'P' + (typed + '--').slice(0, 3);
-  else if (hdAnim) shown = 'P' + hdAnim.n;
-  var logoLetters = 'HANDSET', cols = ['r', 'g', 'y', 'c', 'm', 'g', 'w'], h = '<span class="pn f-w">' + esc(pad(shown, 5)) + '</span>';
-  for (var i = 0; i < 7; i++) h += span(cols[i], logoLetters[i]);
-  h += span('w', ' ' + page);
-  var right = offline ? 'NO SIGNAL' : DAYS[d.getDay()] + ' ' + two(d.getDate()) + ' ' + MONTHS[d.getMonth()] + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()) + '/' + two(d.getSeconds());
-  var left = 5 + 7 + 1 + String(page).length;
-  var gap = COLS - left - len(right);
-  h += esc(new Array(Math.max(1, gap) + 1).join(' '));
-  if (offline) h += '<span class="f-r flash">' + esc(right) + '</span>';
-  else h += span('w', right.slice(0, right.length - 8)) + span('y', right.slice(right.length - 8));
-  hd.innerHTML = h;
+  $('date').textContent = DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
 }
-function drawFast() {
-  var items = [['r', 'HOME', 100], ['g', 'GAMES', 200], ['y', 'FILES', 300], ['c', 'NOTES', 400]];
-  var h = '';
-  items.forEach(function (it) {
-    var cur = page === it[2] || (it[2] === 300 && page >= 300 && page < 400) || (it[2] === 100 && page === 500);
-    h += '<a class="f-' + it[0] + (cur ? ' cur' : '') + '" href="#" data-go="' + it[2] + '">' + esc(it[1]) + '</a>';
+function drawTabs() {
+  var cur = SECS[page].tab, rcv = (state.transfers || []).filter(function (t) { return !t.fin && !t.fail; }).length, h = '<div class="in">';
+  TABS.forEach(function (t) {
+    h += '<button class="tab" style="--c:' + t[2] + '" data-go="' + t[0] + '"' + (t[0] === cur ? ' aria-current="page"' : '') + '>' + esc(t[1]) + (t[0] === 300 && rcv ? '<span class="badge">' + rcv + '</span>' : '') + '</button>';
   });
-  fx.innerHTML = h;
-}
-function hunt(from, to) {   // a set looking for its page
-  var steps = 8, i = 0;
-  if (hdAnim && hdAnim.t) clearInterval(hdAnim.t);
-  hdAnim = {n: from, t: setInterval(function () {
-    i++;
-    if (i >= steps) { clearInterval(hdAnim.t); hdAnim = null; } else hdAnim.n = Math.round(from + (to - from) * i / steps);
-    drawHeader();
-  }, 45)};
+  tabs.innerHTML = h + '</div>';
 }
 function go(p) {
   p = +p;
-  if (!PAGES[p] && p !== 100) return;
-  if (!KEY && p !== 100) p = 100;
-  var from = page;
-  page = p; typed = '';
-  if (from !== p) hunt(from, p);
-  drawHeader(); drawFast();
+  if (!SECS[p]) return;
+  if (!KEY) p = 100;
+  page = p;
+  document.body.setAttribute('data-sec', KEY ? SECS[p].sec : 'front');
+  drawTabs(); drawMast();
   window.scrollTo(0, 0);
   render();
+}
+
+// ---------------------------------------------------------------- the big masthead (front page and sign-in)
+function flag() {
+  var d = new Date();
+  return '<div class="flag"><div class="flag-top"><span>No. ' + dayOfYear(d) + '</span><span>' + DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear() + '</span><span>Free</span></div>' +
+         '<div class="flag-title" id="flagt">Handset</div><div class="flag-sub">The PlayStation 4 remote for your phone</div></div>';
+}
+function fitFlag() {   // as wide as the page allows, whatever the phone
+  var el = $('flagt');
+  if (!el) return;
+  el.style.fontSize = '100px';
+  var box = el.parentNode.clientWidth, w = el.scrollWidth || el.getBoundingClientRect().width;
+  if (w > 0) el.style.fontSize = Math.min(230, Math.floor(100 * box / w * 0.995)) + 'px';
 }
 
 // ---------------------------------------------------------------- sign in
 function signedOut(msg) {
   KEY = ''; authFail = msg || '';
   try { localStorage.removeItem('hs.k'); } catch (e) {}
-  page = 100; render(); drawFast(); drawHeader();
+  page = 100; document.body.setAttribute('data-sec', 'front'); render(); drawTabs();
 }
 function signInPage() {
-  var h = row(esc(' HANDSET'), {dbl: true, bg: 'b', fg: 'w'});
-  h += sp();
-  h += text(' Enter the code shown on the TV', {fg: 'y'});
-  h += text(' (page 100 of the Handset app).', {fg: 'y'});
-  h += sp();
-  h += '<input id="code" class="fld big" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="------" style="letter-spacing:.4em">';
-  h += sp();
-  h += button('SIGN IN', 'signin', 'g', 'k');
-  if (authFail) h += sp() + text(' ' + authFail.toUpperCase(), {fg: 'r', cls: 'flash'});
-  h += sp();
-  h += text(' Scanning the picture on the TV', {fg: 'c'});
-  h += text(' signs you in without typing.', {fg: 'c'});
+  var h = flag();
+  h += '<p class="lede" style="margin-bottom:0">Look at the TV. The six figures in the red box are the code, and scanning the picture beside them signs you in without typing.</p>';
+  h += '<label class="code"><input id="code" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" autocorrect="off" aria-label="Code from the TV"><div class="cells" id="cells">';
+  for (var i = 0; i < 6; i++) h += '<span class="cell"></span>';
+  h += '</div></label>';
+  if (authFail) h += '<p class="note err" style="margin:6px 0 0">' + esc(authFail) + '</p>';
+  h += '<button class="btn ink block framed" style="margin-top:16px" data-go="signin">Open the guide</button>';
+  h += '<p class="colophon">Handset ' + esc(appVersion) + '. Phone and console must be on the same network.</p>';
   return h;
 }
-
-// ---------------------------------------------------------------- 100 index
-function indexPage() {
-  var L = logo('HANDSET', [1, 2, 3, 6, 5, 2, 7]);
-  var h = sp();
-  h += '<div style="width:24em;display:flex;justify-content:center">' + pic(L.cells, L.cols, L.rows) + '</div>';
-  h += sp();
-  h += text(' Your phone is the remote', {fg: 'y', dbl: true});
-  h += text(' for the PS4 in front of you.', {fg: 'w'});
-  h += sp();
-  var items = [
-    [200, 'GAMES', 'Start anything that is installed'],
-    [300, 'FILES', 'Send to the PS4, or fetch captures'],
-    [400, 'NOTES', 'Type here, read it on the TV'],
-    [500, 'CONSOLE', 'Space left, phones, new code']
-  ];
-  items.forEach(function (it) {
-    var dots = new Array(Math.max(2, COLS - 2 - it[1].length - 3 - 1)).join('.');
-    h += row(' ' + span('w', it[1] + ' ') + span('c', dots) + span('y', ' ' + it[0]), {dbl: true, go: String(it[0])});
-    h += row(' ' + span('c', it[2]), {go: String(it[0])});
-    h += sp();
+function paintCode() {
+  var inp = $('code'), cells = $('cells');
+  if (!inp || !cells) return;
+  var v = inp.value.replace(/\D/g, '').slice(0, 6), focus = document.activeElement === inp;
+  Array.prototype.forEach.call(cells.children, function (c, i) {
+    c.textContent = v[i] || '';
+    c.className = 'cell' + (v[i] ? ' has' : '') + (focus && i === Math.min(v.length, 5) ? ' on' : '');
   });
-  var ev = state.events && state.events.length ? state.events[state.events.length - 1] : null;
-  if (ev) {
-    h += row(esc(' ' + pad('LATEST', COLS - 1)), {bg: 'b', fg: 'w'});
-    h += row(' ' + span('c', hm(ev.t) + ' ') + span(['k', 'r', 'g', 'y', 'b', 'm', 'c', 'w'][ev.c] || 'w', cut(ev.s, COLS - 8)));
-  }
+}
+
+// ---------------------------------------------------------------- 100 front
+function frontPage() {
+  var h = flag();
+  h += '<p class="lede">Your phone is the remote for the PS4 in front of you: start a game, send it a file, pull off a screenshot, leave a note on the TV.</p>';
+  var rcv = (state.transfers || []).filter(function (t) { return !t.fin && !t.fail; }).length;
+  var items = [
+    [200, 'Games', 'Start anything that is installed', state.games ? plural(state.games, 'title') : ''],
+    [300, 'Files', 'Send to the PS4, or fetch pictures and clips', rcv ? rcv + ' arriving' : ''],
+    [400, 'Notes', 'Type here, read it on the TV, and back', state.notes ? plural(state.notes, 'note') : ''],
+    [500, 'Console', 'Space left, who is connected, a new code', '']
+  ], colour = {200: 'var(--red)', 300: 'var(--blue)', 400: 'var(--green)', 500: 'var(--ink)'};
+  h += '<h2 class="sub" style="color:var(--ink)">In this issue</h2><ul class="toc">';
+  items.forEach(function (it) {
+    h += '<li style="--c:' + colour[it[0]] + '"><button data-go="' + it[0] + '"><i></i><span class="t">' + it[1] + '</span><span class="n">' + esc(it[3]) + '</span><span class="d">' + esc(it[2]) + '</span></button></li>';
+  });
+  h += '</ul><div class="stop"><h3>Stop press</h3>';
+  var ev = (state.events || []).slice(-3).reverse();
+  if (!ev.length) h += '<p class="empty">Nothing yet.</p>';
+  ev.forEach(function (e) { h += '<p><time>' + hm(e.t) + '</time>' + esc(e.s) + '</p>'; });
+  h += '</div><p class="colophon">Keep Handset open on the TV. The PS4 pauses an app the moment you leave it, and the page stops answering.</p>';
   return h;
 }
 
 // ---------------------------------------------------------------- 200 games
 var games = null, gamesErr = '', gFilter = '', gSel = '', gLaunch = null;
 function loadGames() {
-  api('/api/games').then(function (j) {
-    games = j.games; gamesErr = '';
-    if (page === 200) renderGames();
-    if (j.pending > 0) setTimeout(function () { if (page === 200) loadGames(); }, 1500);
-  }, function (e) { gamesErr = e.message; if (page === 200) renderGames(); });
+  api('/api/games').then(function (j) { games = j.games.slice().sort(function (a, b) { return a.name.toLowerCase().localeCompare(b.name.toLowerCase()); }); gamesErr = ''; if (page === 200) renderGames(); },
+                          function (e) { gamesErr = e.message; if (page === 200) renderGames(); });
 }
 function gamesPage() {
-  var h = '<div id="gHead"></div>';
-  h += '<input id="gFind" class="fld" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder=" FIND A GAME" value="' + esc(gFilter) + '">';
-  h += '<div id="gList"></div>';
-  return h;
+  return '<div id="gHead"></div><div class="find"><label for="gFind">Find</label><input id="gFind" type="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="a title or its number" value="' + esc(gFilter) + '"></div><div id="gList"></div>';
 }
 function renderGames() {
-  var head = $('gHead'), list = $('gList');
-  if (!head) return;
-  var shown = (games || []).filter(function (g) { return !gFilter || g.name.toLowerCase().indexOf(gFilter.toLowerCase()) >= 0 || g.id.toLowerCase().indexOf(gFilter.toLowerCase()) >= 0; });
-  head.innerHTML = band('GAMES', games ? shown.length + (gFilter ? ' of ' + games.length : ' on this console') : '');
+  var hd = $('gHead'), list = $('gList');
+  if (!hd) return;
+  var q = gFilter.toLowerCase(), shown = (games || []).filter(function (g) { return !q || g.name.toLowerCase().indexOf(q) >= 0 || g.id.toLowerCase().indexOf(q) >= 0; });
+  hd.innerHTML = head('B', games ? (q ? shown.length + ' of ' + games.length : plural(games.length, 'title')) : '', 'Games', 'Tap one to start it.');
   var h = '';
   if (gLaunch) {
-    h += row(esc(' ' + pad(gLaunch.state === 'sent' ? 'STARTING ' + cut(gLaunch.name.toUpperCase(), 28) : gLaunch.state === 'fail' ? 'COULD NOT START IT' : '', COLS - 1)), {bg: gLaunch.state === 'fail' ? 'r' : 'y', fg: gLaunch.state === 'fail' ? 'w' : 'k', dbl: true});
-    if (gLaunch.state === 'sent') { h += text(' The PS4 closes Handset while the game runs.', {fg: 'c'}); h += text(' Open Handset again from the home screen', {fg: 'c'}); h += text(' to get back here.', {fg: 'c'}); }
-    if (gLaunch.state === 'fail') h += text(' ' + cut(gLaunch.err, COLS - 2), {fg: 'r'});
-    h += sp();
+    if (gLaunch.state === 'sent') h += '<div class="press"><h2>On its way</h2><p>Starting ' + esc(gLaunch.name) + '. The PS4 closes Handset while a game runs. Open Handset again from the home screen to come back here.</p></div>';
+    else h += '<div class="press bad"><h2>Would not start</h2><p>' + esc(gLaunch.name) + ': ' + esc(gLaunch.err) + '</p></div>';
   }
-  if (!games && !gamesErr) h += text(' Looking for games...', {fg: 'c', cls: 'flash'});
-  if (gamesErr) h += text(' ' + cut(gamesErr, COLS - 2), {fg: 'r'});
-  if (games && !shown.length) h += text(games.length ? ' Nothing matches that.' : ' No games found. Is anything installed?', {fg: 'y'});
+  if (!games && !gamesErr) h += '<p class="empty dots">Looking for games</p>';
+  if (gamesErr) h += '<p class="empty err">' + esc(gamesErr) + '</p>';
+  if (games && !shown.length) h += '<p class="empty">' + (games.length ? 'Nothing matches that.' : 'No games found. Is anything installed?') + '</p>';
+  var last = '', letters = games && games.length > 8;
   shown.forEach(function (g) {
+    var L = (g.name.replace(/^[^A-Za-z0-9]+/, '')[0] || '#').toUpperCase();
+    if (!/[A-Z]/.test(L)) L = '#';
+    if (letters && L !== last) { h += '<div class="letter">' + L + '</div>'; last = L; }
     var sel = gSel === g.id;
-    var lines = wrap(g.name, 27).slice(0, 3);
-    var t = '';
-    lines.forEach(function (l, i) { t += row(esc(' ' + l), {fg: 'w'}); });
-    t += row(' ' + span('c', g.id), {});
-    var pict = g.cells ? pic(g.cells, 10, 6) : '<div style="width:6em;height:6em" class="f-c flash">...</div>';
-    h += '<div class="cardrow go' + (sel ? ' sel' : '') + '" data-go="pick:' + esc(g.id) + '">' + pict + '<div class="txt">' + t + '</div></div>';
-    if (sel) {
-      h += row(esc(' ' + pad('START THIS ONE?', COLS - 1)), {bg: 'r', fg: 'w', dbl: true});
-      h += buttons([['YES, START', 'launch:' + g.id, 'g', 'k'], ['NO', 'unpick', 'k', 'c']]);
-    }
-    h += sp();
+    h += '<button class="game' + (sel ? ' sel' : '') + '" data-go="pick:' + esc(g.id) + '"><span class="ic"><canvas data-game="' + esc(g.id) + '" data-pitch="3.1"></canvas></span><span><span class="nm" style="display:block">' + esc(g.name) + '</span><span class="id" style="display:block">' + esc(g.id) + '</span></span><span class="chev"></span></button>';
+    if (sel) h += '<div class="ask"><p>Start <b>' + esc(g.name) + '</b>? The PS4 closes Handset while it runs.</p><div class="btns"><button class="btn" data-go="launch:' + esc(g.id) + '">Start it</button><button class="btn alt" data-go="unpick">Not now</button></div></div>';
   });
   list.innerHTML = h;
   paintPics(list);
 }
 
-// ---------------------------------------------------------------- 300 files menu
+// ---------------------------------------------------------------- 300 files
 function filesPage() {
-  var h = band('FILES', '');
-  h += sp();
-  [[310, 'SEND TO THE PS4', 'Pick files on this phone'], [320, 'CAPTURES', 'Screenshots and clips, onto this phone'], [330, 'BROWSE', 'Other folders and USB drives']].forEach(function (it) {
-    var dots = new Array(Math.max(2, COLS - 2 - it[1].length - 3 - 1)).join('.');
-    h += row(' ' + span('w', it[1] + ' ') + span('c', dots) + span('y', ' ' + it[0]), {dbl: true, go: String(it[0])});
-    h += row(' ' + span('c', it[2]), {go: String(it[0])});
-    h += sp();
+  var rcv = (state.transfers || []).filter(function (t) { return !t.fin && !t.fail; }).length;
+  var h = head('C', rcv ? rcv + ' arriving' : '', 'Files', 'Between this phone and the console.');
+  h += '<ul class="toc" style="margin-top:6px;--c:var(--blue)">';
+  [[310, 'Send', 'Pick files on this phone and post them to the PS4'], [320, 'Pictures', 'Screenshots and clips, onto this phone'], [330, 'Browse', 'Other folders and USB drives']].forEach(function (it) {
+    h += '<li><button data-go="' + it[0] + '"><i></i><span class="t">' + it[1] + '</span><span class="n"></span><span class="d">' + esc(it[2]) + '</span></button></li>';
   });
-  var rcv = state.transfers.filter(function (t) { return !t.fin && !t.fail; });
-  if (rcv.length) h += row(esc(' ' + pad('RECEIVING ' + rcv.length + ' FILE' + (rcv.length > 1 ? 'S' : ''), COLS - 1)), {bg: 'g', fg: 'k', go: '310', cls: 'flash'});
-  return h;
+  return h + '</ul>';
 }
 
 // ---------------------------------------------------------------- 310 send
 var roots = null, destId = 'inbox', uploads = [], upRunning = false, upSeq = 0;
-function destRoot() { var r = (roots || []).filter(function (x) { return x.id === destId; })[0]; return r || (roots || []).filter(function (x) { return x.write; })[0]; }
+function writable() { return (roots || []).filter(function (x) { return x.write; }); }
+function destRoot() { var r = (roots || []).filter(function (x) { return x.id === destId; })[0]; return r || writable()[0]; }
 function loadRoots() {
   api('/api/roots').then(function (j) { roots = j.roots; if (page === 310) renderSend(); if (page === 330) renderBrowse(); if (page === 500) renderConsole(); }, function () {});
 }
-function sendPage() {
-  return '<div id="sHead"></div><div id="sList"></div>';
-}
+function sendPage() { return '<div id="sHead"></div><div id="sBody"></div><div id="sList"></div>'; }
 function renderSend() {
-  var head = $('sHead'), list = $('sList');
-  if (!head) return;
-  var h = band('SEND TO THE PS4', '');
-  h += sp();
-  var r = destRoot();
-  var writable = (roots || []).filter(function (x) { return x.write; });
-  h += row(' ' + span('c', 'SAVE IN'), {});
-  if (r) {
-    h += row(esc(' ' + pad(cut(r.label, COLS - 10), COLS - 9) + ' ' + 'change '), {dbl: true, bg: 'b', fg: 'w', go: 'dest'});
-    h += row(' ' + span('c', pad(cut(r.path, 24), COLS - 2 - len(size(r.free) + ' free'))) + span('w', size(r.free) + ' free'));
-    if (r.free && r.total) h += '<div class="bar free"><i style="width:' + Math.round((1 - r.free / r.total) * 160) / 160 * 100 + '%"></i></div>';
-  } else h += text(' ...', {fg: 'c'});
-  h += sp();
-  h += button('CHOOSE FILES', 'choose', 'g', 'k');
-  h += text(' Keep this page open while they go.', {fg: 'y'});
-  h += sp();
-  head.innerHTML = h;
+  var hd = $('sHead'), body = $('sBody');
+  if (!hd) return;
+  hd.innerHTML = head('C', '', 'Send', 'Pick files on this phone. They arrive on the PS4.');
+  var cur = destRoot(), h = '<div class="coupon"><h3>Deliver to</h3>';
+  if (!roots) h += '<p class="empty dots">Asking the console</p>';
+  writable().forEach(function (r) {
+    h += '<button class="tick" role="checkbox" aria-checked="' + (cur && cur.id === r.id) + '" data-go="dest:' + esc(r.id) + '"><span class="box"></span><span><span class="nm" style="display:block">' + esc(r.label) + '</span><span class="pa" style="display:block">' + esc(r.path) + '</span></span><span class="fr">' + (r.free ? size(r.free) + ' free' : '') + '</span></button>';
+  });
+  h += '</div><button class="btn block framed" data-go="choose">Choose files</button><p class="note" style="margin:10px 0 0">Keep this page open while they go.</p>';
+  body.innerHTML = h;
   renderUploads();
 }
 function renderUploads() {
   var list = $('sList');
   if (!list) return;
-  var h = '';
-  if (!uploads.length) {
-    h += text(' Nothing sent yet.', {fg: 'w'});
-    h += text(' Pick a .pkg and you can install it', {fg: 'c'});
-    h += text(' from here once it has arrived.', {fg: 'c'});
-  }
+  var h = '<h2 class="sub">Sent</h2>';
+  if (!uploads.length) h += '<p class="empty" style="padding-top:6px">Nothing yet. If you send a .pkg you can install it from here once it has arrived.</p>';
   uploads.slice().reverse().forEach(function (u) {
     var frac = u.size ? u.sent / u.size : 1, bad = u.state === 'fail';
-    h += row(' ' + span(bad ? 'r' : 'w', cut(u.name, COLS - 2)));
-    h += '<div class="bar' + (bad ? ' bad' : '') + '"><i style="width:' + Math.round(frac * 80) / 80 * 100 + '%"></i></div>';
-    var left = u.state === 'queued' ? 'waiting' : u.state === 'sending' ? Math.floor(frac * 100) + '%  ' + size(u.sent) + ' of ' + size(u.size) : u.state === 'done' ? 'RECEIVED  ' + size(u.size) : 'FAILED';
-    var right = u.state === 'sending' && u.speed ? size(u.speed) + '/s' : '';
-    h += row(' ' + span(u.state === 'done' ? 'g' : bad ? 'r' : 'c', pad(cut(left, COLS - 2 - len(right)), COLS - 2 - len(right))) + span('c', right));
-    if (bad) h += text(' ' + cut(u.err, COLS - 2), {fg: 'r'});
-    if (bad) h += buttons([['TRY AGAIN', 'retry:' + u.id, 'y', 'k'], ['DROP IT', 'drop:' + u.id, 'r', 'w']]);
-    if (u.state === 'done' && /\.pkg$/i.test(u.name)) h += buttons([['INSTALL ON THE PS4', 'install:' + u.path, 'y', 'k']]);
-    h += sp();
+    h += '<div class="xfer"><div class="nm">' + esc(u.name) + '</div><div class="meter' + (bad ? ' bad' : '') + '"><i style="width:' + Math.round(frac * 1000) / 10 + '%"></i></div>';
+    var left = u.state === 'queued' ? 'Waiting' : u.state === 'sending' ? Math.floor(frac * 100) + '%, ' + size(u.sent) + ' of ' + size(u.size) : u.state === 'done' ? '<b>Received</b>, ' + size(u.size) : '<b style="color:var(--red)">Failed</b>';
+    h += '<div class="st"><span>' + (u.state === 'sending' || u.state === 'queued' ? esc(left) : left) + '</span><span>' + (u.state === 'sending' && u.speed ? esc(size(u.speed)) + '/s' : '') + '</span></div>';
+    if (bad) h += '<p class="note err" style="margin:6px 0 0">' + esc(u.err) + '</p><div class="btns"><button class="btn" data-go="retry:' + u.id + '">Try again</button><button class="btn alt" data-go="drop:' + u.id + '">Drop it</button></div>';
+    if (u.state === 'done' && /\.pkg$/i.test(u.name)) h += '<div class="btns"><button class="btn" style="--sec:var(--green)" data-go="install:' + esc(u.path) + '">Install on the PS4</button></div>';
+    h += '</div>';
   });
   list.innerHTML = h;
 }
@@ -394,7 +349,7 @@ function pump() {
   var next = uploads.filter(function (u) { return u.state === 'queued'; })[0];
   if (!next) return;
   upRunning = true;
-  sendOne(next).then(function () { upRunning = false; renderUploads(); pump(); });
+  sendOne(next).then(function () { upRunning = false; renderUploads(); drawTabs(); pump(); });
 }
 function addFiles(files) {
   var r = destRoot();
@@ -405,48 +360,29 @@ function addFiles(files) {
   renderUploads(); pump();
 }
 
-// ---------------------------------------------------------------- 320 captures
+// ---------------------------------------------------------------- 320 pictures and clips
 var capKind = 'photo', caps = null, capErr = '';
 function loadCaps() {
   caps = null; capErr = '';
   api('/api/captures', {kind: capKind}).then(function (j) { caps = j.items; if (page === 320) renderCaps(); }, function (e) { capErr = e.message; if (page === 320) renderCaps(); });
 }
-function capsPage() { return '<div id="cHead"></div><div id="cList"></div>'; }
-var thumbObserver = null;
+function capsPage() { return '<div id="cBody"></div>'; }
 function renderCaps() {
-  var head = $('cHead'), list = $('cList');
-  if (!head) return;
-  head.innerHTML = band('CAPTURES', caps ? caps.length + ' newest' : '') + buttons([['PICTURES', 'kind:photo', capKind === 'photo' ? 'y' : 'k', capKind === 'photo' ? 'k' : 'y'], ['CLIPS', 'kind:video', capKind === 'video' ? 'y' : 'k', capKind === 'video' ? 'k' : 'y']]) + sp();
-  var h = '';
-  if (!caps && !capErr) h += text(' Looking...', {fg: 'c', cls: 'flash'});
-  if (capErr) h += text(' ' + cut(capErr, 38), {fg: 'r'});
-  if (caps && !caps.length) { h += text(' Nothing here yet.', {fg: 'w'}); h += text(' Take a screenshot with the SHARE button.', {fg: 'c'}); }
-  (caps || []).forEach(function (c, i) {
-    var pict = c.v ? '<div style="width:8.4em;height:5em;background:#1f3cf0;position:relative" class="f-w"><div class="r" style="position:absolute;top:2em">' + esc('   ▶  CLIP') + '</div></div>'
-                   : '<canvas class="pic" data-thumb="' + esc(c.p) + '" data-cols="14" data-rows="5" style="width:8.4em;height:5em;background:#1f3cf0"></canvas>';
-    var t = row(' ' + span('w', cut(c.n.replace(/\.[^.]+$/, ''), 24)));
-    t += row(' ' + span('c', when(c.t)));
-    t += row(' ' + span('c', size(c.s)));
-    t += '<div class="r dbl"><span class="dh">' + '<a class="go b-g f-k" style="display:inline-block;white-space:pre" href="' + esc(urlFor('/api/get', {p: c.p, dl: 1})) + '" download>' + esc(' SAVE ') + '</a>' + esc(' ') + '<a class="go b-c f-k" style="display:inline-block;white-space:pre" href="' + esc(urlFor('/api/get', {p: c.p})) + '" target="_blank">' + esc(' VIEW ') + '</a></span></div>';
-    h += '<div class="cardrow">' + pict + '<div class="txt">' + t + '</div></div>' + sp();
+  var el = $('cBody');
+  if (!el) return;
+  var h = head('C', caps ? caps.length + ' newest' : '', 'Pictures & clips', 'Screenshots and video clips from the console, newest first.');
+  h += '<div class="seg"><button data-go="kind:photo" aria-pressed="' + (capKind === 'photo') + '">Pictures</button><button data-go="kind:video" aria-pressed="' + (capKind === 'video') + '">Clips</button></div>';
+  if (!caps && !capErr) h += '<p class="empty dots">Looking</p>';
+  if (capErr) h += '<p class="empty err">' + esc(capErr) + '</p>';
+  if (caps && !caps.length) h += '<p class="empty">Nothing here yet. Press the SHARE button on the controller to take a screenshot.</p>';
+  h += '<div class="sheet">';
+  (caps || []).forEach(function (c) {
+    h += '<div class="cap"><div class="im' + (c.v ? ' clip' : '') + '">' + (c.v ? '' : '<canvas data-cap="' + esc(c.p) + '" data-pitch="2.6"></canvas>') + '</div>' +
+         '<div class="cn">' + esc(c.n.replace(/\.[^.]+$/, '')) + '</div><div class="cp">' + when(c.t) + ', ' + size(c.s) + '</div>' +
+         '<div class="acts"><a class="link" href="' + esc(urlFor('/api/get', {p: c.p, dl: 1})) + '" download>Save</a><a class="link plain" href="' + esc(urlFor('/api/get', {p: c.p})) + '" target="_blank" rel="noopener">View</a></div></div>';
   });
-  list.innerHTML = h;
-  // thumbnails are made by the console one at a time, so ask for them as they scroll into view
-  var cvs = list.querySelectorAll('canvas[data-thumb]');
-  if ('IntersectionObserver' in window) {
-    if (thumbObserver) thumbObserver.disconnect();
-    thumbObserver = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) { thumbObserver.unobserve(e.target); fetchThumb(e.target); } }); }, {rootMargin: '200px'});
-    Array.prototype.forEach.call(cvs, function (cv) { thumbObserver.observe(cv); });
-  } else Array.prototype.forEach.call(cvs, fetchThumb);
-}
-var thumbQueue = [], thumbBusy = 0;
-function fetchThumb(cv) { thumbQueue.push(cv); thumbPump(); }
-function thumbPump() {
-  if (thumbBusy >= 2 || !thumbQueue.length) return;
-  var cv = thumbQueue.shift();
-  if (!document.body.contains(cv)) return thumbPump();
-  thumbBusy++;
-  api('/api/thumb', {p: cv.dataset.thumb}).then(function (j) { drawCells(cv, j.cells, 14, 5); }, function () {}).then(function () { thumbBusy--; thumbPump(); });
+  el.innerHTML = h + '</div>';
+  paintPics(el);
 }
 
 // ---------------------------------------------------------------- 330 browse
@@ -464,38 +400,28 @@ function renderBrowse() {
   if (!el) return;
   var h = '';
   if (!browsePath) {
-    h += band('BROWSE', 'folders');
-    h += sp();
-    if (!roots) h += text(' ...', {fg: 'c', cls: 'flash'});
+    h += head('C', 'folders', 'Browse', 'The places Handset is allowed to reach.');
+    if (!roots) h += '<p class="empty dots">Asking the console</p>';
     (roots || []).forEach(function (r) {
-      h += row(' ' + span('w', pad(cut(r.label, 24), COLS - 2 - len(r.write ? size(r.free) + ' free' : 'read only'))) + span('c', r.write ? size(r.free) + ' free' : 'read only'), {dbl: true, go: 'dir:' + r.path});
-      h += row(' ' + span('c', r.path), {go: 'dir:' + r.path});
-      h += sp();
+      h += '<button class="ent dir" data-go="dir:' + esc(r.path) + '"><span class="nm">' + esc(r.label) + '</span><span class="me">' + esc(r.path) + ', ' + (r.write ? (r.free ? size(r.free) + ' free' : 'writable') : 'read only') + '</span></button>';
     });
   } else {
-    h += band(cut(browsePath, COLS - 4), '');
-    var up = browsePath.replace(/\/[^\/]+$/, '');
-    var isRoot = (roots || []).some(function (r) { return r.path === browsePath; });
-    h += row(' ' + span('y', '← back'), {dbl: true, go: isRoot ? 'dir:' : 'dir:' + (up || '/')});
-    if (!browseItems && !browseErr) h += text(' ...', {fg: 'c', cls: 'flash'});
-    if (browseErr) h += text(' ' + cut(browseErr, 38), {fg: 'r'});
-    if (browseItems && !browseItems.length) h += text(' Empty.', {fg: 'w'});
+    var up = browsePath.replace(/\/[^\/]+$/, ''), isRoot = (roots || []).some(function (r) { return r.path === browsePath; });
+    h += head('C', browseItems ? plural(browseItems.length, 'item') : '', 'Browse', '');
+    h += '<button class="back" data-go="' + (isRoot ? 'dir:' : 'dir:' + esc(up || '/')) + '">Back</button><div class="crumb" style="margin-top:0;padding-bottom:6px">' + esc(browsePath) + '</div>';
+    if (!browseItems && !browseErr) h += '<p class="empty dots">Reading the folder</p>';
+    if (browseErr) h += '<p class="empty err">' + esc(browseErr) + '</p>';
+    if (browseItems && !browseItems.length) h += '<p class="empty">Empty.</p>';
     (browseItems || []).forEach(function (it) {
       var full = browsePath.replace(/\/$/, '') + '/' + it.n, sel = browseSel === full;
-      if (it.d) {
-        h += row(' ' + span('y', '▶ ' + cut(it.n, COLS - 4)), {go: 'dir:' + full});
-      } else {
-        h += row(' ' + span(/\.pkg$/i.test(it.n) ? 'g' : 'w', cut(it.n, COLS - 2)), {go: 'sel:' + full});
-        h += row(' ' + span('c', size(it.s) + (it.t ? '  ' + when(it.t) : '')), {go: 'sel:' + full});
-        if (sel && browseDel === full) {
-          h += text(' Delete it from the PS4 for good?', {fg: 'y'});
-          h += buttons([['YES, DELETE', 'delyes:' + full, 'r', 'w'], ['NO', 'delno:', 'g', 'k']]);
-        } else if (sel) {
-          var b = [['SAVE', 'save:' + full, 'g', 'k']];
-          if (/\.pkg$/i.test(it.n)) b.push(['INSTALL', 'install:' + full, 'y', 'k']);
-          if (deletable(full)) b.push(['DELETE', 'del:' + full, 'r', 'w']);
-          h += buttons(b);
-        }
+      if (it.d) { h += '<button class="ent dir" data-go="dir:' + esc(full) + '"><span class="nm">' + esc(it.n) + '</span></button>'; return; }
+      h += '<button class="ent' + (sel ? ' sel' : '') + (/\.pkg$/i.test(it.n) ? ' pkg' : '') + '" data-go="sel:' + esc(full) + '"><span class="nm">' + esc(it.n) + '</span><span class="me" style="display:block">' + size(it.s) + (it.t ? ', ' + when(it.t) : '') + '</span></button>';
+      if (sel && browseDel === full) h += '<div class="acts-row"><p class="note" style="margin:0 0 4px">Delete it from the PS4 for good?</p><div class="btns"><button class="btn red" data-go="delyes:' + esc(full) + '">Yes, delete</button><button class="btn alt" data-go="delno">No</button></div></div>';
+      else if (sel) {
+        h += '<div class="acts-row"><div class="btns" style="margin-top:4px"><button class="btn" data-go="save:' + esc(full) + '">Save</button>';
+        if (/\.pkg$/i.test(it.n)) h += '<button class="btn" style="--sec:var(--green)" data-go="install:' + esc(full) + '">Install</button>';
+        if (deletable(full)) h += '<button class="btn alt" data-go="del:' + esc(full) + '">Delete</button>';
+        h += '</div></div>';
       }
     });
   }
@@ -508,27 +434,19 @@ function loadNotes() {
   api('/api/notes').then(function (j) { notes = j.notes; notesErr = ''; if (page === 400) renderNotes(); }, function (e) { notesErr = e.message; if (page === 400) renderNotes(); });
 }
 function notesPage() {
-  var h = band('NOTES', '');
-  h += '<textarea id="draft" class="fld" placeholder=" Type something for the TV..." maxlength="4000">' + esc(draft) + '</textarea>';
-  h += buttons([['SEND TO THE TV', 'note', 'g', 'k'], ['CLEAR', 'clear', 'r', 'w']]);
-  h += '<div id="nMsg"></div><div id="nList"></div>';
-  return h;
+  return head('D', notes ? plural(notes.length, 'note') : '', 'Notes', 'Write one here and it shows on the TV. The ones written on the PS4 turn up here.') +
+         '<textarea id="draft" class="pad" placeholder="Something for the TV..." maxlength="4000">' + esc(draft) + '</textarea>' +
+         '<div class="btns"><button class="btn" data-go="note">Send to the TV</button><button class="btn alt" style="flex:.6" data-go="clear">Clear</button></div><div id="nMsg"></div><div id="nList"></div>';
 }
 function renderNotes() {
   var list = $('nList'), msg = $('nMsg');
   if (!list) return;
-  msg.innerHTML = noteMsg ? text(' ' + cut(noteMsg, 38), {fg: noteMsg.indexOf('Sent') === 0 ? 'g' : 'r'}) : '';
-  var h = sp();
-  if (notesErr) h += text(' ' + cut(notesErr, 38), {fg: 'r'});
-  if (notes && !notes.length) {
-    h += text(' Nothing yet. What you send shows up', {fg: 'c'}); h += text(' on the TV, page 400.', {fg: 'c'}); h += sp();
-    h += text(' To type INTO a game, use the PlayStation', {fg: 'y'}); h += text(' App. Handset can only reach itself.', {fg: 'y'});
-  }
+  msg.innerHTML = noteMsg ? '<p class="note' + (noteMsg.indexOf('Sent') === 0 || noteMsg.indexOf('Copied') === 0 ? '' : ' err') + '" style="margin:10px 0 0">' + esc(noteMsg) + '</p>' : '';
+  var h = '';
+  if (notesErr) h += '<p class="empty err">' + esc(notesErr) + '</p>';
+  if (notes && !notes.length) h += '<p class="empty">Nothing yet. What you send shows up on the TV, and what is written on the PS4 shows up here.</p><p class="note">Handset can not type into a game. The PlayStation app on your phone can.</p>';
   (notes || []).forEach(function (n) {
-    h += row(esc(' ' + pad(n.phone ? 'YOU' : 'FROM THE PS4', COLS - 7)) + '', {fg: n.phone ? 'g' : 'c'}).replace('</div>', '<span class="f-y" style="position:absolute;right:.6em">' + esc(hm(n.t)) + '</span></div>');
-    wrap(n.text, COLS - 2).slice(0, 12).forEach(function (l) { h += text(' ' + l, {fg: 'w'}); });
-    h += '<div class="r dbl"><span class="dh"><a class="go b-y f-k" style="display:inline-block;white-space:pre" data-go="copy:' + n.id + '"> COPY </a>' + esc(' ') + '<a class="go b-r f-w" style="display:inline-block;white-space:pre" data-go="delnote:' + n.id + '"> DELETE </a></span></div>';
-    h += sp();
+    h += '<div class="ad' + (n.phone ? '' : ' tv') + '"><div class="tp"><span>' + (n.phone ? 'From this phone' : 'From the PS4') + '</span><span>' + hm(n.t) + '</span></div><div class="tx">' + esc(n.text) + '</div><div class="ft"><button data-go="copy:' + n.id + '">Copy</button><button data-go="delnote:' + n.id + '">Delete</button></div></div>';
   });
   list.innerHTML = h;
 }
@@ -549,40 +467,33 @@ function consolePage() { return '<div id="kBody"></div>'; }
 function renderConsole() {
   var el = $('kBody');
   if (!el) return;
-  var h = band('CONSOLE', '');
-  h += sp();
-  if (!status) h += text(' ...', {fg: 'c', cls: 'flash'});
+  var h = head('E', status ? status.ip : '', 'Console', 'Facts about the PS4 in front of you.');
+  if (!status) h += '<p class="empty dots">Asking the console</p>';
   else {
-    function kv(k, v, c) { return row(' ' + span('c', pad(k, 12)) + span(c || 'w', cut(v, COLS - 14))); }
-    h += kv('ADDRESS', status.ip + ':' + status.port);
-    h += kv('FIRMWARE', status.fw || 'unknown');
-    h += kv('HANDSET', 'version ' + appVersion);
-    var up = Math.floor(status.up); h += kv('OPEN FOR', up >= 3600 ? Math.floor(up / 3600) + 'h ' + Math.floor(up % 3600 / 60) + 'm' : Math.floor(up / 60) + 'm ' + (up % 60) + 's');
-    if (status.total) {
-      h += sp();
-      h += row(' ' + span('c', pad('SPACE ON /data', COLS - 2 - len(size(status.free) + ' free'))) + span('w', size(status.free) + ' free'));
-      h += '<div class="bar free"><i style="width:' + Math.round((1 - status.free / status.total) * 160) / 160 * 100 + '%"></i></div>';
-    }
-    h += sp();
-    h += row(esc(' ' + pad('PHONES HERE', COLS - 1)), {bg: 'b', fg: 'w'});
-    (status.phones || []).forEach(function (p) { h += row(' ' + span(p.live ? 'g' : 'y', p.live ? '■ ' : '□ ') + span('w', cut(p.name, 16)) + span('c', '  ' + p.ip)); });
+    h += '<div style="margin-top:8px">' + leader('Address', status.ip + ':' + status.port) + leader('Firmware', status.fw || 'unknown') + leader('Handset', 'version ' + appVersion);
+    var up = Math.floor(status.up);
+    h += leader('Open for', up >= 3600 ? Math.floor(up / 3600) + ' h ' + Math.floor(up % 3600 / 60) + ' min' : Math.floor(up / 60) + ' min ' + (up % 60) + ' s') + '</div>';
+    if (status.total) h += '<h2 class="sub" style="color:var(--ink)">Space on /data</h2><div class="meter" style="--sec:var(--ink)"><i style="width:' + Math.round((1 - status.free / status.total) * 1000) / 10 + '%"></i></div><div class="leader"><span class="k">' + size(status.free) + ' free</span><span class="dot"></span><span class="v s">of ' + size(status.total) + '</span></div>';
+    h += '<h2 class="sub" style="color:var(--ink)">Phones here</h2>';
+    (status.phones || []).forEach(function (p) { h += leader((p.live ? '■ ' : '□ ') + p.name, p.ip, true); });
   }
-  h += sp();
-  h += row(esc(' ' + pad('RECENT', COLS - 1)), {bg: 'b', fg: 'w'});
-  (state.events || []).slice().reverse().forEach(function (e) { h += row(' ' + span('c', hm(e.t) + ' ') + span(['k', 'r', 'g', 'y', 'b', 'm', 'c', 'w'][e.c] || 'w', cut(e.s, COLS - 8))); });
-  h += sp();
-  h += buttons([['NEW CODE', 'newkey', 'y', 'k'], ['SIGN OUT', 'signout', 'r', 'w']]);
-  h += text(' NEW CODE locks everyone out but this', {fg: 'c'});
-  h += text(' phone, in case someone else joined.', {fg: 'c'});
+  h += '<h2 class="sub" style="color:var(--ink)">Stop press</h2>';
+  var ev = (state.events || []).slice().reverse();
+  if (!ev.length) h += '<p class="empty" style="padding:4px 0">Nothing yet.</p>';
+  ev.forEach(function (e) { h += '<div class="leader" style="align-items:baseline;padding:6px 0"><span class="small" style="min-width:48px">' + hm(e.t) + '</span><span class="k" style="flex:1">' + esc(e.s) + '</span></div>'; });
+  h += '<h2 class="sub" style="color:var(--ink)">Access</h2><div class="btns"><button class="btn ink" data-go="newkey">New code</button><button class="btn alt" data-go="signout">Sign out</button></div>';
+  h += '<p class="note" style="margin-top:10px">A new code appears on the TV and locks every other phone out, in case someone else joined.</p>';
+  h += '<p class="colophon">Handset ' + esc(appVersion) + '. Set in League Gothic and Newsreader. Teletext on the TV, newsprint in your hand.</p>';
   el.innerHTML = h;
 }
 
 // ---------------------------------------------------------------- router
 function render() {
-  if (!KEY) { pg.innerHTML = signInPage(); return; }
+  pg.className = '';
+  if (!KEY) { pg.innerHTML = signInPage(); fitFlag(); paintCode(); return; }
   switch (page) {
-    case 100: pg.innerHTML = indexPage(); paintPics(pg); break;
-    case 200: pg.innerHTML = gamesPage(); renderGames(); if (!games) loadGames(); else loadGames(); break;
+    case 100: pg.innerHTML = frontPage(); fitFlag(); break;
+    case 200: pg.innerHTML = gamesPage(); renderGames(); loadGames(); break;
     case 300: pg.innerHTML = filesPage(); break;
     case 310: pg.innerHTML = sendPage(); renderSend(); loadRoots(); break;
     case 320: pg.innerHTML = capsPage(); renderCaps(); loadCaps(); break;
@@ -595,8 +506,8 @@ function render() {
 function act(a) {
   var i = a.indexOf(':'), verb = i < 0 ? a : a.slice(0, i), arg = i < 0 ? '' : a.slice(i + 1);
   switch (verb) {
-    case 'signin': { var v = ($('code').value || '').replace(/\D/g, ''); if (v.length !== 6) { authFail = 'six digits please'; render(); return; } KEY = v; authFail = ''; api('/api/hello', {tz: -new Date().getTimezoneOffset()}).then(function () { try { localStorage.setItem('hs.k', KEY); } catch (e) {} go(100); poll(); }, function () { if (KEY) { signedOut(offline ? 'cannot reach the PS4' : 'wrong code'); } }); return; }
-    case 'pick': gSel = gSel === arg ? '' : arg; gLaunch = null; renderGames(); return;
+    case 'signin': { var v = ($('code').value || '').replace(/\D/g, ''); if (v.length !== 6) { authFail = 'The code is six figures.'; render(); return; } KEY = v; authFail = ''; api('/api/hello', {tz: -new Date().getTimezoneOffset()}).then(function (j) { appVersion = j.version || appVersion; try { localStorage.setItem('hs.k', KEY); } catch (e) {} go(100); poll(); }, function () { if (KEY) signedOut(offline ? 'Can not reach the PS4. Same Wi-Fi?' : 'That code is wrong.'); }); return; }
+    case 'pick': gSel = gSel === arg ? '' : arg; gLaunch = null; renderGames(); keepInView('.ask'); return;
     case 'unpick': gSel = ''; renderGames(); return;
     case 'launch': {
       var g = (games || []).filter(function (x) { return x.id === arg; })[0];
@@ -604,100 +515,82 @@ function act(a) {
       api('/api/launch', {}, {id: arg}).then(function () {}, function (e) { gLaunch = {name: g ? g.name : arg, state: 'fail', err: e.message}; renderGames(); });
       return;
     }
-    case 'dest': { var w = (roots || []).filter(function (x) { return x.write; }); if (!w.length) return; var idx = w.map(function (x) { return x.id; }).indexOf(destRoot().id); destId = w[(idx + 1) % w.length].id; renderSend(); return; }
+    case 'dest': destId = arg; renderSend(); return;
     case 'choose': pick.value = ''; pick.click(); return;
     case 'retry': uploads.forEach(function (u) { if (u.id === +arg) { u.state = 'queued'; u.err = ''; } }); renderUploads(); pump(); return;
     case 'drop': uploads = uploads.filter(function (u) { return u.id !== +arg; }); renderUploads(); return;
-    case 'install': api('/api/install', {p: arg}, {}).then(function () { flash('Installing: watch the PS4', 'g'); }, function (e) { flash('Install failed: ' + e.message, 'r'); }); return;
+    case 'install': api('/api/install', {p: arg}, {}).then(function () { flash('Installing. Watch the PS4 for the progress.'); }, function (e) { flash('Install failed: ' + e.message, true); }); return;
     case 'kind': capKind = arg; loadCaps(); renderCaps(); return;
     case 'dir': if (page !== 330) go(330); loadDir(arg); return;
-    case 'sel': browseSel = browseSel === arg ? '' : arg; renderBrowse(); return;
+    case 'sel': browseSel = browseSel === arg ? '' : arg; browseDel = ''; renderBrowse(); keepInView('.acts-row'); return;
     case 'save': location.href = urlFor('/api/get', {p: arg, dl: 1}); return;
-    case 'del': browseDel = arg; renderBrowse(); return;
+    case 'del': browseDel = arg; renderBrowse(); keepInView('.acts-row'); return;
     case 'delno': browseDel = ''; renderBrowse(); return;
-    case 'delyes': browseDel = ''; api('/api/delete', {p: arg}, {}).then(function () { flash('Deleted.', 'g'); loadDir(browsePath); }, function (e) { flash(e.message, 'r'); renderBrowse(); }); return;
-    case 'note': { var ta = $('draft'); var t = (ta.value || '').trim(); if (!t) { noteMsg = 'Type something first'; renderNotes(); return; } api('/api/note', {}, {text: t}).then(function () { draft = ''; ta.value = ''; noteMsg = 'Sent. It is on the TV now.'; loadNotes(); }, function (e) { noteMsg = e.message; renderNotes(); }); return; }
+    case 'delyes': browseDel = ''; api('/api/delete', {p: arg}, {}).then(function () { flash('Deleted.'); loadDir(browsePath); }, function (e) { flash(e.message, true); renderBrowse(); }); return;
+    case 'note': { var ta = $('draft'), t = (ta.value || '').trim(); if (!t) { noteMsg = 'Write something first.'; renderNotes(); return; } api('/api/note', {}, {text: t}).then(function () { draft = ''; ta.value = ''; noteMsg = 'Sent. It is on the TV now.'; loadNotes(); }, function (e) { noteMsg = e.message; renderNotes(); }); return; }
     case 'clear': draft = ''; var d2 = $('draft'); if (d2) d2.value = ''; noteMsg = ''; renderNotes(); return;
-    case 'copy': { var n = (notes || []).filter(function (x) { return x.id === +arg; })[0]; if (n) { noteMsg = copyText(n.text) ? 'Sent to your clipboard' : 'Press and hold the text to copy it'; renderNotes(); } return; }
+    case 'copy': { var n = (notes || []).filter(function (x) { return x.id === +arg; })[0]; if (n) { noteMsg = copyText(n.text) ? 'Copied to your clipboard.' : 'Press and hold the text to copy it.'; renderNotes(); } return; }
     case 'delnote': api('/api/note/delete', {id: arg}, {}).then(loadNotes, function () {}); return;
-    case 'newkey': api('/api/newkey', {}, {}).then(function (j) { KEY = j.key; try { localStorage.setItem('hs.k', KEY); } catch (e) {} flash('New code is on the TV. Other phones are out.', 'g'); loadStatus(); }, function (e) { flash(e.message, 'r'); }); return;
+    case 'newkey': api('/api/newkey', {}, {}).then(function (j) { KEY = j.key; try { localStorage.setItem('hs.k', KEY); } catch (e) {} flash('The new code is on the TV. Other phones are out.'); loadStatus(); }, function (e) { flash(e.message, true); }); return;
     case 'signout': signedOut(''); return;
   }
-  if (/^\d+$/.test(a)) {
-    if (a === '310' || a === '320' || a === '330') { if (a === '330') browsePath = ''; }
-    go(a);
-  }
+  if (/^\d+$/.test(a)) { if (a === '330') browsePath = ''; go(a); }
 }
-var flashTimer = null;
-function flash(msg, c) {
-  var el = $('toast');
-  if (!el) { el = document.createElement('div'); el.id = 'toast'; el.className = 'r'; el.style.cssText = 'position:fixed;left:0;right:0;bottom:calc(2em + env(safe-area-inset-bottom));width:24em;max-width:100vw;margin:0 auto;z-index:9;height:auto;white-space:pre-wrap'; document.body.appendChild(el); }
-  var lines = wrap(msg, COLS - 2);
-  el.innerHTML = lines.map(function (l) { return '<div class="r b-' + (c === 'r' ? 'r' : 'g') + ' f-' + (c === 'r' ? 'w' : 'k') + '">' + esc(' ' + pad(l, COLS - 1)) + '</div>'; }).join('');
-  el.style.display = 'block';
-  clearTimeout(flashTimer);
-  flashTimer = setTimeout(function () { el.style.display = 'none'; }, 3500);
+function keepInView(sel) { var el = document.querySelector(sel); if (el && el.scrollIntoView) el.scrollIntoView({block: 'nearest', behavior: 'smooth'}); }
+var slipTimer = null;
+function flash(msg, bad) {
+  slip.textContent = msg; slip.className = bad ? 'bad' : ''; slip.hidden = false;
+  clearTimeout(slipTimer);
+  slipTimer = setTimeout(function () { slip.hidden = true; }, 3800);
 }
 
 document.addEventListener('click', function (e) {
   var t = e.target.closest ? e.target.closest('[data-go]') : null;
-  if (t) {
-    if (t.tagName === 'A' && t.getAttribute('href') === '#') e.preventDefault();
-    act(t.getAttribute('data-go'));
-  }
-  if (e.target.closest && e.target.closest('#hd .pn')) { pnum.value = ''; pnum.focus(); }
+  if (t) act(t.getAttribute('data-go'));
 });
 pick.addEventListener('change', function () { if (pick.files && pick.files.length) addFiles(pick.files); });
 pg.addEventListener('input', function (e) {
   if (e.target.id === 'gFind') { gFilter = e.target.value; renderGames(); }
   if (e.target.id === 'draft') draft = e.target.value;
+  if (e.target.id === 'code') { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6); paintCode(); if (e.target.value.length === 6) act('signin'); }
 });
+pg.addEventListener('focusin', function (e) { if (e.target.id === 'code') paintCode(); });
+pg.addEventListener('focusout', function (e) { if (e.target.id === 'code') paintCode(); });
 pg.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.id === 'code') act('signin'); });
-// typing a page number, like a remote's number keys
-pnum.addEventListener('input', function () {
-  typed = pnum.value.replace(/\D/g, '').slice(0, 3);
-  drawHeader();
-  if (typed.length === 3) {
-    var n = +typed; typed = ''; pnum.value = ''; pnum.blur();
-    if (PAGES[n]) go(n); else { drawHeader(); flash('No page ' + n + '. Try 100.', 'r'); }
-  }
-});
-pnum.addEventListener('blur', function () { typed = ''; drawHeader(); });
+window.addEventListener('resize', fitFlag);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitFlag);
 
 // ---------------------------------------------------------------- polling
-var polling = false;
 function poll() {
   if (!KEY || document.hidden) return;
   api('/api/state').then(function (s) {
     var changed = s.rev !== state.rev;
-    var wasPhones = state.phones;
     s.version = appVersion; state = s;
-    drawHeader();
+    drawTabs();
     if (changed) {
-      if (page === 100) { var el = pg; render(); }
+      if (page === 100) pg.innerHTML = frontPage(), fitFlag();
       if (page === 300) render();
       if (page === 400) loadNotes();
       if (page === 500) renderConsole();
-      if (page === 200 && s.pending > 0) loadGames();
     }
     if (page === 310) renderUploads();
-    if (gLaunch && gLaunch.state === 'sent' && !s.launching && page === 200 && false) { gLaunch = null; renderGames(); }
   }, function () {});
 }
 setInterval(poll, 1500);
-setInterval(function () { if (!document.hidden) drawHeader(); }, 1000);
-document.addEventListener('visibilitychange', function () { if (!document.hidden) { poll(); drawHeader(); } });
+setInterval(function () { if (!document.hidden) drawMast(); }, 30000);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) { poll(); drawMast(); } });
 
 // ---------------------------------------------------------------- go
-window.addEventListener('hashchange', function () {   // a QR scan or pasted link while the page is already open
+window.addEventListener('hashchange', function () {   // a QR scan or a pasted link while the page is already open
   if (!/^#?\d{6}$/.test(location.hash || '')) return;
   loadKey(); authFail = '';
-  api('/api/hello', {tz: -new Date().getTimezoneOffset()}).then(function () { go(100); poll(); }, function () { signedOut('wrong code'); });
+  api('/api/hello', {tz: -new Date().getTimezoneOffset()}).then(function () { go(100); poll(); }, function () { signedOut('That code is wrong.'); });
 });
 loadKey();
-drawHeader(); drawFast();
+drawMast(); drawTabs();
+if (KEY) document.body.setAttribute('data-sec', 'front');
 if (KEY) {
-  api('/api/hello', {tz: -new Date().getTimezoneOffset()}).then(function (j) { appVersion = j.version; state.version = j.version; render(); poll(); }, function () { render(); });
+  api('/api/hello', {tz: -new Date().getTimezoneOffset()}).then(function (j) { appVersion = j.version || appVersion; state.version = appVersion; render(); poll(); }, function () { render(); });
 }
 render();
 })();

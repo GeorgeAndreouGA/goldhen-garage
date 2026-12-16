@@ -2,12 +2,21 @@
 
 A homebrew app for a jailbroken PS4 (GoldHEN) that turns your **phone into a remote**. Open Handset on the console, scan the QR code on the TV, and your phone gets a page where you can start an installed game, send files to the PS4 (or pull screenshots and clips off it), install a PKG you just sent, and pass notes to the TV.
 
-Both screens look like **teletext**, the 1970s broadcast text service: a 40-column grid of chunky characters on black, eight pure colours, double-height headlines, picture blocks made of little 2x3 mosaic cells, page numbers (100 is the front page, 200 is games, 300 files, 400 notes), a coloured Fastext bar along the bottom and a clock in the corner. The game icons on the TV are redrawn in eight colours with the same two-colours-per-cell limit the real chip had. The font is Bedstead, a free copy of that chip's character set.
+The two screens look different on purpose.
+
+- **The TV is teletext**, the 1970s broadcast text service: a grid of chunky characters on black, eight pure colours, double-height headlines, picture blocks made of little 2x3 mosaic cells, page numbers (100 is the front page, 200 games, 300 files, 400 notes), a coloured Fastext bar and a clock in the corner. Game icons are redrawn in eight colours with the same two-colours-per-cell limit the real chip had. The font is Bedstead, a free copy of that chip's character set.
+- **The phone is the paper programme guide** that used to sit next to that TV: newsprint, double rules, one ink per section the way listings magazines colour their channels (games red, files blue, notes green), League Gothic headlines, Newsreader text, a contents list on the front page, a drop cap, dotted leaders, tick-boxes and a ruled notepad. Game icons and screenshots are printed as halftone dots. Text and buttons are sized for a thumb.
 
 **Tested on a PS4: not yet.** It builds, links and packages with the OpenOrbis toolchain, and the TV and phone sides were driven end to end in a desktop test build (uploads checked byte for byte, a phone dropping off mid-download survived, wrong codes locked out). Nobody has run it on a console. The parts that talk to the system (starting a title, the package installer, the on-screen keyboard, the pad) follow how other homebrew does them but have not been tried on real hardware. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
 
-![TV front page](screenshots/tv-home.jpg)
+![The TV in teletext, the phone as a printed guide](screenshots/together.jpg)
 *(Desktop test build with a made-up game list, not a console capture.)*
+
+![TV front page](screenshots/tv-home.jpg)
+
+## What changed in 1.01
+
+The phone page was redrawn from scratch. In 1.00 it was teletext too, which was hard going on a phone (small text on black, a 40-column grid); 1.01 keeps every feature and makes it a light, printed page with phone-sized text and buttons, tabs along the bottom, and real game icons and screenshots instead of mosaic blocks. The TV side is unchanged.
 
 ## Install
 
@@ -20,38 +29,39 @@ It only uses standard system libraries, so it should run on any firmware GoldHEN
 ## Using it
 
 1. Start Handset. The TV shows a QR code, the address (for example `192.168.1.24:7410`) and a 6-digit code.
-2. On your phone, on the same Wi-Fi, scan the QR code, or open the address and type the code. The code in the QR lets the page sign itself in; it is never sent anywhere but your console.
-3. Pick **GAMES**, **FILES** or **NOTES** on the phone. The TV follows along: new files show a progress bar, notes appear on page 400.
+2. On your phone, on the same Wi-Fi, scan the QR code, or open the address and type the code into the six boxes. The code in the QR lets the page sign itself in; it is never sent anywhere but your console.
+3. Pick **Games**, **Files** or **Notes** from the tabs along the bottom of the phone page. The TV follows along: new files show a progress bar, notes appear on page 400.
 
 On the TV: **L1/R1** change page, **D-pad** moves, **X** picks, **O** goes home or backs out, **square** writes a note, **triangle** deletes. Press the PS button to leave.
 
-### Games (page 200)
+### Games
 
-Lists every installed game and homebrew app (not system apps, and not Handset itself) with its icon. Tap one on the phone, then **YES, START**, or move to it on the TV and press X. The TV asks "START IT?" first so a stray tap does nothing.
+Lists every installed game and homebrew app (not system apps, and not Handset itself) with its icon. The list is sorted A to Z with a find box. Tap one on the phone, then **Start it**, or move to it on the TV and press X. The TV asks "START IT?" first so a stray tap does nothing.
 
 ![phone games](screenshots/phone-games.jpg)
 ![TV games](screenshots/tv-games.jpg)
 
-### Files (page 300)
+### Files
 
-- **Send to the PS4 (310):** choose files on the phone. They go up in 2 MB pieces, so a flaky connection resumes instead of starting again, and several files can be queued. Pick where they land: the Handset inbox (`/data/handset/inbox`), the Package Installer folder (`/data/pkg`), a USB drive, or `/data`. A `.pkg` that arrives gets an **INSTALL** button on the phone and an X on the TV.
-- **Captures (320):** your screenshots and video clips, newest first, with little mosaic previews. **SAVE** downloads one to the phone, **VIEW** opens it.
-- **Browse (330):** walk the folders Handset is allowed to reach, download, delete (with a "for good?" question first) and install.
+- **Send:** choose files on the phone. They go up in 2 MB pieces, so a flaky connection resumes instead of starting again, and several files can be queued. Pick where they land: the Handset inbox (`/data/handset/inbox`), the Package Installer folder (`/data/pkg`), a USB drive, or `/data`. A `.pkg` that arrives gets an **Install** button on the phone and an X on the TV.
+- **Pictures & clips:** your screenshots and video clips, newest first, as a contact sheet of halftone prints. **Save** downloads one to the phone, **View** opens it.
+- **Browse:** walk the folders Handset is allowed to reach, download, delete (with a "for good?" question first) and install.
 
 ![phone send](screenshots/phone-send.jpg)
-![phone captures](screenshots/phone-captures.jpg)
+![phone pictures](screenshots/phone-pictures.jpg)
+![phone browse](screenshots/phone-browse.jpg)
 ![TV files](screenshots/tv-files.jpg)
 
-### Notes (page 400)
+### Notes
 
-Type on the phone, press **SEND TO THE TV**, and it shows in big letters on the TV. It is also a quick way to get a long string such as a password onto the screen. Press square on the TV and the system keyboard opens, so you can write a note from the controller and read it on your phone (with a **COPY** button).
+Type on the phone, press **Send to the TV**, and it shows in big letters on the TV. It is also a quick way to get a long string such as a password onto the screen. Press square on the TV and the system keyboard opens, so you can write a note from the controller and read it on your phone (with a **Copy** button).
 
 ![phone notes](screenshots/phone-notes.jpg)
 ![TV notes](screenshots/tv-notes.jpg)
 
-### Console (page 500)
+### Console
 
-The console's address, firmware, free space, which phones are connected, a log of what happened, **NEW CODE** (locks out every phone but this one) and **SIGN OUT**.
+The console's address, firmware, free space, which phones are connected, a log of what happened, **New code** (locks out every phone but this one) and **Sign out**.
 
 ![phone console](screenshots/phone-console.jpg)
 
@@ -67,7 +77,7 @@ Please read this before you install it.
 
 ## Security
 
-The page and the API are plain HTTP on your local network, protected by the 6-digit code on the TV. A new code is made every time Handset starts. Every request needs it. Eight wrong tries lock that address out for a minute, and **NEW CODE** (page 500) replaces it at any time. Someone who can watch your Wi-Fi traffic could read the code, so use Handset on a network you trust, and close it when you are done.
+The page and the API are plain HTTP on your local network, protected by the 6-digit code on the TV. A new code is made every time Handset starts. Every request needs it. Eight wrong tries lock that address out for a minute, and **New code** (Console tab) replaces it at any time. Someone who can watch your Wi-Fi traffic could read the code, so use Handset on a network you trust, and close it when you are done.
 
 Someone who has the code can read and write these places, and only these: the Handset inbox, `/data/pkg`, USB drives 0 to 7, `/data`, and (read only) your screenshots and clips. Paths with `..` are refused. Deleting is only allowed inside the inbox and `/data/pkg`. It can start any installed game and install any PKG sent to it, so treat the code as a key.
 
@@ -79,7 +89,7 @@ Someone who has the code can read and write these places, and only these: the Ha
 | `/data/handset/notes.json` | Notes (both directions) |
 | `/data/handset/handset.log` | Log. Attach it to a bug report |
 
-When the console stops answering, the phone page's header turns red and flashes NO SIGNAL until it is back.
+When the console stops answering, a black strip across the top of the phone page says **No signal** until it is back.
 
 ## Build
 
@@ -92,7 +102,7 @@ make              # writes IV0000-HNDS00001_00-HANDSETPS4000000.pkg
 make host         # desktop test build: bin/handset-host
 ```
 
-Nothing else needs building: the only libraries are the toolchain's own, and the web page is plain files in `assets/misc/` that the app serves from memory. (They sit in `assets/misc` only because the PKG tool of the toolchain accepts that folder name.)
+Nothing else needs building: the only libraries are the toolchain's own, and the phone page is plain files in `assets/misc/` (HTML, CSS, one script, two fonts and a paper-grain tile) that the app serves from memory. They sit in `assets/misc` only because the toolchain's PKG tool accepts that folder name.
 
 The desktop build serves on `127.0.0.1:7410`, prints the address with the code, and draws the TV into memory so it can be scripted:
 
@@ -104,13 +114,15 @@ HANDSET_SCRIPT="W60 @home 2 W20 D R @games Q" bin/handset-host
 
 `HANDSET_SCRIPT` takes `U D L R X O S T` (buttons), `1 2` (L1, R1), `W<n>` (wait n frames), `@name` (save `name.ppm`) and `Q` (quit). `HANDSET_ROOT` is a stand-in for the console's file system, `HANDSET_ASSETS` points at the web files, `HANDSET_FAKE_TEXT` answers the keyboard prompt.
 
-Source map: `src/server.cpp` the HTTP server and API, `src/app.cpp` shared state (games, notes, transfers), `src/tv.cpp` the TV pages, `src/tele.cpp` the teletext screen (cells, mosaics, QR, rendering), `src/platform.cpp` the console calls (launching, installing, keyboard) and their desktop stand-ins, `assets/misc/app.js` the phone page. `tools/gen_font.py` rebuilds `src/font_data.h` from Bedstead's 20-pixel BDF; `tools/gen_icon.py` draws the icon.
+Source map: `src/server.cpp` the HTTP server and API, `src/app.cpp` shared state (games, notes, transfers), `src/tv.cpp` the TV pages, `src/tele.cpp` the teletext screen (cells, mosaics, QR, rendering), `src/platform.cpp` the console calls (launching, installing, keyboard) and their desktop stand-ins, `assets/misc/` the phone page. Tools in `tools/`: `gen_font.py` rebuilds the TV font `src/font_data.h` from Bedstead's 20-pixel BDF, `gen_icon.py` draws the PS4 icon, `gen_webicon.py` the phone's home-screen icon, `gen_paper.py` the paper grain, `subset_fonts.py` cuts League Gothic and Newsreader down to the woff2 files in `assets/misc`.
 
 ## Licences and credits
 
 Handset's own code has no licence file yet, like Pad Tester, Ambient Frame and Uplink. It bundles:
 
-- [Bedstead](https://bjh21.me.uk/bedstead/) 3.261 by Ben Harris (CC0): the teletext typeface on the TV, and a subset of it as `bedstead.woff2` on the phone. Licence text in `source/assets/BEDSTEAD-LICENSE.txt`
+- [Bedstead](https://bjh21.me.uk/bedstead/) 3.261 by Ben Harris (CC0): the teletext typeface on the TV
+- [League Gothic](https://github.com/theleagueof/league-gothic) (The League of Moveable Type) and [Newsreader](https://github.com/productiontype/Newsreader) (Production Type), SIL Open Font License: the phone page's headlines and text, cut down to Latin
+- Licence texts for all three are in `source/assets/licences/`
 - [cJSON](https://github.com/DaveGamble/cJSON) (MIT)
 - [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) by Project Nayuki (MIT)
 - [stb_image](https://github.com/nothings/stb) (public domain), to read game icons

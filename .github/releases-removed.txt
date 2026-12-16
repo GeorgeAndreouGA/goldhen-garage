@@ -22,3 +22,4 @@ emberly-v2.4.4
 emberly-v2.4.4-r2
 uplink-v1.00
 uplink-v1.01
+handset-v1.00

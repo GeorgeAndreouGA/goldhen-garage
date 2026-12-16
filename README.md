@@ -11,7 +11,7 @@ Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/
 | [**Pad Tester**](pad-tester/) | Everything your controller reports, live: drift, triggers, touchpad, motion | 1.00 | Not yet | [PKG, 6.8 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/pad-tester/IV0000-PADT00001_00-PADTESTER0000000.pkg) |
 | [**Ambient Frame**](ambient-frame/) | Clock, photo frame and ambient music for when the PS4 sits idle | 1.02 | Not yet | [PKG, 6.3 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/ambient-frame/AmbientFrame_v1.02.pkg) |
 | [**Uplink**](uplink/) | Send screenshots, clips, saves and files to Google Drive, Dropbox, OneDrive or MEGA, and bring files back | 1.02 | Not yet | [PKG, 9.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/uplink/IV0000-UPLK00001_00-UPLINKPS40000000.pkg) |
-| [**Handset**](handset/) | Use your phone as a remote: start games, send files and PKGs to the PS4, pass notes to the TV | 1.00 | Not yet | [PKG, 6.6 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/handset/IV0000-HNDS00001_00-HANDSETPS4000000.pkg) |
+| [**Handset**](handset/) | Use your phone as a remote: start games, send files and PKGs to the PS4, pass notes to the TV | 1.01 | Not yet | [PKG, 6.6 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/handset/IV0000-HNDS00001_00-HANDSETPS4000000.pkg) |
 | [**Tally**](tally/) | Hours per game, a calendar of the days you played, streaks, and a year-end recap you can save as pictures | 1.00 | Not yet | [PKG, 6.8 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/tally/IV0000-TALY00001_00-TALLYPS400000000.pkg) |
 | [**Longwave**](longwave/) | Internet radio: thousands of live stations by country and genre, presets and a sleep timer, in a 1950s valve-radio look | 1.00 | Not yet | [PKG, 8.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/longwave/IV0000-LWAV00001_00-LONGWAVEPS400000.pkg) |
 
@@ -73,13 +73,13 @@ MEGA works as soon as you install it. Google Drive, Dropbox and OneDrive need a 
 
 ## Handset
 
-Your phone as a remote for the PS4. Scan the QR code on the TV and your phone gets a page to **start an installed game**, **send files to the console** (or pull screenshots and clips off it), **install a PKG** you just sent, and **pass notes** to the TV. Both screens are drawn as teletext, the 1970s broadcast text service: chunky characters on black, mosaic picture blocks, page numbers and a coloured Fastext bar.
+Your phone as a remote for the PS4. Scan the QR code on the TV and your phone gets a page to **start an installed game**, **send files to the console** (or pull screenshots and clips off it), **install a PKG** you just sent, and **pass notes** to the TV. The TV is drawn as teletext, the 1970s broadcast text service (chunky characters on black, mosaic picture blocks, page numbers, a coloured Fastext bar). The phone page is the printed programme guide that went with it: newsprint, double rules, an ink colour per section, and game icons and screenshots printed as halftone dots.
 
 It does less than the name might suggest, and the README says so plainly: it can't type into other apps or games (the PS4 gives homebrew no way to), and it only works while it is the app on screen, because the PS4 suspends an app that loses focus. Starting a game from the phone closes Handset.
 
-<img src="handset/screenshots/tv-home.jpg" alt="Handset on the TV: HANDSET in mosaic letters, a QR code and a 6-digit code" width="720">
+<img src="handset/screenshots/together.jpg" alt="Handset: the TV in teletext on the left, the phone page as a printed guide on the right" width="720">
 
-<img src="handset/screenshots/phone-games.jpg" alt="Handset on a phone: the game list in teletext style" width="260">
+<img src="handset/screenshots/phone-front.jpg" alt="Handset on a phone: the front page with a contents list" width="260"> <img src="handset/screenshots/phone-send.jpg" alt="Handset on a phone: choosing where files should go" width="260">
 
 ## Tally
 
