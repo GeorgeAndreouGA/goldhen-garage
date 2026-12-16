@@ -4,7 +4,7 @@
 # No third-party libraries to build first: the app has no TLS and no audio.
 
 TITLE       := Handset
-VERSION     := 1.01
+VERSION     := 1.02
 TITLE_ID    := HNDS00001
 CONTENT_ID  := IV0000-HNDS00001_00-HANDSETPS4000000
 
@@ -32,7 +32,7 @@ LIBS        := -lc -lkernel -lc++ -lSceUserService -lSceVideoOut -lSceAudioOut -
 LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib
 
 PKGTOOL     := $(TOOLCHAIN)/bin/linux/PkgTool.Core
-ASSETS      := $(wildcard assets/misc/*)
+ASSETS      := $(wildcard assets/misc/*) $(wildcard assets/fonts/*.ttf)
 LIBMODULES  := $(wildcard sce_module/*)
 
 all: $(CONTENT_ID).pkg

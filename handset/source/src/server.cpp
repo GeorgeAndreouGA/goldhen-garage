@@ -296,9 +296,6 @@ static void h_state(Req& r)
     int phones = 0;
     for (auto& c : g.clients) if (!c.gone && t - c.last_seen < 8) phones++;
     cJSON_AddNumberToObject(j, "phones", phones);
-    int pending = 0;
-    for (auto& x : g.games) if (!x.cells_ready) pending++;
-    cJSON_AddNumberToObject(j, "pending", pending);
     cJSON_AddNumberToObject(j, "games", (double)g.games.size());
     cJSON_AddNumberToObject(j, "notes", (double)g.notes.size());
     cJSON* ev = cJSON_AddArrayToObject(j, "events");
@@ -333,7 +330,7 @@ static void h_state(Req& r)
 static void h_games(Req& r)
 {
     games_scan(r.q.count("rescan") > 0);
-    games_load_cells_async();   // the TV's mosaic icons
+    games_load_icons_async();   // the TV's halftone icons
     cJSON* j = ok_json();
     cJSON* arr = cJSON_AddArrayToObject(j, "games");
     {
@@ -640,8 +637,8 @@ static void h_note_add(Req& r)
     if (text.size() > 4000) text.resize(4000);
     std::string who = who_is(r);
     int id = note_add(true, who, text);
-    ev_add("Note from " + who + ": " + tele_ellipsis(text, 30), M);
-    platform_notify("Handset note: " + tele_ellipsis(text, 60));
+    ev_add("Note from " + who + ": " + ellipsize(text, 30), M);
+    platform_notify("Handset note: " + ellipsize(text, 60));
     cJSON* j = ok_json();
     cJSON_AddNumberToObject(j, "id", id);
     respond_json(r, 200, j);

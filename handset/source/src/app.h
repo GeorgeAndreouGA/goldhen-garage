@@ -2,7 +2,7 @@
 #pragma once
 
 #include "common.h"
-#include "tele.h"
+#include "print.h"
 #include <pthread.h>
 #include <deque>
 
@@ -14,8 +14,8 @@ struct Lock {
 
 struct Game {
     std::string id, name, cat, dir;      // dir = the appmeta folder (param.sfo, icon0.png)
-    bool cells_ready = false;
-    std::vector<SixCell> cells;          // the icon as 10 x 6 mosaic cells
+    bool icon_ready = false;
+    std::shared_ptr<const std::string> icon;   // the icon as game_icon_rgb() makes it (null if there is none)
 };
 
 struct Note {
@@ -89,8 +89,8 @@ void touch_rev();
 // ---- titles
 void games_scan(bool force = false);
 bool game_find(const std::string& id, Game& out);
-// Loads icons and turns them into mosaics in the background.
-void games_load_cells_async();
+// Loads the icons (shrunk, for the TV to print as halftone) in the background.
+void games_load_icons_async();
 bool app_launch(const std::string& id, const std::string& who, std::string& err);
 
 // ---- notes

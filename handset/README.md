@@ -2,21 +2,18 @@
 
 A homebrew app for a jailbroken PS4 (GoldHEN) that turns your **phone into a remote**. Open Handset on the console, scan the QR code on the TV, and your phone gets a page where you can start an installed game, send files to the PS4 (or pull screenshots and clips off it), install a PKG you just sent, and pass notes to the TV.
 
-The two screens look different on purpose.
-
-- **The TV is teletext**, the 1970s broadcast text service: a grid of chunky characters on black, eight pure colours, double-height headlines, picture blocks made of little 2x3 mosaic cells, page numbers (100 is the front page, 200 games, 300 files, 400 notes), a coloured Fastext bar and a clock in the corner. Game icons are redrawn in eight colours with the same two-colours-per-cell limit the real chip had. The font is Bedstead, a free copy of that chip's character set.
-- **The phone is the paper programme guide** that used to sit next to that TV: newsprint, double rules, one ink per section the way listings magazines colour their channels (games red, files blue, notes green), League Gothic headlines, Newsreader text, a contents list on the front page, a drop cap, dotted leaders, tick-boxes and a ruled notepad. Game icons and screenshots are printed as halftone dots. Text and buttons are sized for a thumb.
+Both screens are drawn as one **printed programme guide**, the kind that used to come with the TV listings: newsprint with a bit of grain, double rules, League Gothic headlines, Newsreader text, one ink per section the way listings magazines colour their channels (games red, files blue, notes green), a yellow highlighter for what you have chosen, dotted leaders and hatched progress bars. Game icons and screenshots are printed as halftone dots. The phone page is sized for a thumb (tabs along the bottom, a contents list on the front page, a drop cap, tick-boxes, a ruled notepad); the TV page is the same paper at sofa distance (big type, a tab bar for L1 and R1, and keycaps that show which button does what).
 
 **Tested on a PS4: not yet.** It builds, links and packages with the OpenOrbis toolchain, and the TV and phone sides were driven end to end in a desktop test build (uploads checked byte for byte, a phone dropping off mid-download survived, wrong codes locked out). Nobody has run it on a console. The parts that talk to the system (starting a title, the package installer, the on-screen keyboard, the pad) follow how other homebrew does them but have not been tried on real hardware. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
 
-![The TV in teletext, the phone as a printed guide](screenshots/together.jpg)
+![The TV and the phone, both as a printed guide](screenshots/together.jpg)
 *(Desktop test build with a made-up game list, not a console capture.)*
 
 ![TV front page](screenshots/tv-home.jpg)
 
-## What changed in 1.01
+## What changed in 1.02
 
-The phone page was redrawn from scratch. In 1.00 it was teletext too, which was hard going on a phone (small text on black, a 40-column grid); 1.01 keeps every feature and makes it a light, printed page with phone-sized text and buttons, tabs along the bottom, and real game icons and screenshots instead of mosaic blocks. The TV side is unchanged.
+The TV was redrawn to match the phone. Up to 1.01 the TV was a teletext screen (a grid of chunky characters on black, mosaic picture blocks, page numbers); it is now the same printed guide as the phone, with real fonts, halftone game icons and a QR code you can scan from the sofa. Nothing it does has changed, except that the games grid is three across instead of two (the D-pad moves left and right by one, up and down by a row), and the PS4 tile has the new look too. 1.01 had already redrawn the phone page; before that, both screens were teletext.
 
 ## Install
 
@@ -30,13 +27,13 @@ It only uses standard system libraries, so it should run on any firmware GoldHEN
 
 1. Start Handset. The TV shows a QR code, the address (for example `192.168.1.24:7410`) and a 6-digit code.
 2. On your phone, on the same Wi-Fi, scan the QR code, or open the address and type the code into the six boxes. The code in the QR lets the page sign itself in; it is never sent anywhere but your console.
-3. Pick **Games**, **Files** or **Notes** from the tabs along the bottom of the phone page. The TV follows along: new files show a progress bar, notes appear on page 400.
+3. Pick **Games**, **Files** or **Notes** from the tabs along the bottom of the phone page. The TV follows along: new files show a progress bar and notes appear under Notes.
 
-On the TV: **L1/R1** change page, **D-pad** moves, **X** picks, **O** goes home or backs out, **square** writes a note, **triangle** deletes. Press the PS button to leave.
+On the TV: **L1/R1** change section, **D-pad** moves, **X** picks, **O** goes home or backs out, **square** writes a note, **triangle** deletes. Press the PS button to leave.
 
 ### Games
 
-Lists every installed game and homebrew app (not system apps, and not Handset itself) with its icon. The list is sorted A to Z with a find box. Tap one on the phone, then **Start it**, or move to it on the TV and press X. The TV asks "START IT?" first so a stray tap does nothing.
+Lists every installed game and homebrew app (not system apps, and not Handset itself) with its icon. The list is sorted A to Z with a find box. Tap one on the phone, then **Start it**, or move to it on the TV and press X. The TV asks "START IT?" first so a stray tap does nothing. The TV's fonts cover Latin letters only: a title that is wholly in, say, Japanese is shown as "Untitled" there (with its number beneath), and an emoji or CJK character in a note becomes a small dot. The phone shows both in full.
 
 ![phone games](screenshots/phone-games.jpg)
 ![TV games](screenshots/tv-games.jpg)
@@ -54,7 +51,7 @@ Lists every installed game and homebrew app (not system apps, and not Handset it
 
 ### Notes
 
-Type on the phone, press **Send to the TV**, and it shows in big letters on the TV. It is also a quick way to get a long string such as a password onto the screen. Press square on the TV and the system keyboard opens, so you can write a note from the controller and read it on your phone (with a **Copy** button).
+Type on the phone, press **Send to the TV**, and it shows in large type on the TV. It is also a quick way to get a long string such as a password onto the screen. Press square on the TV and the system keyboard opens, so you can write a note from the controller and read it on your phone (with a **Copy** button).
 
 ![phone notes](screenshots/phone-notes.jpg)
 ![TV notes](screenshots/tv-notes.jpg)
@@ -102,7 +99,7 @@ make              # writes IV0000-HNDS00001_00-HANDSETPS4000000.pkg
 make host         # desktop test build: bin/handset-host
 ```
 
-Nothing else needs building: the only libraries are the toolchain's own, and the phone page is plain files in `assets/misc/` (HTML, CSS, one script, two fonts and a paper-grain tile) that the app serves from memory. They sit in `assets/misc` only because the toolchain's PKG tool accepts that folder name.
+Nothing else needs building: the only libraries are the toolchain's own, and the phone page is plain files in `assets/misc/` (HTML, CSS, one script, two fonts and a paper-grain tile) that the app serves from memory. They sit in `assets/misc` only because the toolchain's PKG tool accepts that folder name. The TV draws itself with the same fonts as plain TrueType files in `assets/fonts/` and the same paper tile.
 
 The desktop build serves on `127.0.0.1:7410`, prints the address with the code, and draws the TV into memory so it can be scripted:
 
@@ -112,21 +109,20 @@ HANDSET_ROOT=/tmp/hroot HANDSET_FAKE_NET=192.168.1.24/255.255.255.0 \
 HANDSET_SCRIPT="W60 @home 2 W20 D R @games Q" bin/handset-host
 ```
 
-`HANDSET_SCRIPT` takes `U D L R X O S T` (buttons), `1 2` (L1, R1), `W<n>` (wait n frames), `@name` (save `name.ppm`) and `Q` (quit). `HANDSET_ROOT` is a stand-in for the console's file system, `HANDSET_ASSETS` points at the web files, `HANDSET_FAKE_TEXT` answers the keyboard prompt.
+`HANDSET_SCRIPT` takes `U D L R X O S T` (buttons), `1 2` (L1, R1), `W<n>` (wait n frames), `@name` (save `name.ppm`) and `Q` (quit). `HANDSET_ROOT` is a stand-in for the console's file system, `HANDSET_ASSETS` points at the web files (the fonts are read from `../fonts` next to it), `HANDSET_FAKE_TEXT` answers the keyboard prompt.
 
-Source map: `src/server.cpp` the HTTP server and API, `src/app.cpp` shared state (games, notes, transfers), `src/tv.cpp` the TV pages, `src/tele.cpp` the teletext screen (cells, mosaics, QR, rendering), `src/platform.cpp` the console calls (launching, installing, keyboard) and their desktop stand-ins, `assets/misc/` the phone page. Tools in `tools/`: `gen_font.py` rebuilds the TV font `src/font_data.h` from Bedstead's 20-pixel BDF, `gen_icon.py` draws the PS4 icon, `gen_webicon.py` the phone's home-screen icon, `gen_paper.py` the paper grain, `subset_fonts.py` cuts League Gothic and Newsreader down to the woff2 files in `assets/misc`.
+Source map: `src/server.cpp` the HTTP server and API, `src/app.cpp` shared state (games, notes, transfers), `src/tv.cpp` the TV pages and the controller, `src/print.cpp` the TV's drawing layer (paper, text, shapes, halftone pictures, QR code), `src/platform.cpp` the console calls (launching, installing, keyboard) and their desktop stand-ins, `assets/misc/` the phone page, `assets/fonts/` the TV's fonts. Tools in `tools/`: `gen_webicon.py` draws the PS4 tile and the phone's home-screen icon, `gen_paper.py` the paper grain, `subset_fonts.py` cuts League Gothic and Newsreader down to Latin (woff2 for the phone, static TrueType for the TV).
 
 ## Licences and credits
 
 Handset's own code has no licence file yet, like Pad Tester, Ambient Frame and Uplink. It bundles:
 
-- [Bedstead](https://bjh21.me.uk/bedstead/) 3.261 by Ben Harris (CC0): the teletext typeface on the TV
-- [League Gothic](https://github.com/theleagueof/league-gothic) (The League of Moveable Type) and [Newsreader](https://github.com/productiontype/Newsreader) (Production Type), SIL Open Font License: the phone page's headlines and text, cut down to Latin
-- Licence texts for all three are in `source/assets/licences/`
+- [League Gothic](https://github.com/theleagueof/league-gothic) (The League of Moveable Type) and [Newsreader](https://github.com/productiontype/Newsreader) (Production Type), SIL Open Font License: the headlines and text on both screens, cut down to Latin
+- Licence texts for both are in `source/assets/licences/`
 - [cJSON](https://github.com/DaveGamble/cJSON) (MIT)
 - [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) by Project Nayuki (MIT)
-- [stb_image](https://github.com/nothings/stb) (public domain), to read game icons
+- [stb_image and stb_truetype](https://github.com/nothings/stb) (public domain), to read game icons and draw the TV's text
 - libjbc, the sandbox escape that GoldHEN apps use
 - `sce_module/` and `sce_sys/about/right.sprx` from the OpenOrbis toolchain samples
 
-Teletext is the name of a broadcast service; "Ceefax" was the BBC's. Handset is not affiliated with or endorsed by the BBC or Sony. PlayStation and PS4 are trademarks of Sony Interactive Entertainment.
+Handset is not affiliated with or endorsed by Sony. PlayStation and PS4 are trademarks of Sony Interactive Entertainment.
