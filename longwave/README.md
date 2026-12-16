@@ -1,0 +1,132 @@
+# Longwave
+
+An internet radio for a jailbroken PS4 (GoldHEN). It plays live stations from [radio-browser.info](https://www.radio-browser.info), a free directory with tens of thousands of them: pick by country, genre or name, keep eight on preset keys, and set a sleep timer.
+
+Longwave looks like a 1950s valve table radio: a walnut cabinet with brass trim, a glass dial lit from behind with a red needle, a magic-eye tuning indicator, piano-key presets and two knobs. Everything is painted by code, down to the screws and the dust on the glass.
+
+**Tested on a PS4: not yet.** It builds, links and runs in a desktop test build, where every screen was clicked through and real stations were played (MP3 and AAC over HTTP and HTTPS, with song titles). The decoded sound was compared with ffmpeg's. Nobody has run it on a console yet. The sound output is opened the way Lumen opens it, which is known to work on a PS4, and the network code follows Emberly's. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
+
+![on air](screenshots/on-air.jpg)
+*(Desktop test build playing a real station, not a console capture.)*
+
+## Install
+
+1. Copy `IV0000-LWAV00001_00-LONGWAVEPS400000.pkg` to a USB stick (exFAT or FAT32).
+2. With GoldHEN running, open **Settings > Debug Settings > Game > Package Installer** and install it.
+3. Start **Longwave** from the home screen. Press the PS button to leave.
+
+It only uses standard system libraries, so it should run on any firmware GoldHEN supports. The console has to be online.
+
+## Using it
+
+The main screen is the set itself. Turn the dial with **left and right**: the station under the red needle starts playing once the needle comes to rest, with a burst of tuning static in between. Holding the button speeds the dial up.
+
+| Button | What it does |
+| --- | --- |
+| **Left / Right** | Tune to the previous / next station on the dial. L2 / R2 jump ten |
+| **L1 / R1** | Previous / next preset key |
+| **Up / Down** | Volume |
+| **X** | Open the Station Book |
+| **Square** | Keep the station on the dial as a favourite, or remove it. The first eight sit on the preset keys |
+| **Triangle** | Sleep timer: 15, 30, 45, 60, 90 minutes, off. The sound fades during the last minute, then the set switches itself off |
+| **Circle** | Power off and on |
+| **Options** | Set-up |
+| **Touchpad** | Surprise me: a station picked at random |
+
+The two lamps and the tuning eye tell you how it is doing: **on air** when a station is playing, **buffering** while it connects, **preset** when the station on the dial is one of yours, **sleep** while the timer runs. The eye closes as the signal gets stronger and pulses with the music. The brass dial lists the stations in the current list, one tick each, and the line under it shows the station's name, where it is from, its format, bit rate and the song that is playing.
+
+### The Station Book
+
+Press X on the main screen. Up and down move, L1 / R1 turn a page, X opens or plays, circle goes back.
+
+- **Favourites** and **Recently played**
+- **Popular** (most voted by listeners) and **Trending now**
+- **Countries** (every country in the directory) and **Genres**
+- **Search by name**, with the on-screen keyboard
+- **Surprise me**
+- **Set-up**
+
+Choosing a station in a list puts the whole list on the dial, so you can keep tuning through its neighbours. Press **square** on a station to keep it. In the Favourites list, **triangle** moves a station to key 1.
+
+### Set-up
+
+Static between stations (on or off), how much sound is buffered before a station starts (1.5 to 6.5 seconds; longer rides out a flaky connection), and when to darken the screen after you stop pressing buttons (never, 10 minutes, 30 minutes or an hour; the sound carries on. This protects a TV from burn-in). After two minutes switched off the screen goes dark regardless.
+
+## What plays
+
+| | |
+| --- | --- |
+| MP3 | Yes (minimp3) |
+| AAC and HE-AAC (AAC+) | Yes (Fraunhofer FDK AAC), as ADTS or LATM streams |
+| HLS (`.m3u8`) | Yes, MPEG-TS segments carrying AAC or MP3. Not encrypted (AES) streams or fMP4 |
+| Playlists (`.pls`, `.m3u`, `.asx`) | Yes, followed automatically, along with redirects |
+| Song titles | Yes, from the stream's own metadata (ICY) |
+| Ogg, Opus, FLAC | No. The directory lists them, so Longwave hides them: they are under 1% of the stations |
+| HTTP and HTTPS | Both |
+
+A dropped connection is retried up to six times, with static on the speaker, before the screen says the station went off the air.
+
+**Station names in other scripts.** The typefaces cover Latin, Cyrillic and Greek. Names in Arabic, Chinese, Hebrew, Thai and other scripts can't be drawn, so those letters are left out and a name that is nothing but them is shown as "Radio · Country". The stations still play.
+
+## Privacy and the network
+
+- Longwave asks radio-browser.info's servers for station lists and search results, and tells the directory when you start a station (it asks apps to, so its vote and click counts mean something). Nothing else about you is sent. The requests are the ones a browser would make.
+- Radio streams are audio only and no password ever goes to them. Many small stations have expired or mismatched certificates, so if a secure connection can't be verified Longwave connects anyway, for the audio and for the directory's public lists. It never does that for anything with a login, and there is none.
+- Your presets and settings are in `/data/longwave/settings.json`.
+
+## Files on the console
+
+| Path | What |
+| --- | --- |
+| `/data/longwave/settings.json` | Volume, favourites, recent stations, the last station and the set-up choices. Delete it to start over |
+| `/data/longwave/log.txt` | Log. Attach it to a bug report |
+
+## Build
+
+You need the [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2, `clang`, `lld`, `cmake`, `git`, `curl` and `python3`. All paths are relative to `source/`.
+
+```sh
+export OO_PS4_TOOLCHAIN=/path/to/OpenOrbis/PS4Toolchain
+# on newer Linux: export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 and put OpenSSL 1.1 on LD_LIBRARY_PATH
+./deps/build-deps.sh      # once: builds mbedTLS 3.6.4 for the PS4 (and the host)
+./deps/build-fdk.sh ps4   # once: builds the AAC decoder from third_party/fdk-aac
+./deps/build-fdk.sh host
+make                      # writes IV0000-LWAV00001_00-LONGWAVEPS400000.pkg
+make host                 # desktop test build: bin/longwave
+make art                  # repaints assets/tuner.jpg, assets/book.jpg and sce_sys/icon0.png (needs Pillow)
+```
+
+`make` copies `cacert.pem` from the Emberly folder if `assets/cacert.pem` is missing.
+
+The desktop build draws into memory instead of the screen, so it can be driven by script:
+
+```sh
+LONGWAVE_ROOT=/tmp/lw LONGWAVE_ASSETS=assets LONGWAVE_SCRIPT="!wait-dial W X W12 @book" bin/longwave
+```
+
+`LONGWAVE_SCRIPT` takes `U D L R X O S T` (buttons), `1 2` (L1, R1), `3 4` (L2, R2), `P` (Options), `Q` (touchpad), `W<n>` (wait n frames), `@name` (save `name.ppm`), `'text` (answer the next keyboard prompt) and `!wait-dial`, `!wait-list`, `!wait-playing` (hold the script until the directory or a stream answers). `LONGWAVE_ROOT` stands in for the console's file system, `LONGWAVE_CA` names a CA bundle, `LONGWAVE_FAKE_TIME` fixes the clock. The program exits when the script ends.
+
+Tests, in `tests/`:
+
+- `mock_radio.py` is a small station server: MP3, AAC, HE-AAC, ICY metadata, redirects, playlists, HLS, errors and a flaky station.
+- `stream_test.cpp` plays a URL through the stream engine and prints what it reports once a second: `LONGWAVE_WAV=out.wav` also saves the sound, which was compared with ffmpeg's decode (MP3 matches to within rounding, about 52 dB; AAC-LC and HE-AAC closely, the two decoders differing a little in their output stage).
+
+## How the picture is made
+
+`src/art.cpp` paints the cabinet: walnut veneer from layered noise, brushed brass with a bevel, the glass with grain, dust and scratches, woven speaker cloth, the key wells. That takes a moment, so `tools/gen_art.sh` does it once on a PC and the two pictures ship as JPEGs (`assets/tuner.jpg` for the radio, `assets/book.jpg` for the Station Book); the app paints the same thing itself if they are missing. Everything that moves (the needle, names on the dial, keys, knobs, lamps, the eye) is drawn live on top.
+
+## Licences and credits
+
+Longwave's own code has no licence file yet, like Pad Tester, Ambient Frame and Uplink. It bundles:
+
+- [Radio Browser](https://www.radio-browser.info): the station directory (a free service; be kind to it)
+- [minimp3](https://github.com/lieff/minimp3) (CC0, public domain)
+- [Fraunhofer FDK AAC](https://sourceforge.net/projects/opencore-amr/files/fdk-aac/) 2.0.3 for AAC and HE-AAC decoding, under its own licence (`source/third_party/fdk-aac/NOTICE`): the source is provided and must stay with any copy; it is free of fees for the software but **grants no patent licence** for AAC, which is your responsibility if you distribute it commercially
+- [mbedTLS](https://github.com/Mbed-TLS/mbedtls) 3.6.4 (Apache-2.0) for TLS
+- [cJSON](https://github.com/DaveGamble/cJSON) (MIT)
+- [stb_truetype and stb_image](https://github.com/nothings/stb) (public domain)
+- Limelight (Eduardo Tunni), Barlow Condensed (Jeremy Tribby), Jost (Owen Earl) and Fira Sans Extra Condensed (The Mozilla Foundation and Telefonica S.A.), all SIL Open Font License; the licence texts are in `source/assets/fonts/`
+- `sce_module/` and `sce_sys/about/right.sprx` from the OpenOrbis toolchain samples
+- The Mozilla CA list as `cacert.pem` (MPL-2.0), copied from emby_ps4 at build time
+
+Not affiliated with Sony, radio-browser.info or any radio station.
