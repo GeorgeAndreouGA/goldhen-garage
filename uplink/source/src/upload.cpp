@@ -52,11 +52,14 @@ struct Meter {
     }
 };
 
-bool transient_failure(const std::string& e)
+bool transient_failure(const std::string& e) { return cloud_error_is_transient(e); }
+
+// Moves the overall bar past an item that was skipped, so it does not stay behind for the rest of the batch.
+void skip_item(UploadStatus* st, uint64_t finished_bytes)
 {
-    return e.find("timed out") != std::string::npos || e.find("closed") != std::string::npos || e.find("reset") != std::string::npos ||
-           e.find("busy") != std::string::npos || e.find("HTTP 5") != std::string::npos || e.find("DNS") != std::string::npos ||
-           e.find("connect") != std::string::npos || e.find("receive") != std::string::npos || e.find("send") != std::string::npos;
+    pthread_mutex_lock(&st->lock);
+    st->done = finished_bytes;
+    pthread_mutex_unlock(&st->lock);
 }
 
 void* run(void* arg)
@@ -111,6 +114,7 @@ void* run(void* arg)
                                               human_size(it.size).c_str(), human_size(freeb).c_str()));
                     pthread_mutex_unlock(&st->lock);
                     finished_bytes += it.size;
+                    skip_item(st, finished_bytes);
                     continue;
                 }
             }
@@ -128,6 +132,7 @@ void* run(void* arg)
                     pthread_mutex_unlock(&st->lock);
                 }
                 finished_bytes += it.size;
+                skip_item(st, finished_bytes);
                 continue;
             }
             local = tmp_zip;
@@ -199,6 +204,18 @@ void upload_start(Provider* p, const std::vector<SendItem>& items, UploadStatus*
     g_running = pthread_create(&g_thread, &at, run, j) == 0;
     pthread_attr_destroy(&at);
     if (!g_running) { st->finished = true; st->summary = "Could not start the upload thread."; delete j; }
+}
+
+void upload_clean_temp()
+{
+    std::string dir = platform_data_dir() + "/tmp";
+    std::vector<LocalEntry> ents;
+    if (!local_list(dir, ents)) return;
+    for (auto& e : ents) {
+        // only our own leftovers: a zip that a crash or a power cut left behind can be several GB
+        if (e.dir || e.name.size() < 5 || e.name.compare(e.name.size() - 4, 4, ".zip") != 0) continue;
+        if (unlink(path_join(dir, e.name).c_str()) == 0) logf("removed a leftover temporary zip: %s", e.name.c_str());
+    }
 }
 
 void upload_wait()

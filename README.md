@@ -10,7 +10,7 @@ Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/
 | [**Lumen**](lumen/) | Offline AI chat on the PS4's own GPU, Qwen3.5 0.8B to 9B | 1.21 | Yes, every model works | [PKG, 10.5 GB](https://huggingface.co/json78347/lumen-ps4/resolve/main/Lumen-1.21-full.pkg) (Hugging Face) |
 | [**Pad Tester**](pad-tester/) | Everything your controller reports, live: drift, triggers, touchpad, motion | 1.00 | Not yet | [PKG, 6.8 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/pad-tester/IV0000-PADT00001_00-PADTESTER0000000.pkg) |
 | [**Ambient Frame**](ambient-frame/) | Clock, photo frame and ambient music for when the PS4 sits idle | 1.02 | Not yet | [PKG, 6.3 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/ambient-frame/AmbientFrame_v1.02.pkg) |
-| [**Uplink**](uplink/) | Send screenshots, clips, saves and files to Google Drive, Dropbox, OneDrive or MEGA | 1.01 | Not yet | [PKG, 9.0 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/uplink/IV0000-UPLK00001_00-UPLINKPS40000000.pkg) |
+| [**Uplink**](uplink/) | Send screenshots, clips, saves and files to Google Drive, Dropbox, OneDrive or MEGA, and bring files back | 1.02 | Not yet | [PKG, 9.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/uplink/IV0000-UPLK00001_00-UPLINKPS40000000.pkg) |
 
 The same PKGs are on the [Releases](https://github.com/GeorgeAndreouGA/goldhen-garage/releases) page.
 
@@ -58,11 +58,13 @@ Turns the PS4 into a smart display: a big clock, photos (Wikimedia picture of th
 
 ## Uplink
 
-Sends things off the console to **Google Drive, Dropbox, OneDrive or MEGA**: your screenshots and video clips, your saves (zipped), anything on a USB drive, or any folder. You sign in by scanning a QR code and typing a short code on your phone, so your password never goes near the console. MEGA, which has no phone option, takes your e-mail and password (and two-factor code) typed on the console, and encrypts everything on the console before it leaves. Uploads resume after a dropped connection. It looks like a piece of airmail and plays a calm tune you can switch off with triangle.
+Sends things off the console to **Google Drive, Dropbox, OneDrive or MEGA**: your screenshots and video clips, your saves (zipped), anything on a USB drive, or any folder. **Receive** goes the other way: browse the cloud on the console and bring files or whole folders back, to the console or a USB drive. You sign in by scanning a QR code and typing a short code on your phone, so your password never goes near the console. MEGA, which has no phone option, takes your e-mail and password (and two-factor code) typed on the console, and encrypts everything on the console before it leaves. Uploads and downloads resume after a dropped connection, and every downloaded file is checked before it is kept. It looks like a piece of airmail and plays a calm tune you can switch off with triangle.
 
-MEGA works as soon as you install it. Google Drive, Dropbox and OneDrive need a five-minute registration first, because those services only let a registered app sign people in; [SETUP.md](uplink/SETUP.md) has the steps. Only MEGA has been tried against the real service so far.
+MEGA works as soon as you install it. Google Drive, Dropbox and OneDrive need a five-minute registration first, because those services only let a registered app sign people in; [SETUP.md](uplink/SETUP.md) has the steps. Only MEGA has been tried against the real service so far. Receive on Google Drive only shows files Uplink itself uploaded (a limit of Google's code sign-in), and on Dropbox it needs read permission switched on for your app.
 
-<img src="uplink/screenshots/home.jpg" alt="Uplink main screen: three tickets on airmail paper" width="720">
+<img src="uplink/screenshots/home.jpg" alt="Uplink main screen: four tickets on airmail paper" width="720">
+
+<img src="uplink/screenshots/receive-pick.jpg" alt="Uplink Receive: ticking a folder and a video in the cloud to bring down to the console" width="720">
 
 <img src="uplink/screenshots/sign-in-device.jpg" alt="Uplink sign-in screen with a QR code and a code to type" width="720">
 

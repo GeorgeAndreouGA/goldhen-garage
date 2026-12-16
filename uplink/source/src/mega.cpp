@@ -3,6 +3,7 @@
 #include "hashcash.h"
 
 #include <stdio.h>
+#include <algorithm>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -604,30 +605,9 @@ bool looks_like_folder(const std::string& o, int* t)
 
 } // namespace
 
-bool Mega::list_top_folders(std::string& root, std::vector<std::pair<std::string, std::string>>& named, std::string& err)
+bool Mega::fetch_nodes(const std::function<void(const std::string&)>& on_object, std::string& err)
 {
     // The tree request is POSTed like any command but the answer can be tens of megabytes: stream it.
-    status("Looking at your MEGA folders...");
-    struct Item { std::string h, p, k, a; int t; };
-    std::vector<Item> folders;
-    NodeScanner sc;
-    std::function<void(const std::string&)> on_object = [&](const std::string& js) {
-        int t = 0;
-        if (!looks_like_folder(js, &t)) return;
-        cJSON* o = cJSON_Parse(js.c_str());
-        if (!o) return;
-        Item it;
-        it.t = t;
-        cJSON* h = cJSON_GetObjectItem(o, "h"); cJSON* p = cJSON_GetObjectItem(o, "p");
-        cJSON* k = cJSON_GetObjectItem(o, "k"); cJSON* a = cJSON_GetObjectItem(o, "a");
-        if (cJSON_IsString(h)) it.h = h->valuestring;
-        if (cJSON_IsString(p)) it.p = p->valuestring;
-        if (cJSON_IsString(k)) it.k = k->valuestring;
-        if (cJSON_IsString(a)) it.a = a->valuestring;
-        cJSON_Delete(o);
-        if (!it.h.empty()) folders.push_back(it);
-    };
-
     std::string body = "[{\"a\":\"f\",\"c\":1,\"r\":1}]";
     int busy = 0;
     std::string hashcash_header;
@@ -647,8 +627,7 @@ bool Mega::list_top_folders(std::string& root, std::vector<std::pair<std::string
         rq.cancel = cancel;
         std::string head_bytes;
         bool first = true, is_err = false;
-        folders.clear();
-        sc = NodeScanner();
+        NodeScanner sc;
         sc.on_object = on_object;
         rq.on_body = [&](const uint8_t* d, size_t n) {
             if (first) {
@@ -680,8 +659,32 @@ bool Mega::list_top_folders(std::string& root, std::vector<std::pair<std::string
             err = error_text(code);
             return false;
         }
-        break;
+        return true;
     }
+}
+
+bool Mega::list_top_folders(std::string& root, std::vector<std::pair<std::string, std::string>>& named, std::string& err)
+{
+    status("Looking at your MEGA folders...");
+    struct Item { std::string h, p, k, a; int t; };
+    std::vector<Item> folders;
+    std::function<void(const std::string&)> on_object = [&](const std::string& js) {
+        int t = 0;
+        if (!looks_like_folder(js, &t)) return;
+        cJSON* o = cJSON_Parse(js.c_str());
+        if (!o) return;
+        Item it;
+        it.t = t;
+        cJSON* h = cJSON_GetObjectItem(o, "h"); cJSON* p = cJSON_GetObjectItem(o, "p");
+        cJSON* k = cJSON_GetObjectItem(o, "k"); cJSON* a = cJSON_GetObjectItem(o, "a");
+        if (cJSON_IsString(h)) it.h = h->valuestring;
+        if (cJSON_IsString(p)) it.p = p->valuestring;
+        if (cJSON_IsString(k)) it.k = k->valuestring;
+        if (cJSON_IsString(a)) it.a = a->valuestring;
+        cJSON_Delete(o);
+        if (!it.h.empty()) folders.push_back(it);
+    };
+    if (!fetch_nodes(on_object, err)) return false;
 
     root.clear();
     named.clear();
@@ -703,6 +706,225 @@ bool Mega::list_top_folders(std::string& root, std::vector<std::pair<std::string
         std::string name;
         if (parse_attr_name(f.a, key, name)) named.push_back({name, f.h});
     }
+    return true;
+}
+
+// ---------------------------------------------------------------- browsing and download (Receive)
+
+namespace {
+
+// The key MEGA keeps for a node, "<owner handle>:<key encrypted with the master key>" (several, comma separated, for shared
+// nodes). Gives the 16 (folder) or 32 (file) decrypted bytes.
+bool decrypt_node_key(const std::string& k, const std::vector<uint8_t>& master, std::vector<uint8_t>& out)
+{
+    size_t colon = k.find(':');
+    if (colon == std::string::npos) return false;
+    std::string kk = k.substr(colon + 1);
+    size_t comma = kk.find(',');
+    if (comma != std::string::npos) kk = kk.substr(0, comma);
+    std::vector<uint8_t> kb;
+    if (!base64url_decode(kk, kb) || (kb.size() != 16 && kb.size() != 32) || master.size() != 16) return false;
+    out = ecb_vec(master, kb, false);
+    return out.size() == kb.size();
+}
+
+// A file key is 32 bytes: the AES key is the two halves XORed, then come the CTR nonce (8) and the meta MAC (8).
+void fold_file_key(const std::vector<uint8_t>& key32, uint8_t out16[16])
+{
+    for (int i = 0; i < 16; i++) out16[i] = key32[i] ^ key32[16 + i];
+}
+
+uint32_t be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+
+} // namespace
+
+bool Mega::load_tree(std::string& err)
+{
+    status("Reading your MEGA files...");
+    tree_.clear();
+    tree_root_.clear();
+    tree_loaded_ = false;
+    std::function<void(const std::string&)> on_object = [&](const std::string& js) {
+        cJSON* o = cJSON_Parse(js.c_str());
+        if (!o) return;
+        TreeNode n;
+        auto str = [&](const char* k) { cJSON* v = cJSON_GetObjectItem(o, k); return cJSON_IsString(v) ? std::string(v->valuestring) : std::string(); };
+        auto num = [&](const char* k) { cJSON* v = cJSON_GetObjectItem(o, k); return cJSON_IsNumber(v) ? v->valuedouble : 0.0; };
+        n.h = str("h"); n.p = str("p"); n.k = str("k"); n.a = str("a");
+        n.t = (int)num("t"); n.s = (uint64_t)num("s"); n.ts = (int64_t)num("ts");
+        cJSON_Delete(o);
+        if (!n.h.empty() && n.t >= 0 && n.t <= 4) tree_.push_back(std::move(n));
+    };
+    if (!fetch_nodes(on_object, err)) { tree_.clear(); return false; }
+    for (auto& n : tree_) if (n.t == 2) tree_root_ = n.h;
+    if (tree_root_.empty()) { err = "MEGA returned no Cloud Drive"; tree_.clear(); return false; }
+    tree_loaded_ = true;
+    logf("MEGA: file tree has %zu nodes", tree_.size());
+    return true;
+}
+
+bool Mega::list_children(const std::string& folder, std::vector<MegaNodeInfo>& out, std::string& err)
+{
+    out.clear();
+    if (!tree_loaded_) { err = "MEGA's file list has not been read yet"; return false; }
+    const std::string& parent = folder.empty() ? tree_root_ : folder;
+    for (const TreeNode& n : tree_) {
+        if (n.p != parent || (n.t != 0 && n.t != 1)) continue;
+        std::vector<uint8_t> key;
+        if (!decrypt_node_key(n.k, sess_.master, key)) continue;
+        uint8_t k16[16];
+        if (n.t == 1) { if (key.size() != 16) continue; memcpy(k16, key.data(), 16); }
+        else { if (key.size() != 32) continue; fold_file_key(key, k16); }
+        MegaNodeInfo ni;
+        if (!parse_attr_name(n.a, k16, ni.name) || ni.name.empty()) continue;
+        ni.handle = n.h;
+        ni.dir = n.t == 1;
+        ni.size = ni.dir ? 0 : n.s;
+        ni.mtime = n.ts;
+        out.push_back(ni);
+    }
+    auto lower = [](std::string s) { for (auto& c : s) if (c >= 'A' && c <= 'Z') c = (char)(c + 32); return s; };
+    std::sort(out.begin(), out.end(), [&](const MegaNodeInfo& a, const MegaNodeInfo& b) {
+        if (a.dir != b.dir) return a.dir;
+        return lower(a.name) < lower(b.name);
+    });
+    return true;
+}
+
+bool Mega::download_file(const std::string& handle, const std::string& local_path, const std::function<void(uint64_t, uint64_t)>& progress,
+                         std::string& err)
+{
+    const TreeNode* node = nullptr;
+    for (const TreeNode& n : tree_) if (n.h == handle) { node = &n; break; }
+    std::vector<uint8_t> key32;
+    if (!node || node->t != 0 || !decrypt_node_key(node->k, sess_.master, key32) || key32.size() != 32) { err = "cannot read this file's key"; return false; }
+    uint8_t k16[16];
+    fold_file_key(key32, k16);
+    uint8_t nonce[8];
+    memcpy(nonce, key32.data() + 16, 8);
+    AesKey key(k16);
+
+    FILE* f = fopen(local_path.c_str(), "wb");
+    if (!f) { err = strf("cannot create %s: %s", local_path.c_str(), sys_err(errno)); return false; }
+    if (node->s == 0) {   // nothing to fetch
+        fclose(f);
+        if (progress) progress(0, 0);
+        return true;
+    }
+
+    // download address (valid for a while; asked for again if it lapses)
+    std::string url;
+    uint64_t size = node->s;
+    auto ask = [&]() -> bool {
+        cJSON* c = cJSON_CreateObject();
+        cJSON_AddStringToObject(c, "a", "g");
+        cJSON_AddNumberToObject(c, "g", 1);
+        cJSON_AddStringToObject(c, "n", handle.c_str());
+        cJSON_AddNumberToObject(c, "ssl", 2);
+        std::string cmd = json_print(c);
+        cJSON_Delete(c);
+        cJSON* r = nullptr;
+        if (api(cmd, &r, err) != 0) return false;
+        cJSON* e = cJSON_GetObjectItem(r, "e");
+        if (cJSON_IsNumber(e) && e->valuedouble < 0) {
+            int code = (int)e->valuedouble;
+            err = code == -17 ? "MEGA's transfer quota for this connection is used up for now, try again later" : error_text(code);
+            cJSON_Delete(r);
+            return false;
+        }
+        cJSON* g = cJSON_GetObjectItem(r, "g");
+        cJSON* s = cJSON_GetObjectItem(r, "s");
+        if (!cJSON_IsString(g)) { err = "MEGA gave no download address"; cJSON_Delete(r); return false; }
+        url = g->valuestring;
+        if (cJSON_IsNumber(s) && s->valuedouble > 0) size = (uint64_t)s->valuedouble;
+        cJSON_Delete(r);
+        return true;
+    };
+    if (!ask()) { fclose(f); return false; }
+
+    // chunk schedule, as for uploads: 128K, 256K ... 1M, then 1M each; the checksum is built from the chunks
+    auto chunk_len_at = [&](uint64_t off, uint64_t& chunk_start_out) -> uint64_t {
+        uint64_t p = 0, s = 0x20000;
+        while (p + s < size) {
+            if (off < p + s) { chunk_start_out = p; return s; }
+            p += s;
+            if (s < 0x100000) s += 0x20000;
+        }
+        chunk_start_out = p;
+        return size - p;
+    };
+
+    uint8_t mac[16] = {0};
+    uint64_t offset = 0, cs = 0, clen = chunk_len_at(0, cs);
+    std::vector<uint8_t> buf, plain, padded, scratch;
+    bool write_failed = false;
+    int retries = 0;
+    while (offset < size) {
+        if (cancel && cancel()) { err = "cancelled"; fclose(f); return false; }
+        if (url.empty() && !ask()) { fclose(f); return false; }
+        buf.clear();
+        HttpRequest rq;
+        rq.method = "GET";
+        rq.url = strf("%s/%llu-%llu", url.c_str(), (unsigned long long)offset, (unsigned long long)(size - 1));
+        rq.timeout_ms = 60000;
+        rq.cancel = cancel;
+        rq.max_redirects = 3;
+        HttpResponse rs;
+        rq.on_body = [&](const uint8_t* d, size_t n) -> bool {
+            if (rs.status != 200 && rs.status != 206) return true;   // an error page, not file data
+            buf.insert(buf.end(), d, d + n);
+            while (offset < size && buf.size() >= clen) {
+                // decrypt (AES-CTR, counter = 16-byte block number) and fold the chunk into the checksum
+                plain.resize((size_t)clen);
+                uint8_t ctr[16] = {0}, stream[16] = {0};
+                size_t nc_off = 0;
+                memcpy(ctr, nonce, 8);
+                uint64_t blk = cs / 16;
+                for (int i = 0; i < 8; i++) ctr[15 - i] = (uint8_t)(blk >> (8 * i));
+                mbedtls_aes_crypt_ctr(&key.enc, (size_t)clen, &nc_off, ctr, stream, buf.data(), plain.data());
+                padded.assign(plain.begin(), plain.end());
+                padded.resize(((size_t)clen + 15) / 16 * 16, 0);
+                scratch.resize(padded.size());
+                uint8_t iv[16];
+                memcpy(iv, nonce, 8); memcpy(iv + 8, nonce, 8);
+                mbedtls_aes_crypt_cbc(&key.enc, MBEDTLS_AES_ENCRYPT, padded.size(), iv, padded.data(), scratch.data());
+                for (int i = 0; i < 16; i++) mac[i] ^= iv[i];
+                mbedtls_aes_crypt_ecb(&key.enc, MBEDTLS_AES_ENCRYPT, mac, mac);
+                if (fwrite(plain.data(), 1, plain.size(), f) != plain.size()) { write_failed = true; return false; }
+                buf.erase(buf.begin(), buf.begin() + (long)clen);
+                offset += clen;
+                if (offset < size) clen = chunk_len_at(offset, cs);
+                if (progress) progress(offset, size);
+            }
+            return true;
+        };
+        bool ok = http_do(rq, rs, err);
+        if (write_failed) { err = "write error (is the disk full?)"; fclose(f); return false; }
+        if (cancel && cancel()) { err = "cancelled"; fclose(f); return false; }
+        if (ok && (rs.status == 200 || rs.status == 206)) {
+            if (offset >= size) break;
+            err = "the connection ended before the whole file had arrived";   // truncated: ask again from the last whole chunk
+        } else if (ok) {
+            if (rs.status == 509 || rs.status == 429) { err = "MEGA's transfer quota for this connection is used up for now, try again later"; fclose(f); return false; }
+            if (rs.status == 403 || rs.status == 404 || rs.status == 410) url.clear();   // the address lapsed: get a new one
+            err = strf("MEGA storage answered HTTP %d", rs.status);
+        }
+        // whatever arrived is kept up to the last whole chunk; carry on from there
+        if (++retries > 6) { fclose(f); return false; }
+        logf("MEGA download: retry %d at %llu (%s)", retries, (unsigned long long)offset, err.c_str());
+        net_close_all();
+        usleep(1000000u * (unsigned)retries);
+    }
+    if (fclose(f) != 0) { err = "write error (is the disk full?)"; return false; }
+
+    // the checksum MEGA keeps inside the file key: first half XOR second half of the file's chunk-MAC
+    uint32_t m[4];
+    for (int i = 0; i < 4; i++) m[i] = be32(mac + 4 * i);
+    if ((m[0] ^ m[1]) != be32(key32.data() + 24) || (m[2] ^ m[3]) != be32(key32.data() + 28)) {
+        err = "the file did not pass MEGA's checksum (damaged on the way); try again";
+        return false;
+    }
+    if (progress) progress(size, size);
     return true;
 }
 

@@ -214,7 +214,8 @@ int conn_read(Conn* c, uint8_t* d, size_t n, std::string& err)
         if (c->tls) {
             r = mbedtls_ssl_read(&c->ssl, d, n);
             if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-            if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || r == kBioConnReset) return 0;
+            // a server that just hangs up (no close_notify) is an ordinary end of stream
+            if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || r == MBEDTLS_ERR_SSL_CONN_EOF || r == kBioConnReset) return 0;
             if (r == MBEDTLS_ERR_SSL_TIMEOUT) { err = "timed out waiting for the server"; return -1; }
             if (r < 0) { err = "receive: " + tls_err(r); return -1; }
             return r;
@@ -303,7 +304,7 @@ RunResult run_on(Conn* c, const Url& u, HttpRequest& req, HttpResponse& resp, bo
     std::string head = req.method + " " + u.target + " HTTP/1.1\r\n";
     bool default_port = (u.tls && u.port == 443) || (!u.tls && u.port == 80);
     head += "Host: " + u.host + (default_port ? "" : strf(":%d", u.port)) + "\r\n";
-    head += "User-Agent: Uplink/1.0\r\nAccept: */*\r\nConnection: keep-alive\r\n";
+    head += "User-Agent: Uplink/" APP_VERSION "\r\nAccept: */*\r\nConnection: keep-alive\r\n";
     bool have_len = false;
     for (auto& h : req.headers) {
         head += h.first + ": " + h.second + "\r\n";
@@ -332,7 +333,9 @@ RunResult run_on(Conn* c, const Url& u, HttpRequest& req, HttpResponse& resp, bo
     while (head_end == std::string::npos) {
         if (req.cancel && req.cancel()) { err = "cancelled"; return RUN_FAIL; }
         int r = conn_read(c, tmp, sizeof(tmp), err);
-        if (r < 0) return got_any ? RUN_FAIL : RUN_STALE;
+        // Only a connection that was closed under us is "stale" and worth one silent resend. After a timeout the server may
+        // well have acted on the request, and sending it again could make a second copy of the file.
+        if (r < 0) return (got_any || err.compare(0, 9, "timed out") == 0) ? RUN_FAIL : RUN_STALE;
         if (r == 0) { err = "server closed the connection"; return got_any ? RUN_FAIL : RUN_STALE; }
         got_any = true;
         buf.append((char*)tmp, r);
@@ -363,9 +366,11 @@ RunResult run_on(Conn* c, const Url& u, HttpRequest& req, HttpResponse& resp, bo
     keep = conn_hdr.find("close") == std::string::npos;
 
     uint64_t total = 0;
+    const bool redirect_answer = req.max_redirects > 0 && (resp.status == 301 || resp.status == 302 || resp.status == 303 || resp.status == 307 ||
+                                                           resp.status == 308) && !resp.header("location").empty();
     auto emit = [&](const uint8_t* d, size_t n) -> bool {
         total += n;
-        if (req.on_body) return req.on_body(d, n);
+        if (req.on_body && !redirect_answer) return req.on_body(d, n);
         if (resp.body.size() + n > req.max_body) { err = "response too large"; return false; }
         resp.body.append((const char*)d, n);
         return true;
@@ -489,7 +494,7 @@ bool net_random(uint8_t* out, size_t n)
     return rng_cb(nullptr, out, n) == 0;
 }
 
-bool http_do(HttpRequest& req, HttpResponse& resp, std::string& err)
+static bool http_once(HttpRequest& req, HttpResponse& resp, std::string& err)
 {
     Url u;
     if (!parse_url(req.url, u)) { err = "bad URL: " + req.url; return false; }
@@ -518,6 +523,44 @@ bool http_do(HttpRequest& req, HttpResponse& resp, std::string& err)
         return false;
     }
     return false;
+}
+
+bool http_do(HttpRequest& req, HttpResponse& resp, std::string& err)
+{
+    if (req.max_redirects <= 0) return http_once(req, resp, err);
+    HttpRequest cur = req;
+    for (int hop = 0;; hop++) {
+        if (!http_once(cur, resp, err)) return false;
+        bool redirect = resp.status == 301 || resp.status == 302 || resp.status == 303 || resp.status == 307 || resp.status == 308;
+        std::string loc = resp.header("location");
+        if (!redirect || loc.empty()) return true;
+        if (hop >= req.max_redirects) { err = "too many redirects"; return false; }
+        Url from;
+        if (!parse_url(cur.url, from)) return true;
+        std::string next;
+        if (loc.compare(0, 7, "http://") == 0 || loc.compare(0, 8, "https://") == 0) next = loc;
+        else if (!loc.empty() && loc[0] == '/') next = std::string(from.tls ? "https://" : "http://") + from.host + (from.port == (from.tls ? 443 : 80) ? "" : strf(":%d", from.port)) + loc;
+        else { err = "redirect to an address this app cannot follow"; return false; }
+        Url to;
+        if (!parse_url(next, to)) { err = "bad redirect address"; return false; }
+        if (to.host != from.host) {   // never hand the sign-in token to another host
+            for (size_t i = 0; i < cur.headers.size();) {
+                if (lower(cur.headers[i].first) == "authorization") cur.headers.erase(cur.headers.begin() + (long)i); else i++;
+            }
+        }
+        // 303 (and the old habit with 301/302) turns the request into a plain GET
+        if (resp.status == 303 || ((resp.status == 301 || resp.status == 302) && cur.method != "GET" && cur.method != "HEAD")) {
+            cur.method = "GET";
+            cur.body = nullptr;
+            cur.body_len = 0;
+            for (size_t i = 0; i < cur.headers.size();) {
+                std::string k = lower(cur.headers[i].first);
+                if (k == "content-type" || k == "content-length") cur.headers.erase(cur.headers.begin() + (long)i); else i++;
+            }
+        }
+        cur.url = next;
+        resp = HttpResponse();
+    }
 }
 
 // ---- helpers

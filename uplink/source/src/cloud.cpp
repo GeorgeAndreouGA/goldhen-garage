@@ -9,6 +9,10 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <mbedtls/sha256.h>
+#include <mbedtls/sha1.h>
+#include <mbedtls/md5.h>
+#include <algorithm>
+#include <memory>
 
 #include "../third_party/cJSON.h"
 
@@ -28,6 +32,28 @@ std::string safe_remote_name(const std::string& name)
     while (!o.empty() && (o.back() == ' ' || o.back() == '.')) o.pop_back();
     while (!o.empty() && o[0] == ' ') o.erase(0, 1);
     if (o.empty()) o = "file";
+    return o;
+}
+
+bool cloud_error_is_transient(const std::string& e)
+{
+    static const char* words[] = {"timed out", "closed", "reset", "busy", "HTTP 5", "HTTP 429", "HTTP 408", "DNS", "connect", "receive", "send",
+                                  "rate limited", "temporarily"};
+    for (const char* w : words) if (e.find(w) != std::string::npos) return true;
+    return false;
+}
+
+std::string safe_local_name(const std::string& name)
+{
+    std::string o = safe_remote_name(name);   // no slashes, colons, control characters, trailing dots ("." and ".." become "file")
+    const size_t kMax = 150;                   // bytes; the console's file system allows 255 and we add " (2)" and ".part"
+    if (o.size() > kMax) {
+        size_t dot = o.rfind('.');
+        std::string ext = (dot != std::string::npos && o.size() - dot <= 12) ? o.substr(dot) : "";
+        size_t keep = kMax - ext.size();
+        while (keep > 0 && ((unsigned char)o[keep] & 0xC0) == 0x80) keep--;   // do not cut a UTF-8 character in half
+        o = o.substr(0, keep) + ext;
+    }
     return o;
 }
 
@@ -147,6 +173,211 @@ std::string ascii_json(const std::string& json)
     return o;
 }
 
+// ---------------------------------------------------------------- Receive helpers
+
+bool nap_s(UploadControl& uc, int seconds)
+{
+    for (int i = 0; i < seconds * 4; i++) {
+        if (uc.cancelled()) return false;
+        usleep(250000);
+    }
+    return true;
+}
+
+std::string hex_of(const uint8_t* d, size_t n)
+{
+    static const char* h = "0123456789abcdef";
+    std::string o;
+    for (size_t i = 0; i < n; i++) { o += h[d[i] >> 4]; o += h[d[i] & 15]; }
+    return o;
+}
+
+// Checksums the services publish, worked out while the bytes arrive.
+struct Hasher {
+    virtual ~Hasher() {}
+    virtual void update(const uint8_t* d, size_t n) = 0;
+    virtual std::string finish() = 0;   // lower-case hex
+};
+
+struct Md5Hasher : Hasher {
+    mbedtls_md5_context c;
+    Md5Hasher() { mbedtls_md5_init(&c); mbedtls_md5_starts(&c); }
+    ~Md5Hasher() override { mbedtls_md5_free(&c); }
+    void update(const uint8_t* d, size_t n) override { mbedtls_md5_update(&c, d, n); }
+    std::string finish() override { uint8_t o[16]; mbedtls_md5_finish(&c, o); return hex_of(o, 16); }
+};
+
+struct Sha1Hasher : Hasher {
+    mbedtls_sha1_context c;
+    Sha1Hasher() { mbedtls_sha1_init(&c); mbedtls_sha1_starts(&c); }
+    ~Sha1Hasher() override { mbedtls_sha1_free(&c); }
+    void update(const uint8_t* d, size_t n) override { mbedtls_sha1_update(&c, d, n); }
+    std::string finish() override { uint8_t o[20]; mbedtls_sha1_finish(&c, o); return hex_of(o, 20); }
+};
+
+// Dropbox's content hash: SHA-256 of every 4 MiB block, then SHA-256 of those digests joined together.
+struct DropboxHasher : Hasher {
+    static const size_t kBlock = 4u << 20;
+    mbedtls_sha256_context all, blk;
+    size_t in_blk = 0;
+    DropboxHasher() { mbedtls_sha256_init(&all); mbedtls_sha256_init(&blk); mbedtls_sha256_starts(&all, 0); mbedtls_sha256_starts(&blk, 0); }
+    ~DropboxHasher() override { mbedtls_sha256_free(&all); mbedtls_sha256_free(&blk); }
+    void close_block()
+    {
+        uint8_t d[32];
+        mbedtls_sha256_finish(&blk, d);
+        mbedtls_sha256_update(&all, d, 32);
+        mbedtls_sha256_starts(&blk, 0);
+        in_blk = 0;
+    }
+    void update(const uint8_t* d, size_t n) override
+    {
+        while (n > 0) {
+            size_t take = std::min(n, kBlock - in_blk);
+            mbedtls_sha256_update(&blk, d, take);
+            in_blk += take; d += take; n -= take;
+            if (in_blk == kBlock) close_block();
+        }
+    }
+    std::string finish() override
+    {
+        if (in_blk > 0) close_block();
+        uint8_t o[32];
+        mbedtls_sha256_finish(&all, o);
+        return hex_of(o, 32);
+    }
+};
+
+// "md5:<hex>", "sha1:<hex>" or "dbx:<hex>" as CloudEntry::hash has it.
+std::unique_ptr<Hasher> make_hasher(const std::string& want)
+{
+    if (want.compare(0, 4, "md5:") == 0) return std::unique_ptr<Hasher>(new Md5Hasher());
+    if (want.compare(0, 5, "sha1:") == 0) return std::unique_ptr<Hasher>(new Sha1Hasher());
+    if (want.compare(0, 4, "dbx:") == 0) return std::unique_ptr<Hasher>(new DropboxHasher());
+    return nullptr;
+}
+
+std::string lower_str(std::string s)
+{
+    for (auto& c : s) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+    return s;
+}
+
+uint64_t file_size_of(const std::string& path)
+{
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 ? (uint64_t)st.st_size : 0;
+}
+
+// Folders first, then files, each by name without regard to case.
+void sort_entries(std::vector<CloudEntry>& v)
+{
+    std::sort(v.begin(), v.end(), [](const CloudEntry& a, const CloudEntry& b) {
+        if (a.dir != b.dir) return a.dir;
+        return lower_str(a.name) < lower_str(b.name);
+    });
+}
+
+enum class Fetch { Ok, Failed, Unauthorized };
+
+// Streams one download into `path`. If the file is already there part-way (from a dropped connection) it carries on with a
+// Range request. `expected` (0 = not known) is the size the service reported; `want_hash` the checksum it reported, checked
+// at the end. On Failed, `err` says why; Unauthorized means the token needs refreshing and the call can be repeated.
+Fetch fetch_to_file(const std::string& method, const std::string& url, const Headers& hdr, const std::string& path, uint64_t expected,
+                    const std::string& want_hash, UploadControl& uc, std::string& err)
+{
+    uint64_t have = file_size_of(path);
+    std::unique_ptr<Hasher> h = make_hasher(want_hash);
+    auto prime = [&](uint64_t n) {   // feed the part already on disk to the checksum
+        FILE* in = fopen(path.c_str(), "rb");
+        if (!in) return;
+        std::vector<uint8_t> b(1 << 20);
+        while (n > 0) {
+            size_t got = fread(b.data(), 1, (size_t)std::min<uint64_t>(n, b.size()), in);
+            if (got == 0) break;
+            if (h) h->update(b.data(), got);
+            n -= got;
+        }
+        fclose(in);
+    };
+    if (have > 0 && expected > 0 && have > expected) { have = 0; unlink(path.c_str()); }
+    if (have > 0 && h) prime(have);
+
+    int fails = 0;
+    for (;;) {
+        if (uc.cancelled()) { err = "cancelled"; return Fetch::Failed; }
+        if (expected > 0 && have == expected) break;
+        Headers hh = hdr;
+        if (have > 0) hh.push_back({"Range", strf("bytes=%llu-", (unsigned long long)have)});
+        FILE* f = fopen(path.c_str(), have > 0 ? "ab" : "wb");
+        if (!f) { err = strf("cannot write %s: %s", path.c_str(), sys_err(errno)); return Fetch::Failed; }
+        HttpRequest rq;
+        rq.method = method;
+        rq.url = url;
+        rq.headers = hh;
+        rq.timeout_ms = 60000;
+        rq.cancel = uc.cancel;
+        rq.max_redirects = 4;
+        HttpResponse rs;
+        std::string errbody;
+        bool started = false, write_failed = false;
+        rq.on_body = [&](const uint8_t* d, size_t n) -> bool {
+            if (rs.status != 200 && rs.status != 206) {   // an error page, not file data
+                if (errbody.size() < 2048) errbody.append((const char*)d, std::min<size_t>(n, 2048 - errbody.size()));
+                return true;
+            }
+            if (!started) {
+                started = true;
+                if (rs.status == 200 && have > 0) {   // the server ignored the Range: start the file over
+                    fclose(f);
+                    f = fopen(path.c_str(), "wb");
+                    if (!f) { write_failed = true; return false; }
+                    have = 0;
+                    h = make_hasher(want_hash);
+                }
+            }
+            if (fwrite(d, 1, n, f) != n) { write_failed = true; return false; }
+            if (h) h->update(d, n);
+            have += n;
+            if (uc.progress) uc.progress(have, expected);
+            return true;
+        };
+        bool ok = http_do(rq, rs, err);
+        if (f) { if (fclose(f) != 0) write_failed = true; }
+        if (write_failed) { err = "write error (the disk is full, or the drive cannot hold a file this big)"; return Fetch::Failed; }
+        if (uc.cancelled()) { err = "cancelled"; return Fetch::Failed; }
+        if (ok && (rs.status == 200 || rs.status == 206)) {
+            if (expected == 0 || have == expected) break;
+            err = "the connection ended before the whole file had arrived";
+        } else if (ok) {
+            if (rs.status == 401) return Fetch::Unauthorized;
+            if (rs.status == 416 && expected > 0 && have == expected) break;
+            HttpResponse er;
+            er.status = rs.status;
+            er.body = errbody;
+            err = api_error(er);
+            bool again = rs.status >= 500 || rs.status == 429 || rs.status == 408;
+            if (!again) return Fetch::Failed;
+        }
+        // dropped connection or a busy server: wait a little and carry on from where the file ends
+        if (++fails > 6) return Fetch::Failed;
+        logf("download: retry %d at %llu (%s)", fails, (unsigned long long)have, err.c_str());
+        net_close_all();
+        if (!nap_s(uc, 2 * fails)) { err = "cancelled"; return Fetch::Failed; }
+    }
+    if (h && !want_hash.empty()) {
+        size_t colon = want_hash.find(':');
+        std::string got = h->finish(), want = lower_str(want_hash.substr(colon + 1));
+        if (got != want) {
+            unlink(path.c_str());
+            err = "the file did not match the checksum the service reported (damaged on the way); try again";
+            return Fetch::Failed;
+        }
+    }
+    if (uc.progress) uc.progress(have, have);
+    return Fetch::Ok;
+}
+
 // ---------------------------------------------------------------- shared OAuth plumbing
 
 class OAuthProvider : public Provider {
@@ -186,6 +417,40 @@ protected:
         if (!r.empty()) store_set(key("refresh"), r);
     }
     Headers bearer() const { return Headers{{"Authorization", "Bearer " + access_}}; }
+    // One API call with the bearer token; a 401 gets one refresh and a second try.
+    bool authed(const std::string& method, const std::string& url, const Headers& extra, const uint8_t* body, size_t n, HttpResponse& rs,
+                std::string& err, UploadControl& uc)
+    {
+        for (int a = 0; a < 2; a++) {
+            if (!token(err)) return false;
+            Headers h = bearer();
+            h.insert(h.end(), extra.begin(), extra.end());
+            if (!call(method, url, h, body, n, rs, err, uc.cancel)) return false;
+            if (rs.status == 401) { access_.clear(); continue; }
+            return true;
+        }
+        return true;   // rs holds the second 401
+    }
+    // One download with the bearer token. A 401 (token ran out during a long download) refreshes the token and carries on from
+    // the bytes already on disk; three refusals in a row mean the service really does not want us to read this.
+    bool fetch_authed(const std::string& method, const std::string& url, const Headers& extra, const CloudEntry& e, const std::string& path,
+                      UploadControl& uc, std::string& err)
+    {
+        int refused = 0;
+        uint64_t seen = 0;
+        for (;;) {
+            if (!token(err)) return false;
+            Headers h = bearer();
+            h.insert(h.end(), extra.begin(), extra.end());
+            Fetch r = fetch_to_file(method, url, h, path, e.size, e.hash, uc, err);
+            if (r == Fetch::Ok) return true;
+            if (r == Fetch::Failed) return false;
+            uint64_t now = file_size_of(path);
+            if (now > seen) { seen = now; refused = 0; }
+            if (++refused > 2) { err = std::string(title()) + " refused to give out this file. Sign out and in again on the Accounts screen."; return false; }
+            access_.clear();
+        }
+    }
     // Sleep that wakes for cancel.
     static bool nap(UploadControl& uc, int seconds)
     {
@@ -283,6 +548,62 @@ public:
         return ok;
     }
 
+    // Receive. The sign-in scope is drive.file (the only Drive scope the device-code sign-in allows), so only files that
+    // Uplink itself put into "PS4 Uplink" are visible here.
+    std::string receive_root() const override { return "PS4 Uplink"; }
+    bool browse_open(UploadControl& uc, std::string& err) override
+    {
+        if (!token(err)) return false;
+        uc.say("Finding the PS4 Uplink folder...");
+        return ensure_folder(err, false);
+    }
+    bool list(const std::string& folder_id, std::vector<CloudEntry>& out, UploadControl& uc, std::string& err) override
+    {
+        out.clear();
+        std::string parent = folder_id.empty() ? store_get(key("folder")) : folder_id;
+        if (parent.empty()) return true;   // nothing has been sent to Drive from this console yet
+        if (parent.find_first_of("'\\") != std::string::npos) { err = "bad folder id"; return false; }
+        std::string q = "'" + parent + "' in parents and trashed=false";
+        std::string page;
+        for (int guard = 0; guard < 200; guard++) {
+            std::string url = cloud_endpoints().google_api + "/drive/v3/files?pageSize=500&fields=" +
+                              url_encode("nextPageToken,files(id,name,mimeType,size,md5Checksum)") + "&q=" + url_encode(q);
+            if (!page.empty()) url += "&pageToken=" + url_encode(page);
+            HttpResponse rs;
+            if (!authed("GET", url, Headers(), nullptr, 0, rs, err, uc)) return false;
+            if (rs.status == 404) return true;   // folder gone
+            if (rs.status != 200) { err = "Google Drive: " + api_error(rs); return false; }
+            cJSON* o = parse_json(rs.body);
+            cJSON* files = o ? cJSON_GetObjectItem(o, "files") : nullptr;
+            for (cJSON* f = cJSON_IsArray(files) ? files->child : nullptr; f; f = f->next) {
+                std::string mime = jstr(f, "mimeType");
+                CloudEntry e;
+                e.id = jstr(f, "id");
+                e.name = jstr(f, "name");
+                if (e.id.empty()) continue;
+                if (e.name.empty()) e.name = "unnamed";
+                if (mime == "application/vnd.google-apps.folder") e.dir = true;
+                else if (mime.compare(0, 28, "application/vnd.google-apps.") == 0) continue;   // Docs, Sheets, shortcuts: no file to copy
+                else {
+                    e.size = (uint64_t)strtoull(jstr(f, "size").c_str(), nullptr, 10);
+                    std::string md5 = jstr(f, "md5Checksum");
+                    if (!md5.empty()) e.hash = "md5:" + md5;
+                }
+                out.push_back(e);
+            }
+            page = jstr(o, "nextPageToken");
+            if (o) cJSON_Delete(o);
+            if (page.empty()) break;
+            if (uc.cancelled()) { err = "cancelled"; return false; }
+        }
+        sort_entries(out);
+        return true;
+    }
+    bool download(const CloudEntry& e, const std::string& path, UploadControl& uc, std::string& err) override
+    {
+        return fetch_authed("GET", cloud_endpoints().google_api + "/drive/v3/files/" + url_encode(e.id) + "?alt=media", Headers(), e, path, uc, err);
+    }
+
 protected:
     bool refresh(std::string& err) override
     {
@@ -317,7 +638,9 @@ private:
         if (o) cJSON_Delete(o);
     }
 
-    bool ensure_folder(std::string& err)
+    // Finds the "PS4 Uplink" folder and remembers its id. With create = false it does not make the folder when it is missing
+    // (browsing must not leave anything behind); the stored id then stays empty.
+    bool ensure_folder(std::string& err, bool create = true)
     {
         std::string cached = store_get(key("folder"));
         if (!cached.empty()) return true;
@@ -329,6 +652,7 @@ private:
         cJSON* files = o ? cJSON_GetObjectItem(o, "files") : nullptr;
         std::string fid = cJSON_IsArray(files) && cJSON_GetArraySize(files) > 0 ? jstr(cJSON_GetArrayItem(files, 0), "id") : "";
         if (o) cJSON_Delete(o);
+        if (fid.empty() && !create) return true;
         if (fid.empty()) {
             std::string body = "{\"name\":\"PS4 Uplink\",\"mimeType\":\"application/vnd.google-apps.folder\"}";
             Headers h = bearer();
@@ -380,10 +704,15 @@ private:
             cJSON_AddItemToArray(parents, cJSON_CreateString(store_get(key("folder")).c_str()));
             std::string body = json_text(o);
             cJSON_Delete(o);
-            Headers h = bearer();
-            h.push_back({"Content-Type", "application/json; charset=UTF-8"});
             HttpResponse rs;
-            if (!call("POST", cloud_endpoints().google_api + "/drive/v3/files?fields=id", h, (const uint8_t*)body.data(), body.size(), rs, err, uc.cancel)) return false;
+            for (int attempt = 0; attempt < 2; attempt++) {   // the token may have run out during a long batch
+                if (!token(err)) return false;
+                Headers h = bearer();
+                h.push_back({"Content-Type", "application/json; charset=UTF-8"});
+                if (!call("POST", cloud_endpoints().google_api + "/drive/v3/files?fields=id", h, (const uint8_t*)body.data(), body.size(), rs, err, uc.cancel)) return false;
+                if (rs.status == 401) { access_.clear(); continue; }
+                break;
+            }
             if (rs.status != 200) { err = "Google Drive: " + api_error(rs); return false; }
             if (uc.progress) uc.progress(0, 0);
             return true;
@@ -392,7 +721,7 @@ private:
         if (!start_session(size, name, session, err)) return false;
         const uint64_t kChunk = 8u << 20;   // multiple of 256 KiB, as the API requires
         uint64_t off = 0;
-        int fails = 0;
+        int fails = 0, stalls = 0;
         std::vector<uint8_t> buf;
         while (off < size) {
             if (uc.cancelled()) { err = "cancelled"; return false; }
@@ -407,9 +736,14 @@ private:
                             [&](uint64_t sent, uint64_t) { if (uc.progress) uc.progress(base + sent, size); });
             if (got && (rs.status == 200 || rs.status == 201)) { off = size; break; }
             if (got && rs.status == 308) {
+                uint64_t before = off;
                 off = parse_range_end(rs.header("range"));
                 fails = 0;
                 if (uc.progress) uc.progress(off, size);
+                if (off <= before) {   // the server took nothing new: do not spin on it for ever
+                    if (++stalls > 8) { err = "Google Drive is not taking the data"; return false; }
+                    if (!nap(uc, 1)) { err = "cancelled"; return false; }
+                } else stalls = 0;
                 continue;
             }
             if (err == "cancelled") return false;
@@ -510,6 +844,53 @@ public:
         return ok;
     }
 
+    // Receive: the app folder (Apps/Uplink in OneDrive), which is all the sign-in's Files.ReadWrite.AppFolder permission covers.
+    std::string receive_root() const override { return "Apps / Uplink"; }
+    bool browse_open(UploadControl&, std::string& err) override { return token(err); }
+    bool list(const std::string& folder_id, std::vector<CloudEntry>& out, UploadControl& uc, std::string& err) override
+    {
+        out.clear();
+        if (folder_id.find_first_of("/?#&% ") != std::string::npos) { err = "bad folder id"; return false; }
+        std::string url = cloud_endpoints().ms_graph +
+                          (folder_id.empty() ? std::string("/me/drive/special/approot/children") : "/me/drive/items/" + folder_id + "/children") +
+                          "?$select=id,name,size,folder,file&$top=200";
+        for (int guard = 0; guard < 500 && !url.empty(); guard++) {   // 500 pages of 200 = 100,000 entries
+            HttpResponse rs;
+            if (!authed("GET", url, Headers(), nullptr, 0, rs, err, uc)) return false;
+            if (rs.status == 404) return true;   // the app folder does not exist until something has been sent
+            if (rs.status != 200) { err = "OneDrive: " + api_error(rs); return false; }
+            cJSON* o = parse_json(rs.body);
+            cJSON* items = o ? cJSON_GetObjectItem(o, "value") : nullptr;
+            for (cJSON* f = cJSON_IsArray(items) ? items->child : nullptr; f; f = f->next) {
+                CloudEntry e;
+                e.id = jstr(f, "id");
+                e.name = jstr(f, "name");
+                if (e.id.empty()) continue;
+                if (e.name.empty()) e.name = "unnamed";
+                if (cJSON_GetObjectItem(f, "folder")) e.dir = true;
+                else {
+                    e.size = (uint64_t)jnum(f, "size");
+                    cJSON* file = cJSON_GetObjectItem(f, "file");
+                    cJSON* hashes = file ? cJSON_GetObjectItem(file, "hashes") : nullptr;
+                    std::string sha1 = jstr(hashes, "sha1Hash");   // personal accounts; work accounts only have quickXorHash
+                    if (!sha1.empty()) e.hash = "sha1:" + sha1;
+                }
+                out.push_back(e);
+            }
+            url = jstr(o, "@odata.nextLink");
+            if (o) cJSON_Delete(o);
+            if (uc.cancelled()) { err = "cancelled"; return false; }
+        }
+        sort_entries(out);
+        return true;
+    }
+    bool download(const CloudEntry& e, const std::string& path, UploadControl& uc, std::string& err) override
+    {
+        // /content answers with a redirect to a one-hour address; the redirect (and a fresh address on every resume) is handled by
+        // the HTTP layer, which also leaves the token off when the host changes.
+        return fetch_authed("GET", cloud_endpoints().ms_graph + "/me/drive/items/" + url_encode(e.id) + "/content", Headers(), e, path, uc, err);
+    }
+
 protected:
     bool refresh(std::string& err) override
     {
@@ -551,9 +932,14 @@ private:
         std::string item = cloud_endpoints().ms_graph + "/me/drive/special/approot:/" + url_encode(name);
         HttpResponse rs;
         if (size == 0) {
-            Headers h = bearer();
-            h.push_back({"Content-Type", "application/octet-stream"});
-            if (!call("PUT", item + ":/content?@microsoft.graph.conflictBehavior=rename", h, nullptr, 0, rs, err, uc.cancel)) return false;
+            for (int attempt = 0; attempt < 2; attempt++) {   // the token may have run out during a long batch
+                if (!token(err)) return false;
+                Headers h = bearer();
+                h.push_back({"Content-Type", "application/octet-stream"});
+                if (!call("PUT", item + ":/content?@microsoft.graph.conflictBehavior=rename", h, nullptr, 0, rs, err, uc.cancel)) return false;
+                if (rs.status == 401) { access_.clear(); continue; }
+                break;
+            }
             if (rs.status != 200 && rs.status != 201) { err = "OneDrive: " + api_error(rs); return false; }
             if (uc.progress) uc.progress(0, 0);
             return true;
@@ -576,7 +962,7 @@ private:
         const uint64_t kUnit = 327680;              // fragments must be multiples of 320 KiB
         const uint64_t kChunk = kUnit * 32;         // 10 MiB
         uint64_t off = 0;
-        int fails = 0;
+        int fails = 0, stalls = 0;
         std::vector<uint8_t> buf;
         while (off < size) {
             if (uc.cancelled()) { err = "cancelled"; return false; }
@@ -590,14 +976,21 @@ private:
                             [&](uint64_t sent, uint64_t) { if (uc.progress) uc.progress(base + sent, size); });
             if (got && (rs.status == 200 || rs.status == 201)) { off = size; break; }
             if (got && rs.status == 202) {
+                uint64_t before = off;
                 off = next_expected(rs.body, off + n);
                 fails = 0;
                 if (uc.progress) uc.progress(off, size);
+                if (off <= before) {   // nothing new was taken: do not spin on it for ever
+                    if (++stalls > 8) { err = "OneDrive is not taking the data"; return false; }
+                    if (!nap(uc, 1)) { err = "cancelled"; return false; }
+                } else stalls = 0;
                 continue;
             }
             if (err == "cancelled") return false;
             if (got && rs.status == 416) {   // fragment already there
+                uint64_t before = off;
                 off = query_offset(session, off, uc);
+                if (off <= before && ++stalls > 8) { err = "OneDrive upload is stuck"; return false; }
                 continue;
             }
             if (got && (rs.status == 404 || rs.status == 410)) { err = "The upload session expired."; return false; }
@@ -700,6 +1093,69 @@ public:
         return ok;
     }
 
+    // Receive: the app folder (Apps/Uplink in Dropbox). Needs the files.metadata.read and files.content.read permissions on the
+    // Dropbox app, and a fresh sign-in after they are turned on (see SETUP.md).
+    std::string receive_root() const override { return "Apps / Uplink"; }
+    bool browse_open(UploadControl&, std::string& err) override { return token(err); }
+    bool list(const std::string& folder_id, std::vector<CloudEntry>& out, UploadControl& uc, std::string& err) override
+    {
+        out.clear();
+        cJSON* req = cJSON_CreateObject();
+        cJSON_AddStringToObject(req, "path", folder_id.c_str());
+        cJSON_AddNumberToObject(req, "limit", 2000);
+        std::string body = json_text(req);
+        cJSON_Delete(req);
+        std::string url = cloud_endpoints().dropbox_api + "/2/files/list_folder";
+        for (int guard = 0; guard < 200; guard++) {
+            HttpResponse rs;
+            Headers h = {{"Content-Type", "application/json"}};
+            if (!authed("POST", url, h, (const uint8_t*)body.data(), body.size(), rs, err, uc)) return false;
+            if (rs.status == 401 && rs.body.find("missing_scope") != std::string::npos) { err = missing_read_scope(); return false; }
+            if (rs.status == 409 && rs.body.find("not_found") != std::string::npos) { out.clear(); return true; }   // nothing sent yet
+            if (rs.status != 200) { err = "Dropbox: " + api_error(rs); return false; }
+            cJSON* o = parse_json(rs.body);
+            cJSON* entries = o ? cJSON_GetObjectItem(o, "entries") : nullptr;
+            for (cJSON* f = cJSON_IsArray(entries) ? entries->child : nullptr; f; f = f->next) {
+                std::string tag = jstr(f, ".tag");
+                if (tag != "file" && tag != "folder") continue;
+                CloudEntry e;
+                e.id = jstr(f, "id");
+                e.name = jstr(f, "name");
+                if (e.id.empty()) continue;
+                if (e.name.empty()) e.name = "unnamed";
+                if (tag == "folder") e.dir = true;
+                else {
+                    e.size = (uint64_t)jnum(f, "size");
+                    std::string ch = jstr(f, "content_hash");
+                    if (!ch.empty()) e.hash = "dbx:" + ch;
+                }
+                out.push_back(e);
+            }
+            bool more = cJSON_IsTrue(o ? cJSON_GetObjectItem(o, "has_more") : nullptr);
+            std::string cursor = jstr(o, "cursor");
+            if (o) cJSON_Delete(o);
+            if (!more || cursor.empty()) break;
+            cJSON* c = cJSON_CreateObject();
+            cJSON_AddStringToObject(c, "cursor", cursor.c_str());
+            body = json_text(c);
+            cJSON_Delete(c);
+            url = cloud_endpoints().dropbox_api + "/2/files/list_folder/continue";
+            if (uc.cancelled()) { err = "cancelled"; return false; }
+        }
+        sort_entries(out);
+        return true;
+    }
+    bool download(const CloudEntry& e, const std::string& path, UploadControl& uc, std::string& err) override
+    {
+        cJSON* a = cJSON_CreateObject();
+        cJSON_AddStringToObject(a, "path", e.id.c_str());
+        std::string arg = ascii_json(json_text(a));
+        cJSON_Delete(a);
+        if (fetch_authed("POST", cloud_endpoints().dropbox_content + "/2/files/download", Headers{{"Dropbox-API-Arg", arg}}, e, path, uc, err)) return true;
+        if (err.find("refused to give out") != std::string::npos) err = missing_read_scope();
+        return false;
+    }
+
 protected:
     bool refresh(std::string& err) override
     {
@@ -722,6 +1178,11 @@ protected:
 
 private:
     std::string verifier_;
+
+    static std::string missing_read_scope()
+    {
+        return "Dropbox has not allowed reading yet. Turn on files.metadata.read and files.content.read for the app, then sign out and in again (SETUP.md).";
+    }
 
     void fetch_account()
     {
@@ -906,7 +1367,8 @@ public:
     bool upload(const std::string& path, const std::string& name, UploadControl& uc, std::string& err) override
     {
         hook(mega_, uc);
-        for (int attempt = 0; attempt < 2; attempt++) {
+        bool refound_folder = false, dropped_state = false;
+        for (int attempt = 0; attempt < 3; attempt++) {
             // resume an interrupted upload of this same file if we have its state
             MegaUploadState st;
             bool have = false;
@@ -920,7 +1382,8 @@ public:
             }
             if (uc.cancelled()) return false;
             // the folder may have been deleted on MEGA: look it up again once
-            if (attempt == 0 && (err.find("not found") != std::string::npos || err.find("access denied") != std::string::npos)) {
+            if (!refound_folder && (err.find("not found") != std::string::npos || err.find("access denied") != std::string::npos)) {
+                refound_folder = true;
                 store_remove_prefix("mega.resume.");
                 store_set("mega.folder", "");
                 std::string h;
@@ -928,13 +1391,63 @@ public:
                 store_set("mega.folder", h);
                 continue;
             }
+            // A saved upload address can go stale. If this was a resume and the failure is not just a dropped connection,
+            // forget the saved state and send the file again from the start, once, so one bad address cannot block it for good.
+            if (have && !dropped_state && !cloud_error_is_transient(err)) {
+                dropped_state = true;
+                logf("MEGA: the saved upload state did not work (%s), starting the file again", err.c_str());
+                store_remove_prefix("mega.resume.");
+                continue;
+            }
             return false;
         }
         return false;
     }
 
+    // Receive: the whole Cloud Drive. The file tree is read once when the browser opens and answered from memory after that.
+    std::string receive_root() const override { return "Cloud Drive"; }
+    bool browse_open(UploadControl& uc, std::string& err) override
+    {
+        recv_ = Mega();
+        hook(recv_, uc);
+        MegaSession s;
+        s.email = store_get("mega.email");
+        s.sid = store_get("mega.sid");
+        base64url_decode(store_get("mega.master"), s.master);
+        uc.say("Reconnecting to MEGA...");
+        if (!recv_.resume(s, err)) {
+            if (err.find("expired") != std::string::npos) sign_out();
+            return false;
+        }
+        uc.say("Reading your MEGA files...");
+        return recv_.load_tree(err);
+    }
+    bool list(const std::string& folder_id, std::vector<CloudEntry>& out, UploadControl& uc, std::string& err) override
+    {
+        out.clear();
+        hook(recv_, uc);
+        std::vector<MegaNodeInfo> nodes;
+        if (!recv_.list_children(folder_id, nodes, err)) return false;
+        for (const MegaNodeInfo& n : nodes) {
+            CloudEntry e;
+            e.id = n.handle;
+            e.name = n.name.empty() ? "unnamed" : n.name;
+            e.dir = n.dir;
+            e.size = n.size;
+            out.push_back(e);
+        }
+        return true;
+    }
+    bool download(const CloudEntry& e, const std::string& path, UploadControl& uc, std::string& err) override
+    {
+        hook(recv_, uc);
+        auto prog = [&](uint64_t d, uint64_t t) { if (uc.progress) uc.progress(d, t); };
+        return recv_.download_file(e.id, path, prog, err);
+    }
+
 private:
     Mega mega_;     // used for uploads
+    Mega recv_;     // used for browsing and downloads
     Mega signin_;   // keeps a sign-in that is waiting for a two-factor code
     void hook(Mega& m, UploadControl& uc)
     {

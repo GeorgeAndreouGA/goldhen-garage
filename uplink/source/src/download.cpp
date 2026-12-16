@@ -1,0 +1,245 @@
+#include "download.h"
+#include "platform.h"
+
+#include <sys/time.h>
+#include <sys/statvfs.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <stdio.h>
+#include <errno.h>
+
+namespace {
+
+const int kMaxDepth = 8;
+const size_t kMaxFiles = 20000;
+
+pthread_t g_thread;
+bool g_running = false;
+
+int64_t now_ms()
+{
+    struct timeval tv;
+    gettimeofday(&tv, nullptr);
+    return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+}
+
+struct Job {
+    Provider* p;
+    std::vector<RecvItem> items;
+    std::string dest;
+    UploadStatus* st;
+};
+
+// Smoothed bytes/second from the running total.
+struct Meter {
+    int64_t last_ms = 0;
+    uint64_t last_bytes = 0;
+    double speed = 0;
+    void sample(UploadStatus* st, uint64_t total_now)
+    {
+        int64_t t = now_ms();
+        if (last_ms == 0) { last_ms = t; last_bytes = total_now; return; }
+        if (t - last_ms < 700) return;
+        double inst = (double)(total_now - last_bytes) * 1000.0 / (double)(t - last_ms);
+        speed = speed == 0 ? inst : speed * 0.7 + inst * 0.3;
+        last_ms = t;
+        last_bytes = total_now;
+        st->speed = speed;
+    }
+};
+
+void set_stage(UploadStatus* st, const char* stage, const std::string& cur)
+{
+    pthread_mutex_lock(&st->lock);
+    st->stage = stage;
+    st->current = cur;
+    pthread_mutex_unlock(&st->lock);
+}
+
+void add_error(UploadStatus* st, const std::string& e)
+{
+    pthread_mutex_lock(&st->lock);
+    st->errors.push_back(e);
+    pthread_mutex_unlock(&st->lock);
+}
+
+// "photo.png" -> "photo (2).png" (the first free number), so an earlier download is never overwritten.
+std::string free_name(const std::string& path)
+{
+    if (!local_exists(path)) return path;
+    std::string dir = path_dirname(path), base = path_basename(path), stem = base, ext;
+    size_t dot = base.rfind('.');
+    if (dot != std::string::npos && dot > 0 && base.size() - dot <= 12) { stem = base.substr(0, dot); ext = base.substr(dot); }
+    for (int n = 2; n < 10000; n++) {
+        std::string cand = path_join(dir, strf("%s (%d)%s", stem.c_str(), n, ext.c_str()));
+        if (!local_exists(cand)) return cand;
+    }
+    return path;
+}
+
+void expand_dir(Provider* p, const CloudEntry& dir, const std::string& rel, int depth, std::vector<RecvItem>& out, bool& cut, UploadControl& uc,
+                std::string& err, bool& failed)
+{
+    if (failed) return;
+    if (depth >= kMaxDepth) { cut = true; return; }
+    std::vector<CloudEntry> kids;
+    if (!p->list(dir.id, kids, uc, err)) { failed = true; return; }
+    for (const CloudEntry& k : kids) {
+        if (uc.cancelled()) { err = "cancelled"; failed = true; return; }
+        std::string r = rel + "/" + safe_local_name(k.name);
+        if (k.dir) { expand_dir(p, k, r, depth + 1, out, cut, uc, err, failed); if (failed) return; }
+        else {
+            if (out.size() >= kMaxFiles) { cut = true; return; }
+            out.push_back(RecvItem{k, r});
+        }
+    }
+}
+
+void* run(void* arg)
+{
+    Job* j = (Job*)arg;
+    UploadStatus* st = j->st;
+    Provider* p = j->p;
+    Meter meter;
+    uint64_t finished_bytes = 0;
+
+    UploadControl uc;
+    uc.cancel = [st]() { return st->cancel; };
+    uc.status = [st](const std::string& s) {
+        pthread_mutex_lock(&st->lock);
+        st->note = s;
+        pthread_mutex_unlock(&st->lock);
+    };
+
+    set_stage(st, "connecting", p->title());
+    std::string err;
+    bool ready = p->browse_open(uc, err);
+    if (!ready) { add_error(st, err.empty() ? "could not connect" : err); }
+
+    for (size_t i = 0; ready && i < j->items.size() && !st->cancel; i++) {
+        RecvItem& it = j->items[i];
+        pthread_mutex_lock(&st->lock);
+        st->index = (int)i + 1;
+        st->file_done = 0;
+        st->file_size = it.e.size;
+        st->note.clear();
+        pthread_mutex_unlock(&st->lock);
+        set_stage(st, "downloading", it.rel);
+
+        std::string target = path_join(j->dest, it.rel);
+        std::string dir = path_dirname(target);
+        if (!local_mkdirs(dir)) {
+            add_error(st, it.rel + ": cannot make the folder " + dir + " (" + sys_err(errno) + ")");
+            finished_bytes += it.e.size;
+            pthread_mutex_lock(&st->lock); st->done = finished_bytes; pthread_mutex_unlock(&st->lock);
+            continue;
+        }
+        // Room for it? statvfs on the console can say nothing useful; a zero answer counts as "unknown".
+        struct statvfs sv;
+        if (it.e.size > 0 && statvfs(dir.c_str(), &sv) == 0 && sv.f_frsize != 0 && sv.f_bavail != 0) {
+            uint64_t freeb = (uint64_t)sv.f_bavail * sv.f_frsize;
+            if (freeb < it.e.size + (16u << 20)) {
+                add_error(st, strf("%s: not enough free space (%s needed, %s free)", it.rel.c_str(), human_size(it.e.size).c_str(), human_size(freeb).c_str()));
+                finished_bytes += it.e.size;
+                pthread_mutex_lock(&st->lock); st->done = finished_bytes; pthread_mutex_unlock(&st->lock);
+                continue;
+            }
+        }
+
+        std::string part = target + ".part";
+        unlink(part.c_str());   // a leftover from an earlier run is not trusted; retries inside this run do carry on from it
+        uc.progress = [&](uint64_t d, uint64_t t) {
+            pthread_mutex_lock(&st->lock);
+            st->file_done = d;
+            if (t > 0) st->file_size = t;
+            st->done = finished_bytes + d;
+            meter.sample(st, st->done);
+            pthread_mutex_unlock(&st->lock);
+        };
+        bool ok = false;
+        std::string e2;
+        for (int attempt = 0; attempt < 3 && !st->cancel; attempt++) {
+            e2.clear();
+            ok = p->download(it.e, part, uc, e2);
+            if (ok || st->cancel || !cloud_error_is_transient(e2)) break;
+            logf("download of %s failed (%s), trying again", it.rel.c_str(), e2.c_str());
+            for (int w = 0; w < 12 && !st->cancel; w++) usleep(250000);
+        }
+        if (ok) {
+            std::string final_path = free_name(target);
+            if (rename(part.c_str(), final_path.c_str()) != 0) {
+                ok = false;
+                e2 = strf("cannot move the finished file into place (%s)", sys_err(errno));
+            }
+        }
+        if (!ok) unlink(part.c_str());
+        pthread_mutex_lock(&st->lock);
+        if (ok) st->ok_count++;
+        else if (!st->cancel) st->errors.push_back(it.rel + ": " + (e2.empty() ? "failed" : e2));
+        pthread_mutex_unlock(&st->lock);
+        finished_bytes += it.e.size;
+        pthread_mutex_lock(&st->lock);
+        st->done = finished_bytes;
+        pthread_mutex_unlock(&st->lock);
+    }
+
+    pthread_mutex_lock(&st->lock);
+    st->note.clear();
+    int total = (int)j->items.size();
+    if (st->cancel) st->summary = strf("Stopped. %d of %d received from %s.", st->ok_count, total, p->title().c_str());
+    else if (st->ok_count == total) { st->summary = strf("%d file%s received from %s.", total, total == 1 ? "" : "s", p->title().c_str()); st->ok = true; }
+    else st->summary = strf("%d of %d received from %s.", st->ok_count, total, p->title().c_str());
+    st->finished = true;
+    pthread_mutex_unlock(&st->lock);
+    delete j;
+    return nullptr;
+}
+
+} // namespace
+
+bool download_expand(Provider* p, const std::vector<CloudEntry>& picked, std::vector<RecvItem>& out, std::string& note, UploadControl& uc, std::string& err)
+{
+    out.clear();
+    note.clear();
+    bool cut = false, failed = false;
+    for (const CloudEntry& e : picked) {
+        if (uc.cancelled()) { err = "cancelled"; return false; }
+        std::string r = safe_local_name(e.name);
+        if (e.dir) expand_dir(p, e, r, 1, out, cut, uc, err, failed);
+        else if (out.size() < kMaxFiles) out.push_back(RecvItem{e, r});
+        else cut = true;
+        if (failed) return false;
+    }
+    if (cut) note = strf("Only the first %zu files (and %d folder levels) are taken; pick smaller folders for the rest.", kMaxFiles, kMaxDepth);
+    return true;
+}
+
+void download_start(Provider* p, const std::vector<RecvItem>& items, const std::string& dest_dir, UploadStatus* st)
+{
+    Job* j = new Job{p, items, dest_dir, st};
+    st->all = 0;
+    for (auto& it : items) st->all += it.e.size;
+    st->total = (int)items.size();
+    st->started_ms = now_ms();
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 4 * 1024 * 1024);   // the console's default stack is small
+    g_running = pthread_create(&g_thread, &at, run, j) == 0;
+    pthread_attr_destroy(&at);
+    if (!g_running) { st->finished = true; st->summary = "Could not start the download thread."; delete j; }
+}
+
+void download_wait()
+{
+    if (g_running) { pthread_join(g_thread, nullptr); g_running = false; }
+}
+
+void download_clean_partials(const std::string& dest_dir)
+{
+    std::vector<LocalEntry> ents;
+    if (!local_list(dest_dir, ents)) return;
+    for (auto& e : ents) {
+        if (e.dir || e.name.size() < 6 || e.name.compare(e.name.size() - 5, 5, ".part") != 0) continue;
+        if (unlink(path_join(dest_dir, e.name).c_str()) == 0) logf("removed a half-finished download: %s", e.name.c_str());
+    }
+}

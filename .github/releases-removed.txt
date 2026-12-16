@@ -21,3 +21,4 @@ emberly-v2.4.2-r3
 emberly-v2.4.4
 emberly-v2.4.4-r2
 uplink-v1.00
+uplink-v1.01

@@ -1,13 +1,13 @@
 # Uplink
 
-A homebrew app for a jailbroken PS4 (GoldHEN) that sends files from the console to **Google Drive, Dropbox, OneDrive or MEGA**: your screenshots and video clips, zipped save folders, anything on a USB drive, or any folder you pick.
+A homebrew app for a jailbroken PS4 (GoldHEN) that sends files from the console to **Google Drive, Dropbox, OneDrive or MEGA**: your screenshots and video clips, zipped save folders, anything on a USB drive, or any folder you pick. **Receive** goes the other way: look through your cloud on the console and bring files or whole folders back down, to the console or a USB drive.
 
 Uplink looks like a piece of airmail (cream paper, a red and blue border, tickets and rubber stamps) and plays a calm tune while it is open. Triangle on the main screen switches the music off, and it stays off ([more below](#music)).
 
-**Tested on a PS4: not yet.** It builds, links and runs in a desktop test build, where every screen was clicked through and the uploads were checked byte for byte. MEGA was also tried against the real MEGA servers with a throwaway account. Nobody has run it on a console, and Google Drive, Dropbox and OneDrive have only been tried against a local stand-in for their servers, because each of them needs its own registration first (see [SETUP.md](SETUP.md)). If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
+**Tested on a PS4: not yet.** It builds, links and runs in a desktop test build, where every screen was clicked through and the uploads and downloads were checked byte for byte. MEGA was also tried against the real MEGA servers with a throwaway account, both ways. Nobody has run it on a console, and Google Drive, Dropbox and OneDrive have only been tried against a local stand-in for their servers, because each of them needs its own registration first (see [SETUP.md](SETUP.md)). If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
 
 ![home](screenshots/home.jpg)
-*(Desktop test build with a fake file tree, not a console capture.)*
+*(Desktop test build with a fake file tree, not a console capture. The same goes for every picture on this page.)*
 
 ## Install
 
@@ -70,11 +70,47 @@ Uploads pick up where they stopped after a dropped connection, and a transient e
 | Dropbox | `Apps/<your Dropbox app's name>` |
 | OneDrive | `Apps/<your Microsoft app's name>` |
 
-Google Drive, Dropbox and OneDrive only let Uplink see what it uploaded itself. MEGA has no such limit, so a MEGA sign-in can in principle reach the whole account. Uplink only creates its own folder and uploads into it.
+Google Drive, Dropbox and OneDrive only let Uplink see what it uploaded itself (Dropbox and OneDrive: the whole Uplink app folder). MEGA has no such limit, so a MEGA sign-in can in principle reach the whole account. Uplink only creates its own folder and uploads into it. Receive is the one place it reads further: it shows what is in the folders listed above, and on MEGA the whole Cloud Drive.
 
 ### About save data
 
 The saves are zipped as they sit on the console: the raw, encrypted save files. They restore only to the same console and the same user, and there is no restore in Uplink. They are a safety copy, or a way to carry them off the console. For saves you can move between consoles, use [Apollo Save Tool](https://github.com/bucanero/apollo-ps4).
+
+## Receiving files
+
+**Receive** is Send in reverse. Pick an account (if you have several), then walk through its folders:
+
+| Button | Does |
+| --- | --- |
+| **X** | open a folder, or tick a file |
+| **Square** | tick or untick the highlighted file or folder |
+| **OPTIONS** | tick every file in this folder |
+| **Triangle** | get what is ticked |
+| **Circle** | up one folder, or leave from the top |
+
+![pick an account](screenshots/receive-from.jpg)
+
+![pick files](screenshots/receive-pick.jpg)
+
+A ticked folder comes down with everything inside it (up to eight levels and 20,000 files in one go). Then, if a USB drive is plugged in, Uplink asks where the files should go; otherwise they go to `/data/uplink/downloads`. On a USB drive they go into a folder called `Uplink`. The choice is remembered.
+
+![save to](screenshots/receive-save-to.jpg)
+
+![confirm](screenshots/receive-confirm.jpg)
+
+![receiving](screenshots/receive-progress.jpg)
+
+![received](screenshots/receive-done.jpg)
+
+What to expect:
+
+- Folders keep their layout. A file that is already on the console is **never replaced**: the new copy gets a number, like `photo (2).jpg`.
+- Every file is checked as it arrives: against the service's checksum where it gives one (Google Drive, Dropbox, OneDrive for personal accounts), and against MEGA's own integrity check for MEGA. A file that fails is deleted rather than kept. A file arrives under a temporary `.part` name and is renamed once it is complete, so a half-finished download never looks like a finished one.
+- A dropped connection is carried on from where it stopped, up to six times per file, and a stale sign-in is refreshed on the way.
+- It stops quietly rather than fill the console's disk: a file that will not fit is skipped and listed at the end.
+- On MEGA the whole Cloud Drive is shown. Uplink reads the folder tree once when you open it (a large account takes a moment), decrypts the names and files on the console, and checks MEGA's integrity code at the end of each file.
+- Google Drive's code sign-in only allows the `drive.file` permission, so Receive shows **only the files Uplink itself uploaded** into `PS4 Uplink` (Docs, Sheets and shortcuts are left out: there is no file to copy). Dropbox and OneDrive show their Uplink app folder. Dropbox also needs read permission switched on for your app, see [SETUP.md](SETUP.md).
+- A save you bring back is the same zip you sent. It stays encrypted, and Uplink does not unpack it or put it back into a game.
 
 ## Music
 
@@ -91,7 +127,9 @@ Hear it first: [music-preview.mp3](music-preview.mp3) (one pass of the tune, ren
 
 ## What it can't do
 
-- It only uploads. It doesn't download, list or delete anything in your cloud account.
+- It never deletes or changes anything in your cloud account. Sending adds files; Receive only reads.
+- Receive can't see all of Google Drive (see above), and it doesn't unpack saves or put them back into a game.
+- Receive copies files down; it isn't a sync. Nothing is watched or kept up to date.
 - No local or network shares (SMB, FTP, WebDAV, S3): the four cloud services only.
 - It isn't a background sync. The console has to stay on and in the app while it sends.
 
@@ -103,6 +141,8 @@ Hear it first: [music-preview.mp3](music-preview.mp3) (one pass of the tune, ren
 | `/data/uplink/clients.json` | The IDs from [SETUP.md](SETUP.md), if you typed or copied them in |
 | `/data/uplink/log.txt` | Log. Attach it to a bug report |
 | `/data/uplink/tmp/` | Where folders are zipped before upload. Cleaned up afterwards |
+| `/data/uplink/downloads/` | Where Receive puts files unless you pick a USB drive. Yours to keep or delete |
+| `<USB drive>/Uplink/` | Where Receive puts files when you pick a USB drive |
 
 ## Build
 
@@ -122,7 +162,7 @@ The desktop build draws into memory instead of the screen, so it can be driven b
 UPLINK_ROOT=/tmp/fake UPLINK_ASSETS=assets UPLINK_SCRIPT="W3 D X W3 @accounts" bin/uplink-host
 ```
 
-`UPLINK_SCRIPT` takes `U D L R X O S T` (buttons; **O** on the main screen leaves the program, on the desktop build only), `1 2` (L1, R1), `W<n>` (wait n frames), `@name` (save `name.ppm`) and `'text` (answer the next keyboard prompt). `UPLINK_PROFILE=1` prints how long drawing a frame takes. `UPLINK_ROOT` is a stand-in for the console's file system. `UPLINK_MOCK=http://127.0.0.1:PORT` sends Google, Microsoft and Dropbox traffic to `tests/mock_cloud.py`.
+`UPLINK_SCRIPT` takes `U D L R X O S T` (buttons; **O** on the main screen leaves the program, on the desktop build only), `1 2` (L1, R1), `W<n>` (wait n frames), `@name` (save `name.ppm`) and `'text` (answer the next keyboard prompt). `UPLINK_PROFILE=1` prints how long drawing a frame takes. `UPLINK_ROOT` is a stand-in for the console's file system. `UPLINK_MOCK=http://127.0.0.1:PORT` sends Google, Microsoft and Dropbox traffic to `tests/mock_cloud.py`; start that with `MOCK_LIB=<folder with gdrive/, onedrive/ and dropbox/ trees>` to give Receive something to browse.
 
 Tools, in `tools/`:
 
@@ -131,9 +171,10 @@ Tools, in `tools/`:
 
 Tests, all in `tests/`:
 
-- `run_cloud_test.sh <cacert.pem>` runs Drive, OneDrive and Dropbox uploads (including injected failures) against the mock server and compares every received file with its source.
+- `run_cloud_test.sh <cacert.pem>` runs Drive, OneDrive and Dropbox uploads (including injected failures) against the mock server and compares every received file with its source. It then browses and downloads a folder tree from the same mock, paged and in the wrong order, with an expired token, a 503, a connection cut halfway through a download, a redirect to another host (OneDrive, which must not receive the token), a wrong checksum and a Dropbox app without read permission, and checks that the received tree is identical to the one served.
+- `run_upload_test.sh` and `run_download_test.sh` drive the upload and download runners with a scripted fake provider: retries, skipped items, no overwriting, no room left, cancelling, no leftover `.part` files.
 - `mega_crypto_test.cpp` checks MEGA's key derivation and RSA maths against vectors made with independent libraries.
-- `mega_live.cpp` creates a throwaway anonymous MEGA account, uploads files of many sizes (one cut off halfway and resumed), and prints what to check.
+- `mega_live.cpp` creates a throwaway anonymous MEGA account, uploads files of many sizes (one cut off halfway and resumed), then reads them all back, once through the MEGA client and once through the provider and download runner the app uses, and compares every byte.
 
 If you build your own copy, you can bake your IDs in by creating `source/src/clients.local.h` (it is in `.gitignore`):
 
@@ -143,7 +184,7 @@ static const char* kBuiltinClients = R"({"google.client_id":"...","google.client
 
 ## How MEGA works here
 
-There is no official MEGA client for consoles, and MEGA's own SDK is a large C++ project with many dependencies, so Uplink carries a small one of its own: login (including the proof-of-work puzzle MEGA added in 2025, and two-factor), the folder lookup, and chunked uploads with MEGA's end-to-end encryption (AES-CTR with a chunk MAC). It builds on mbedTLS. The protocol follows the open-source [MEGA SDK](https://github.com/meganz/sdk) (BSD-2-Clause) and was checked against the Python `mega.py` library by decrypting what Uplink uploaded.
+There is no official MEGA client for consoles, and MEGA's own SDK is a large C++ project with many dependencies, so Uplink carries a small one of its own: login (including the proof-of-work puzzle MEGA added in 2025, and two-factor), the folder lookup, chunked uploads with MEGA's end-to-end encryption (AES-CTR with a chunk MAC), and the way back: reading the file tree, decrypting names, and downloading with the chunk MACs checked. It builds on mbedTLS. The protocol follows the open-source [MEGA SDK](https://github.com/meganz/sdk) (BSD-2-Clause) and was checked against the Python `mega.py` library by decrypting what Uplink uploaded.
 
 ## Licences and credits
 

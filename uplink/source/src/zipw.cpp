@@ -108,10 +108,11 @@ bool zip_folder(const std::string& dir, const std::string& zip_path, const std::
                 const std::function<void(uint64_t, uint64_t)>& progress, const std::function<bool()>& cancel, std::string& err)
 {
     crc_init();
+    if (!local_is_dir(dir)) { err = "the folder is not there any more"; return false; }
     std::vector<Item> items;
     uint64_t total = 0;
     collect(dir, root_name, items, total);
-    if (items.empty()) { err = "the folder is empty"; return false; }
+    if (items.empty()) { err = "the folder has nothing in it that can be sent"; return false; }
 
     local_mkdirs(path_dirname(zip_path));
     FILE* out = fopen(zip_path.c_str(), "wb+");

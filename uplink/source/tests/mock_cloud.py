@@ -7,8 +7,14 @@ connection, one 503) to check that uploads carry on where they left off.
 
   mock_cloud.py PORT OUTDIR
 Received files land in OUTDIR/<provider>/<name>.
+
+Receive (browsing and downloading) is served from the folder tree in $MOCK_LIB/{gdrive,onedrive,dropbox}: lists come
+back a few entries per page ($MOCK_PAGE, default 3), in the wrong order on purpose, and each service has its checksums
+and a first-download fault (expired token, a 503, a connection cut half-way through big.bin) so the client's
+resume code runs. A file named badhash.bin is announced with the checksum of other bytes. A file named .noscope in
+$MOCK_LIB/dropbox makes Dropbox answer missing_scope.
 """
-import hashlib, json, os, sys, threading, time, urllib.parse
+import base64, hashlib, json, os, re, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1]); OUT = sys.argv[2]
@@ -16,6 +22,33 @@ BASE = f"http://127.0.0.1:{PORT}"
 lock = threading.Lock()
 state = {"polls": {}, "sessions": {}, "faults": {"drive_503": True, "drive_drop": True, "ms_503": True, "dbx_503": True, "dbx_offset": True}, "n": 0,
          "log": []}
+LIB = os.environ.get("MOCK_LIB", "")
+PAGE = int(os.environ.get("MOCK_PAGE", "3"))
+DL_FAULTS = {}   # (provider, kind) -> already fired
+
+
+def enc(path): return base64.urlsafe_b64encode(path.encode()).decode().rstrip("=")
+def dec(i): return base64.urlsafe_b64decode(i + "=" * (-len(i) % 4)).decode() if i else ""
+
+
+def lib_list(prov, rel):
+    d = os.path.join(LIB, prov, rel)
+    if not LIB or not os.path.isdir(d): return None
+    out = []
+    for n in sorted(os.listdir(d), reverse=True):   # the client has to sort them itself
+        if n.startswith("."): continue
+        full = os.path.join(d, n)
+        out.append({"name": n, "rel": (rel + "/" + n) if rel else n, "dir": os.path.isdir(full),
+                    "size": 0 if os.path.isdir(full) else os.path.getsize(full)})
+    return out
+
+
+def lib_hashes(prov, rel):
+    data = open(os.path.join(LIB, prov, rel), "rb").read()
+    if os.path.basename(rel) == "badhash.bin": data = b"these are not the bytes"
+    blocks = [hashlib.sha256(data[i:i + (4 << 20)]).digest() for i in range(0, len(data), 4 << 20)]
+    return {"md5": hashlib.md5(data).hexdigest(), "sha1": hashlib.sha1(data).hexdigest().upper(),
+            "dbx": hashlib.sha256(b"".join(blocks)).hexdigest()}
 
 
 def save(provider, name, data):
@@ -44,6 +77,53 @@ class H(BaseHTTPRequestHandler):
         self.close_connection = True
         self.connection.close()
 
+    def fire_once(self, prov, kind):
+        k = (prov, kind)
+        if k in DL_FAULTS: return False
+        DL_FAULTS[k] = True
+        return True
+
+    def serve_file(self, prov, rel, headers=None):
+        """Sends a library file with Range support. Each provider gets its first-download faults here."""
+        path = os.path.join(LIB, prov, rel)
+        if not LIB or not os.path.isfile(path): return self.send(404, {"error": {"message": "not found: " + rel}})
+        name = os.path.basename(rel)
+        if name == "readme.txt" and self.fire_once(prov, "503"): return self.send(503, {"error": {"message": "busy"}})
+        data = open(path, "rb").read()
+        total = len(data)
+        rng = self.headers.get("Range")
+        start = 0
+        if rng and rng.startswith("bytes="):
+            start = int(rng[6:].split("-")[0] or 0)
+            if start >= total: return self.send(416, {"error": {"message": "range"}})
+        chunk = data[start:]
+        chunked = name.endswith(".zip")   # the real services often answer downloads with Transfer-Encoding: chunked
+        h = {"Content-Type": "application/octet-stream"}
+        h["Transfer-Encoding" if chunked else "Content-Length"] = "chunked" if chunked else str(len(chunk))
+        if rng: h["Content-Range"] = f"bytes {start}-{total - 1}/{total}"
+        h.update(headers or {})
+        self.send_response(206 if rng else 200)
+        for k, v in h.items(): self.send_header(k, v)
+        self.end_headers()
+        if chunked:
+            for i in range(0, len(chunk), 700):
+                part = chunk[i:i + 700]
+                self.wfile.write(b"%x\r\n" % len(part) + part + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+            return
+        if name == "big.bin" and not rng and self.fire_once(prov, "drop"):
+            self.wfile.write(chunk[:len(chunk) // 3]); self.wfile.flush(); return self.drop()   # cut off part-way
+        slow = float(os.environ.get("MOCK_DL_DELAY", "0"))   # seconds per 64 KiB, to watch progress screens
+        if slow > 0:
+            for i in range(0, len(chunk), 65536):
+                self.wfile.write(chunk[i:i + 65536]); self.wfile.flush(); time.sleep(slow)
+            return
+        self.wfile.write(chunk)
+
+    def page(self, entries, token):
+        skip = int(token or 0)
+        return entries[skip:skip + PAGE], (skip + PAGE if skip + PAGE < len(entries) else None)
+
     def route(self, method):
         u = urllib.parse.urlparse(self.path); p = u.path; q = urllib.parse.parse_qs(u.query)
         body = self.body()
@@ -65,6 +145,24 @@ class H(BaseHTTPRequestHandler):
             if c < 3: return self.send(428, {"error": "authorization_pending"})
             return self.send(200, {"access_token": "GAT0", "refresh_token": "GREFRESH", "expires_in": 3599, "token_type": "Bearer"})
         if p == "/google/drive/v3/about": return self.send(200, {"user": {"emailAddress": "tester@gmail.com"}})
+        if p == "/google/drive/v3/files" and method == "GET" and "in parents" in (q.get("q") or [""])[0]:
+            if not self.headers.get("Authorization", "").startswith("Bearer GAT"): return self.send(401, {"error": {"message": "bad token"}})
+            m = re.search(r"'([^']+)' in parents", q["q"][0])
+            rel = "" if m.group(1) == "FOLDER1" else dec(m.group(1))
+            ents = lib_list("gdrive", rel)
+            if ents is None: return self.send(404, {"error": {"message": "File not found"}})
+            ents, nxt = self.page(ents, (q.get("pageToken") or [""])[0])
+            files = []
+            for e in ents:
+                if e["dir"]: files.append({"id": enc(e["rel"]), "name": e["name"], "mimeType": "application/vnd.google-apps.folder"})
+                elif e["name"].endswith(".gdoc"): files.append({"id": enc(e["rel"]), "name": e["name"], "mimeType": "application/vnd.google-apps.document"})
+                else: files.append({"id": enc(e["rel"]), "name": e["name"], "mimeType": "application/octet-stream", "size": str(e["size"]),
+                                    "md5Checksum": lib_hashes("gdrive", e["rel"])["md5"]})
+            return self.send(200, dict({"files": files}, **({"nextPageToken": str(nxt)} if nxt else {})))
+        if p.startswith("/google/drive/v3/files/") and method == "GET" and (q.get("alt") or [""])[0] == "media":
+            if self.fire_once("gdrive", "401") or not self.headers.get("Authorization", "").startswith("Bearer GAT"):
+                return self.send(401, {"error": {"message": "Invalid Credentials"}})
+            return self.serve_file("gdrive", dec(p.rsplit("/", 1)[1]))
         if p == "/google/drive/v3/files" and method == "GET":
             return self.send(200, {"files": [{"id": "FOLDER1"}]} if state.get("gfolder") else {"files": []})
         if p == "/google/drive/v3/files" and method == "POST":
@@ -120,6 +218,30 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, {"uploadUrl": f"{BASE}/ms/upload/{sid}"})
             if name.endswith(":/content") and method == "PUT":
                 name = name[:-len(":/content")]; save("onedrive", name, body); return self.send(201, {"id": "EMPTYFILE"})
+        mm = re.match(r"^/ms/v1\.0/me/drive/(special/approot|items/([^/]+))/children$", p)
+        if mm and method == "GET":
+            if not self.headers.get("Authorization", "").startswith("Bearer MAT"): return self.send(401, {"error": {"code": "InvalidAuthenticationToken"}})
+            ents = lib_list("onedrive", dec(mm.group(2) or ""))
+            if ents is None: return self.send(404, {"error": {"code": "itemNotFound"}})
+            ents, nxt = self.page(ents, (q.get("$skiptoken") or [""])[0])
+            items = []
+            for e in ents:
+                it = {"id": enc(e["rel"]), "name": e["name"], "size": e["size"]}
+                if e["dir"]: it["folder"] = {"childCount": 1}
+                else: it["file"] = {"mimeType": "application/octet-stream", "hashes": {"sha1Hash": lib_hashes("onedrive", e["rel"])["sha1"]}}
+                items.append(it)
+            out = {"value": items}
+            if nxt: out["@odata.nextLink"] = f"{BASE}{p}?$select=id,name,size,folder,file&$top=200&$skiptoken={nxt}"
+            return self.send(200, out)
+        mm = re.match(r"^/ms/v1\.0/me/drive/items/([^/]+)/content$", p)
+        if mm and method == "GET":
+            if self.fire_once("onedrive", "401") or not self.headers.get("Authorization", "").startswith("Bearer MAT"):
+                return self.send(401, {"error": {"code": "InvalidAuthenticationToken"}})
+            # a different host name, as the real service sends the file from somewhere else
+            return self.send(302, None, {"Location": f"http://localhost:{PORT}/ms-cdn/{mm.group(1)}?tempauth=abc"})
+        if p.startswith("/ms-cdn/") and method == "GET":
+            if "Authorization" in self.headers: return self.send(401, {"error": {"code": "token leaked to the download host"}})
+            return self.serve_file("onedrive", dec(p.rsplit("/", 1)[1]))
         if p.startswith("/ms/upload/") and method == "PUT":
             if "Authorization" in self.headers: return self.send(401, {"error": {"code": "unauthorized"}})
             s = state["sessions"][p.rsplit("/", 1)[1]]
@@ -144,10 +266,31 @@ class H(BaseHTTPRequestHandler):
             if f("refresh_token") != "DREFRESH": return self.send(400, {"error": "invalid_grant"})
             return self.send(200, {"access_token": "DAT1", "expires_in": 14400, "token_type": "bearer"})
         if p == "/dbx/2/users/get_current_account": return self.send(200, {"email": "tester@dropbox.com"})
+        noscope = LIB and os.path.exists(os.path.join(LIB, "dropbox", ".noscope"))
+        if p in ("/dbx/2/files/list_folder", "/dbx/2/files/list_folder/continue") and method == "POST":
+            if not self.headers.get("Authorization", "").startswith("Bearer DAT"): return self.send(401, {"error_summary": "invalid_access_token/"})
+            if noscope: return self.send(401, {"error_summary": "missing_scope/", "error": {".tag": "missing_scope", "required_scope": "files.metadata.read"}})
+            arg = json.loads(body)
+            if p.endswith("/continue"): skip, rel = arg["cursor"].split("|", 1); skip = int(skip)
+            else:
+                skip = 0; pth = arg["path"]
+                rel = "" if pth == "" else dec(pth[3:]) if pth.startswith("id:") else pth.strip("/")
+            ents = lib_list("dropbox", rel)
+            if ents is None: return self.send(409, {"error_summary": "path/not_found/..", "error": {".tag": "path", "path": {".tag": "not_found"}}})
+            part = ents[skip:skip + PAGE]
+            out = []
+            for e in part:
+                if e["dir"]: out.append({".tag": "folder", "name": e["name"], "id": "id:" + enc(e["rel"])})
+                else: out.append({".tag": "file", "name": e["name"], "id": "id:" + enc(e["rel"]), "size": e["size"], "content_hash": lib_hashes("dropbox", e["rel"])["dbx"]})
+            more = skip + PAGE < len(ents)
+            return self.send(200, {"entries": out, "cursor": f"{skip + PAGE}|{rel}", "has_more": more})
         if p.startswith("/dbx-content/2/files/"):
             if not self.headers.get("Authorization", "").startswith("Bearer DAT"): return self.send(401, {"error_summary": "invalid_access_token/"})
             arg = json.loads(self.headers["Dropbox-API-Arg"])
             op = p.rsplit("/", 1)[1]
+            if op == "download":
+                if noscope or self.fire_once("dropbox", "401"): return self.send(401, {"error_summary": "missing_scope/" if noscope else "expired_access_token/"})
+                return self.serve_file("dropbox", dec(arg["path"][3:]))
             if op == "upload":
                 save("dropbox", arg["path"].lstrip("/"), body); return self.send(200, {"name": arg["path"]})
             if op == "start":
