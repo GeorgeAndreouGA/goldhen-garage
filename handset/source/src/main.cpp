@@ -1,0 +1,102 @@
+// Handset - turn the PS4 into something a phone can drive: launch games, send files, trade notes.
+#include "common.h"
+#include "platform.h"
+#include "app.h"
+#include "server.h"
+#include "tv.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static void load_assets(const std::string& dir)
+{
+    struct A { const char* file; const char* mime; };
+    static const A list[] = {
+        {"index.html", "text/html; charset=utf-8"},
+        {"app.js", "text/javascript; charset=utf-8"},
+        {"style.css", "text/css; charset=utf-8"},
+        {"bedstead.woff2", "font/woff2"},
+        {"manifest.webmanifest", "application/manifest+json"},
+        {"icon.png", "image/png"},
+    };
+    for (auto& a : list) {
+        std::string d;
+        if (read_text_file(path_join(dir, a.file), d)) server_add_asset(std::string("/") + a.file, a.mime, d);
+        else logf("asset missing: %s", a.file);
+    }
+}
+
+int main()
+{
+    setvbuf(stdout, NULL, _IONBF, 0);
+#ifdef __PS4__
+    const std::string assets = "/app0/assets/misc";
+#else
+    const std::string assets = getenv("HANDSET_ASSETS") ? getenv("HANDSET_ASSETS") : "assets/misc";
+#endif
+    // Everything that lives in the package is read first: /app0 disappears from view once platform_init() escapes the sandbox.
+    std::string err;
+    std::string index_probe;
+    bool assets_ok = read_text_file(path_join(assets, "index.html"), index_probe);
+    // the assets go into the server's table, which is plain memory, so reading them now is safe
+    load_assets(assets);
+
+    bool ok = platform_init(err);
+    log_init(path_join(platform_data_dir(), "handset.log"));
+    if (!assets_ok) logf("The phone page is missing from the package (looked in %s)", assets.c_str());
+
+    std::string verr;
+    if (!tv_init(verr)) {
+        logf("TV init failed: %s", verr.c_str());
+        platform_notify("Handset: " + verr);
+        return 1;
+    }
+    if (!ok) {
+        logf("Platform init failed: %s", err.c_str());
+        tv_set_error(err);
+        while (!tv_wants_quit()) tv_frame();
+        return 1;
+    }
+    if (!assets_ok) {
+        tv_set_error("The phone page is missing from the package. Reinstall Handset.");
+        while (!tv_wants_quit()) tv_frame();
+        return 1;
+    }
+
+    NetInfo net;
+    platform_net_info(net);
+    int port = server_start(7410, err);
+    if (!port) {
+        logf("server: %s", err.c_str());
+        tv_set_error("The web server could not start: " + err);
+        while (!tv_wants_quit()) tv_frame();
+        return 1;
+    }
+    app_init(net.ok ? net.ip_str : "", port);
+    local_mkdirs(platform_path("/data/handset/inbox"));
+    games_scan(true);
+    games_load_cells_async();
+    ev_add("Handset is ready", C);
+#ifndef __PS4__
+    logf("open http://127.0.0.1:%d/#%s", port, g.key.c_str());
+#endif
+
+    double last_net = now_s();
+    while (!tv_wants_quit()) {
+        tv_frame();
+        if (now_s() - last_net > 4.0) {   // the console's address can change (Wi-Fi came up, a cable was plugged in)
+            last_net = now_s();
+            NetInfo n2;
+            if (platform_net_info(n2) && n2.ip_str != g.ip) {
+                Lock l(g.m);
+                g.ip = n2.ip_str;
+                g.rev++;
+            }
+        }
+    }
+    tv_shutdown();
+    platform_shutdown();
+    return 0;
+}

@@ -1,0 +1,68 @@
+/* Handset - a teletext page in your hand: 40 columns of Bedstead (a copy of the SAA5050 character set), the eight teletext colours, double-height rows. */
+@font-face { font-family: "Bedstead"; src: url("/bedstead.woff2") format("woff2"); font-display: block; }
+
+:root {
+  --k: #000; --r: #ee1c24; --g: #16d63d; --y: #ffe812; --b: #1f3cf0; --m: #e81cd4; --c: #12e4e4; --w: #f4f4f4;
+  --em: calc(min(100vw, 560px) / 24);   /* 40 columns of 0.6em */
+}
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html { background: #000; }
+body {
+  background: #000; color: var(--w);
+  font-family: "Bedstead", monospace; font-size: var(--em); line-height: 1; font-weight: normal;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+  padding-bottom: calc(2em + env(safe-area-inset-bottom));
+  overscroll-behavior-y: none;
+}
+#tv { width: 24em; max-width: 100vw; margin: 0 auto; }
+
+/* ---- rows: every row is one teletext line, 40 cells wide */
+.r { display: block; width: 24em; height: 1em; white-space: pre; overflow: hidden; position: relative; }
+.r.dbl { height: 2em; }
+.r.dbl > .dh { display: block; height: 1em; transform: scaleY(2); transform-origin: 0 0; white-space: pre; width: 24em; }
+.f-k { color: var(--k); } .f-r { color: var(--r); } .f-g { color: var(--g); } .f-y { color: var(--y); }
+.f-b { color: var(--b); } .f-m { color: var(--m); } .f-c { color: var(--c); } .f-w { color: var(--w); }
+.b-k { background: var(--k); } .b-r { background: var(--r); } .b-g { background: var(--g); } .b-y { background: var(--y); }
+.b-b { background: var(--b); } .b-m { background: var(--m); } .b-c { background: var(--c); } .b-w { background: var(--w); }
+.flash { animation: flash 1s steps(1, end) infinite; }
+@keyframes flash { 0% { visibility: visible; } 50% { visibility: hidden; } }
+.go { cursor: pointer; }
+.go:active, .go.on { filter: invert(1); }
+
+/* ---- header and the Fastext bar */
+#hd {
+  position: sticky; top: 0; z-index: 5; background: #000; width: 24em; height: 1em; white-space: pre; overflow: hidden;
+  padding-top: env(safe-area-inset-top); box-sizing: content-box;
+}
+#hd .pn { cursor: pointer; }
+#fx {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: #000;
+  width: 24em; max-width: 100vw; margin: 0 auto; display: flex; height: calc(2em + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
+}
+#fx a { flex: 1; display: block; height: 2em; white-space: pre; overflow: hidden; text-decoration: none; text-align: center; padding-top: .5em; }
+#fx a.cur { color: #000 !important; }
+#fx a.cur.f-r { background: var(--r); } #fx a.cur.f-g { background: var(--g); } #fx a.cur.f-y { background: var(--y); } #fx a.cur.f-c { background: var(--c); }
+#fx a:active { filter: invert(1); }
+#pnum { position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
+
+/* ---- blocks that are not text */
+canvas.pic { display: block; image-rendering: pixelated; }
+.cardrow { display: flex; align-items: flex-start; width: 24em; position: relative; }
+.cardrow .txt { flex: 1; min-width: 0; }
+.bar { height: 1em; background: var(--b); width: 24em; position: relative; }
+.bar > i { display: block; height: 100%; background: var(--g); }
+.bar.bad > i { background: var(--r); }
+.bar.free > i { background: var(--c); }
+
+/* ---- form controls dressed as teletext */
+.fld { display: block; width: 24em; background: var(--b); color: var(--w); border: 0; border-radius: 0; outline: 0; font: inherit; line-height: 1; padding: 0 .6em; caret-color: var(--y); resize: none; -webkit-appearance: none; appearance: none; }
+textarea.fld { height: 5em; padding: 0 .6em; white-space: pre-wrap; overflow-y: auto; }
+input.fld { height: 1em; }
+input.fld::placeholder, textarea.fld::placeholder { color: #8da0ff; opacity: 1; }
+.fld.big { height: 2em; }
+.sp { height: 1em; }
+.sp2 { height: 2em; }
+.cover { position: fixed; inset: 0; z-index: 20; background: #000; display: none; }
+.cover.on { display: block; }
+.cover .in { width: 24em; max-width: 100vw; margin: 0 auto; padding-top: 6em; }
+a { color: inherit; text-decoration: none; }
