@@ -159,12 +159,12 @@ void games_scan(bool force)
             found.push_back(gm);
         }
     }
-    std::sort(found.begin(), found.end(), [](const Game& a, const Game& b) { return lower(tele_fold(a.name)) < lower(tele_fold(b.name)); });
+    std::sort(found.begin(), found.end(), [](const Game& a, const Game& b) { return fold_latin(a.name) < fold_latin(b.name); });
     Lock l(g.m);
     // keep icons that were already converted
     for (auto& f : found)
         for (auto& o : g.games)
-            if (o.id == f.id && o.cells_ready) { f.cells = o.cells; f.cells_ready = true; break; }
+            if (o.id == f.id && o.icon_ready) { f.icon = o.icon; f.icon_ready = true; break; }
     g.games = found;
     g.games_scanned = now_s();
     g.rev++;
@@ -177,34 +177,26 @@ bool game_find(const std::string& id, Game& out)
     return false;
 }
 
-static void* cells_thread(void*)
+static void* icons_thread(void*)
 {
     for (;;) {
-        std::string id, dir;
+        std::string id;
         {
             Lock l(g.m);
-            for (auto& x : g.games) if (!x.cells_ready) { id = x.id; dir = x.dir; break; }
+            for (auto& x : g.games) if (!x.icon_ready) { id = x.id; break; }
         }
         if (id.empty()) break;
-        std::vector<SixCell> cells;
-        std::string png;
-        if (read_text_file(path_join(dir, "icon0.png"), png) && !png.empty()) {
-            int w = 0, h = 0, n = 0;
-            unsigned char* px = stbi_load_from_memory((const unsigned char*)png.data(), (int)png.size(), &w, &h, &n, 4);
-            if (px) {
-                tele_quantise(px, w, h, 10, 6, cells);
-                stbi_image_free(px);
-            }
-        }
-        if (cells.empty()) cells.assign(60, SixCell{0, W, K});
+        std::string rgb;
+        std::shared_ptr<const std::string> icon;
+        if (game_icon_rgb(id, rgb)) icon = std::make_shared<const std::string>(rgb);
         Lock l(g.m);
-        for (auto& x : g.games) if (x.id == id) { x.cells = cells; x.cells_ready = true; }
+        for (auto& x : g.games) if (x.id == id) { x.icon = icon; x.icon_ready = true; }
         g.rev++;
     }
     return nullptr;
 }
 
-void games_load_cells_async()
+void games_load_icons_async()
 {
     static bool running = false;
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -220,7 +212,7 @@ void games_load_cells_async()
     pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
     if (pthread_create(&th, &at, [](void*) -> void* {
             for (;;) {
-                cells_thread(nullptr);
+                icons_thread(nullptr);
                 sleep(2);   // pick up titles found by a later scan
             }
             return nullptr;

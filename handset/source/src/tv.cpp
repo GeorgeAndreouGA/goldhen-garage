@@ -1,5 +1,5 @@
 #include "tv.h"
-#include "tele.h"
+#include "print.h"
 #include "app.h"
 #include "platform.h"
 
@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <algorithm>
 #include <deque>
+#include <map>
 
 #ifdef __PS4__
 #include <SDL2/SDL.h>
@@ -133,6 +134,7 @@ bool tv_init(std::string& err)
     if (!g_surf) { err = std::string("SDL_GetWindowSurface: ") + SDL_GetError(); return false; }
     g_px = (uint32_t*)g_surf->pixels;
     g_pitch = g_surf->pitch / 4;
+    pr_target(g_px, g_pitch);
     scePadInit();
     g_pad = scePadOpen(platform_initial_user(), 0, 0, NULL);
     if (g_pad < 0) logf("scePadOpen failed: 0x%08x", g_pad);
@@ -141,6 +143,7 @@ bool tv_init(std::string& err)
     g_host_fb.assign((size_t)SCREEN_W * SCREEN_H, 0xFF000000u);
     g_px = g_host_fb.data();
     g_pitch = SCREEN_W;
+    pr_target(g_px, g_pitch);
 #endif
     return true;
 }
@@ -176,52 +179,6 @@ bool tv_screenshot(const std::string& path)
 
 // ---------------------------------------------------------------- helpers
 
-static std::vector<std::string> wrap(const std::string& text, int width, int max_lines)
-{
-    std::string f = tele_fold(text);
-    std::vector<std::string> lines;
-    std::string cur;
-    int cw = 0;
-    auto push = [&]() { lines.push_back(cur); cur.clear(); cw = 0; };
-    size_t i = 0;
-    while (i < f.size()) {
-        if (f[i] == '\n') { push(); i++; continue; }
-        size_t j = i;
-        while (j < f.size() && f[j] != ' ' && f[j] != '\n') j++;
-        std::string word = f.substr(i, j - i);
-        int ww = tele_width(word);
-        if (cw > 0 && cw + 1 + ww > width) push();
-        while (ww > width) {   // a word longer than the line: break it
-            std::string head = tele_ellipsis(word, width + 1);   // not used for the cut itself
-            (void)head;
-            std::string part;
-            int n = 0;
-            for (size_t k = 0; k < word.size() && n < width;) {
-                size_t st = k;
-                unsigned char c = (unsigned char)word[k++];
-                while (k < word.size() && ((unsigned char)word[k] & 0xC0) == 0x80) k++;
-                (void)c;
-                part.append(word, st, k - st);
-                n++;
-            }
-            if (cw > 0) push();
-            cur = part; cw = n; push();
-            word = word.substr(part.size());
-            ww = tele_width(word);
-        }
-        if (cw > 0) { cur += ' '; cw++; }
-        cur += word; cw += ww;
-        i = j;
-        while (i < f.size() && f[i] == ' ') i++;
-    }
-    if (!cur.empty() || lines.empty()) push();
-    if ((int)lines.size() > max_lines) {
-        lines.resize((size_t)max_lines);
-        lines.back() = tele_ellipsis(lines.back() + " ...", width);
-    }
-    return lines;
-}
-
 static std::string hhmm(int64_t ts)
 {
     time_t t = (time_t)ts + (time_t)g.tz_min * 60;
@@ -230,8 +187,10 @@ static std::string hhmm(int64_t ts)
     return strf("%02d:%02d", tmv.tm_hour, tmv.tm_min);
 }
 
-static const char* DAYS[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-static const char* MONTHS[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+static const char* DAYS[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+static const char* MONTHS[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+
+static std::string upper(std::string s) { for (auto& c : s) if (c >= 'a' && c <= 'z') c = (char)(c - 32); return s; }
 
 static std::string fmt_speed(double bps) { return human_size((uint64_t)bps) + "/s"; }
 
@@ -241,8 +200,6 @@ enum { P_HOME = 100, P_GAMES = 200, P_FILES = 300, P_NOTES = 400 };
 static const int PAGES[4] = {P_HOME, P_GAMES, P_FILES, P_NOTES};
 
 static int g_page = P_HOME;
-static int g_from_page = P_HOME;
-static double g_flip_t = -10;       // when the page last changed (for the page-search animation in the header)
 static int g_sel_game = 0, g_sel_file = 0, g_sel_note = 0, g_note_top = 0;
 
 struct Modal {
@@ -257,13 +214,7 @@ struct FileRow { std::string path, name; uint64_t size = 0; int64_t mtime = 0; b
 static std::vector<FileRow> g_files;
 static double g_files_t = -100;
 
-static void go_page(int p)
-{
-    if (p == g_page) return;
-    g_from_page = g_page;
-    g_page = p;
-    g_flip_t = now_s();
-}
+static void go_page(int p) { g_page = p; }
 
 static void scan_files()
 {
@@ -289,59 +240,6 @@ static void scan_files()
     std::sort(g_files.begin(), g_files.end(), [](const FileRow& a, const FileRow& b) { return a.mtime > b.mtime; });
     if (g_files.size() > 60) g_files.resize(60);
 }
-
-// ---------------------------------------------------------------- page furniture
-
-static const int HEAD_COLOURS[7] = {R, G, Y, C, M, G, W};   // H A N D S E T, one colour each like a teletext logo
-
-static void header(Tele& t, int page)
-{
-    int shown = page;
-    double age = now_s() - g_flip_t;
-    if (age < 0.5) {
-        // like a real set hunting for the page: the number runs through its neighbours before it settles
-        int steps = (int)(age / 0.05);
-        int span = std::abs(page - g_from_page) / 100 * 1;
-        (void)span;
-        shown = g_from_page + (page - g_from_page) * steps / 10;
-        if (steps >= 10) shown = page;
-    }
-    t.text(0, 1, strf("P%03d", shown), W, K);
-    const char* name = "HANDSET";
-    for (int i = 0; i < 7; i++) t.text(0, 6 + i, std::string(1, name[i]), HEAD_COLOURS[i], K);
-    t.text(0, 14, strf("%d", page), W, K);
-    time_t now = time(nullptr) + (time_t)g.tz_min * 60;
-    struct tm tmv;
-    gmtime_r(&now, &tmv);
-    std::string d = strf("%s %02d %s ", DAYS[tmv.tm_wday], tmv.tm_mday, MONTHS[tmv.tm_mon]);
-    std::string tm = strf("%02d:%02d/%02d", tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
-    int total = (int)d.size() + (int)tm.size();
-    t.text(0, TCOLS - 1 - total, d, W, K);
-    t.text(0, TCOLS - 1 - (int)tm.size(), tm, Y, K);
-}
-
-static void fastext(Tele& t, int page)
-{
-    static const char* names[4] = {"HOME", "GAMES", "FILES", "NOTES"};
-    static const int cols[4] = {R, G, Y, C};
-    for (int i = 0; i < 4; i++) {
-        int c0 = 1 + i * 13, c1 = c0 + 11;
-        bool cur = PAGES[i] == page;
-        int bg = cur ? cols[i] : K, fg = cur ? K : cols[i];
-        t.fill(26, c0, 26, c1, bg);
-        t.text(26, c0 + 1, names[i], fg, bg);
-        t.text_right(26, c1 - 1, strf("%d", PAGES[i]), fg, bg);
-    }
-}
-
-static void band(Tele& t, int row, int bg, int fg, const std::string& left, const std::string& right = "", bool dbl = false)
-{
-    t.fill(row, 1, row + (dbl ? 1 : 0), TCOLS - 2, bg);
-    t.text(row, 2, left, fg, bg, dbl);
-    if (!right.empty()) t.text_right(row, TCOLS - 3, right, fg, bg, dbl);
-}
-
-static void hint(Tele& t, const std::string& s) { t.text(25, 1, s, C, K, false, TCOLS - 2); }
 
 // ---------------------------------------------------------------- snapshot of shared state
 
@@ -376,289 +274,446 @@ static void take_snapshot()
     S.phones = n;
 }
 
+// ---------------------------------------------------------------- page furniture
+
+static const int MX = 96, MR = 1824;       // left and right edge of the printed area (inside the TV's overscan)
+static const int BAR_Y = 944;              // the tab bar starts here
+
+static uint32_t section_ink(int page)
+{
+    switch (page) {
+    case P_GAMES: return pal::red;
+    case P_FILES: return pal::blue;
+    case P_NOTES: return pal::green;
+    }
+    return pal::ink;
+}
+
+static void masthead()
+{
+    time_t now = time(nullptr) + (time_t)g.tz_min * 60;
+    struct tm tmv;
+    gmtime_r(&now, &tmv);
+    pr_text(MX - 4, 134, "HANDSET", 108, F_GOTHIC, pal::ink, 2);
+    int w = pr_text_right(MR, 128, strf("%02d:%02d", tmv.tm_hour, tmv.tm_min), 66, F_GOTHIC, pal::ink, 2);
+    pr_text_right(MR - w - 30, 126, strf("%s %d %s", DAYS[tmv.tm_wday], tmv.tm_mday, MONTHS[tmv.tm_mon]), 36, F_GOTHIC, pal::grey, 3);
+    pr_rule2(MX, MR, 150, pal::ink);
+}
+
+// The title of a section: a small label above, the name in the section's ink, a line of italic, and a rule.
+static void section_head(int page, const char* label, const char* title, const char* deck, const std::string& count)
+{
+    uint32_t c = section_ink(page);
+    pr_text(MX, 190, label, 26, F_GOTHIC, pal::grey, 4);
+    if (!count.empty()) pr_text_right(MR, 190, count, 26, F_GOTHIC, pal::grey, 4);
+    int w = pr_text(MX - 2, 276, title, 96, F_GOTHIC, c, 2);
+    pr_text(MX + w + 34, 272, deck, 34, F_SERIF_I, pal::grey);
+    pr_fill(MX, 288, MR - MX, 4, c);
+    pr_fill(MX, 297, MR - MX, 1, c);
+}
+
+struct Hint { int key; const char* label; };   // key: a PAD_ value, or -1 for the L1 R1 pair
+
+static int hint_w(const Hint& h) { return (h.key >= 0 ? 44 : 120) + 14 + pr_text_w(h.label, 34, F_GOTHIC, 3); }
+
+static void draw_hints(const std::vector<Hint>& hs)
+{
+    int total = 0;
+    for (auto& h : hs) total += hint_w(h) + 40;
+    total -= 40;
+    int x = MR - total;
+    for (auto& h : hs) {
+        if (h.key >= 0) {
+            pr_pad_key((float)(x + 22), 985.0f, 22.0f, h.key, pal::ink, pal::paper);
+            x += 44;
+        } else {
+            for (int i = 0; i < 2; i++) {
+                int bx = x + i * 66;
+                pr_round(bx, 968, 54, 36, 10, pal::ink);
+                pr_text_center(bx + 27, 995, i ? "R1" : "L1", 27, F_GOTHIC, pal::paper, 1);
+            }
+            x += 120;
+        }
+        x += 14;
+        x += pr_text(x, 996, h.label, 34, F_GOTHIC, pal::grey, 3) + 40;
+    }
+}
+
+// The bottom bar: the four sections as tabs (the current one filled in its ink) and what the buttons do here.
+static void tab_bar(int page)
+{
+    static const char* names[4] = {"FRONT", "GAMES", "FILES", "NOTES"};
+    pr_fill(MX, BAR_Y, MR - MX, 2, pal::ink);
+    int active = 0;
+    for (auto& t : S.transfers) if (!t.finished && !t.failed) active++;
+    for (int i = 0; i < 4; i++) {
+        int x = MX + i * 200;
+        bool cur = PAGES[i] == page;
+        if (cur) pr_fill(x, BAR_Y + 2, 200, 80, section_ink(PAGES[i]));
+        else if (i) pr_fill(x, BAR_Y + 14, 1, 56, pal::faint);
+        pr_text_center(x + 100, BAR_Y + 58, names[i], 42, F_GOTHIC, cur ? pal::paper : pal::grey, 4);
+        if (PAGES[i] == P_FILES && active) {
+            pr_disc((float)(x + 178), (float)(BAR_Y + 24), 15.0f, pal::red);
+            pr_text_center(x + 178, BAR_Y + 33, strf("%d", active), 24, F_GOTHIC, pal::white, 0);
+        }
+    }
+}
+
 // ---------------------------------------------------------------- pages
 
 static std::string g_qr_text;
-static bool g_qr_on = false;
 
-static void page_error(Tele& t)
+static void page_error()
 {
-    band(t, 2, R, W, "", "", true);
-    t.text_center(2, 1, TCOLS - 2, "Handset can't start", W, R, true);
-    auto lines = wrap(g_error, 46, 8);
-    for (size_t i = 0; i < lines.size(); i++) t.text(6 + (int)i * 2, 3, lines[i], W, -1, false);
-    t.text(22, 3, "Close this with the PS button and try again.", Y);
+    pr_text(MX, 230, "SOMETHING IS WRONG", 28, F_GOTHIC, pal::grey, 5);
+    pr_text(MX - 2, 360, "HANDSET CAN'T START", 150, F_GOTHIC, pal::red, 2);
+    pr_fill(MX, 392, MR - MX, 4, pal::red);
+    auto lines = pr_wrap(g_error, MR - MX - 60, 42, F_SERIF, 8);
+    for (size_t i = 0; i < lines.size(); i++) pr_text(MX, 480 + (int)i * 58, lines[i], 42, F_SERIF, pal::ink);
+    pr_text(MX, 940, "Close this with the PS button and try again.", 36, F_SERIF_I, pal::grey);
 }
 
-static void page_home(Tele& t)
+static void page_home()
 {
-    static const int logo_cols[7] = {R, G, Y, C, M, G, W};
-    t.logo(1, 2, "HANDSET", logo_cols);
-    t.text(1, 33, "Your phone", Y, -1, true);
-    t.text(3, 33, "is the remote", W, -1, true);
+    // the lead
+    pr_text(MX, 206, "HOW IT WORKS", 26, F_GOTHIC, pal::red, 5);
+    pr_text(MX - 2, 296, "YOUR PHONE", 104, F_GOTHIC, pal::ink, 2);
+    pr_text(MX - 2, 384, "IS THE REMOTE", 104, F_GOTHIC, pal::red, 2);
 
-    auto step = [&](int row, const char* n) { t.text(row, 16, n, K, Y); };
-    step(6, "1");
-    t.text(6, 19, "Put your phone on this Wi-Fi.", W);
-    step(8, "2");
-    t.text(8, 19, "Scan the picture, or open", W);
-    std::string url = S.ip + ":" + strf("%d", S.port);
-    t.fill(9, 19, 10, 19 + (int)url.size(), B);
-    t.text(9, 19, url, Y, B, true);
-    step(12, "3");
-    t.text(12, 19, "or type this code:", W);
-    std::string code;
-    for (size_t i = 0; i < S.key.size(); i++) { code += S.key[i]; if (i + 1 < S.key.size()) code += ' '; }
-    t.fill(13, 19, 14, 19 + (int)code.size() + 1, R);
-    t.text(13, 20, code, W, R, true);
-    t.text(16, 16, "Then pick GAMES, FILES or NOTES.", C, -1, false, 35);
+    const int tx = MX + 76;
+    auto step = [&](int base, const char* n) { pr_text(MX, base + 6, n, 80, F_GOTHIC, pal::red); };
+    step(456, "1");
+    pr_text(tx, 456, "Put your phone on this Wi-Fi.", 38, F_SERIF, pal::ink);
+    step(536, "2");
+    pr_text(tx, 536, "Scan the picture, or open", 38, F_SERIF, pal::ink);
+    std::string url = S.ip.empty() ? std::string("no network yet") : S.ip + ":" + strf("%d", S.port);
+    int uw = pr_text_w(url, 56, F_GOTHIC, 2);
+    pr_frame(tx, 554, uw + 40, 68, 3, pal::ink);
+    pr_text(tx + 20, 608, url, 56, F_GOTHIC, pal::ink, 2);
+    step(696, "3");
+    pr_text(tx, 696, "or type this code:", 38, F_SERIF, pal::ink);
+    for (size_t i = 0; i < S.key.size() && i < 6; i++) {
+        int bx = tx + (int)i * 80;
+        pr_fill(bx, 714, 70, 88, pal::white);
+        pr_frame(bx, 714, 70, 88, 3, pal::ink);
+        pr_text_center(bx + 35, 786, std::string(1, S.key[i]), 76, F_GOTHIC, pal::red, 0);
+    }
+    // the notice, set off with a bar
+    pr_fill(MX, 838, 6, 70, pal::red);
+    pr_text(MX + 24, 868, "Keep Handset open: the PS4 pauses apps you leave.", 30, F_SERIF_I, pal::ink);
+    pr_text(MX + 24, 902, "Then pick Games, Files or Notes on your phone.", 30, F_SERIF_I, pal::grey);
 
+    // the picture to scan
+    const int qx = 1090, qy = 190, qs = 372;
     g_qr_text = strf("http://%s:%d/#%s", S.ip.c_str(), S.port, S.key.c_str());
-    g_qr_on = true;
+    if (!S.ip.empty()) {
+        pr_frame(qx - 10, qy - 10, qs + 20, qs + 20, 3, pal::ink);
+        pr_qr(qx, qy, qs, g_qr_text);
+        pr_text(qx + qs + 40, qy + 28, "FIG. 1", 24, F_GOTHIC, pal::grey, 4);
+        auto cap = pr_wrap("Point your phone's camera at this.", 300, 32, F_SERIF_I, 4);
+        for (size_t i = 0; i < cap.size(); i++) pr_text(qx + qs + 40, qy + 76 + (int)i * 42, cap[i], 32, F_SERIF_I, pal::grey);
+    } else {
+        auto lines = pr_wrap("There is no network address yet. Join a Wi-Fi network, or plug in a cable.", 600, 34, F_SERIF_I, 4);
+        for (size_t i = 0; i < lines.size(); i++) pr_text(qx, qy + 60 + (int)i * 46, lines[i], 34, F_SERIF_I, pal::red);
+    }
 
-    band(t, 18, B, W, "LATEST");
-    if (S.phones > 0) t.text_right(18, TCOLS - 3, strf("%d phone%s here", S.phones, S.phones == 1 ? "" : "s"), G, B);
-    else t.text_right(18, TCOLS - 3, "no phone yet", Y, B);
-    int row = 19, shown = 0;
+    // the latest events, as a ledger
+    pr_text(qx - 10, 626, "LATEST", 40, F_GOTHIC, pal::ink, 4);
+    if (S.phones > 0) pr_text_right(MR, 622, strf("%d phone%s here", S.phones, S.phones == 1 ? "" : "s"), 30, F_SERIF_I, pal::green);
+    else pr_text_right(MR, 622, "no phone yet", 30, F_SERIF_I, pal::red);
+    pr_fill(qx - 10, 640, MR - qx + 10, 2, pal::ink);
+    int shown = 0;
     for (auto& e : S.events) {
         if (shown >= 5) break;
-        t.text(row, 2, hhmm(e.ts), C);
-        t.text(row, 8, e.text, e.colour, -1, false, TCOLS - 16);
-        if (shown == 0 && now_s() - e.born < 6.0) t.text_right(row, TCOLS - 3, "NEW", K, R, false);
-        if (shown == 0 && now_s() - e.born < 6.0) t.c[row][TCOLS - 5].flags |= TF_FLASH, t.c[row][TCOLS - 4].flags |= TF_FLASH, t.c[row][TCOLS - 3].flags |= TF_FLASH;
-        row++; shown++;
+        int base = 686 + shown * 50;
+        pr_text(qx - 10, base, hhmm(e.ts), 30, F_GOTHIC, pal::grey, 2);
+        bool fresh = shown == 0 && now_s() - e.born < 6.0;
+        pr_text(qx + 80, base, pr_fit(e.text, MR - qx - 80 - (fresh ? 90 : 0), 30, F_SERIF), 30, F_SERIF, pr_ink_of(e.colour));
+        if (fresh) {
+            pr_round(MR - 76, base - 30, 76, 38, 6, pal::red);
+            pr_text_center(MR - 38, base - 2, "NEW", 28, F_GOTHIC, pal::white, 3);
+        }
+        pr_fill(qx - 10, base + 14, MR - qx + 10, 1, pal::faint);
+        shown++;
     }
-    if (S.events.empty()) t.text(19, 2, "Nothing yet. Open the page on your phone.", W);
-    t.text(24, 1, "Keep Handset open: the PS4 pauses apps you leave.", Y, -1, false, TCOLS - 2);
-    hint(t, "L1 R1 change page    O back here");
+    if (S.events.empty()) pr_text(qx - 10, 690, "Nothing yet. Open the guide on your phone.", 30, F_SERIF_I, pal::grey);
 }
 
-static void page_games(Tele& t)
+// What to call a game on the TV: its name, unless the fonts can't print any of it (a title in Japanese, say).
+static std::string title_of(const Game& gm)
 {
-    band(t, 2, B, W, "GAMES", strf("%d on this console", (int)S.games.size()));
-    (void)0;
-    if (S.games.empty()) {
-        t.text(5, 3, "No games found.", W);
-        t.text(7, 3, "Handset looks in the system's app list.", C);
-        t.text(8, 3, "Is GoldHEN on, and is anything installed?", C);
-        hint(t, "L1 R1 change page");
+    std::string t = pr_clean(gm.name);
+    std::string letters;
+    for (size_t i = 0; i < t.size(); i++) {
+        unsigned char c = (unsigned char)t[i];
+        if (c == ' ' || (c == 0xC2 && i + 1 < t.size() && (unsigned char)t[i + 1] == 0xB7)) { if (c == 0xC2) i++; continue; }
+        letters += (char)c;
+    }
+    return letters.empty() ? std::string("Untitled") : t;
+}
+
+static std::map<std::string, std::shared_ptr<Sprite>> g_sprites;
+
+static const Sprite* game_sprite(const Game& gm, int size)
+{
+    if (!gm.icon) return nullptr;
+    std::string key = gm.id + strf("/%d", size);
+    auto it = g_sprites.find(key);
+    if (it == g_sprites.end()) {
+        if (g_sprites.size() > 60) g_sprites.clear();
+        it = g_sprites.emplace(key, pr_halftone(*gm.icon, size)).first;
+    }
+    return it->second.get();
+}
+
+static void page_games()
+{
+    int n = (int)S.games.size();
+    const int cols = 3, rows = 3, per = cols * rows;
+    int first = (std::max(0, std::min(g_sel_game, n - 1)) / per) * per;
+    int pages = std::max(1, (n + per - 1) / per);
+    section_head(P_GAMES, "SECTION B", "GAMES", "Press the cross to start one.", n ? strf("%d TITLES   PAGE %d OF %d", n, first / per + 1, pages) : "");
+    if (!n) {
+        pr_text(MX, 420, "No games found.", 52, F_SERIF_B, pal::ink);
+        pr_text(MX, 490, "Handset looks in the system's list of installed titles.", 36, F_SERIF_I, pal::grey);
+        pr_text(MX, 540, "Is GoldHEN on, and is anything installed?", 36, F_SERIF_I, pal::grey);
+        draw_hints({{-1, "PAGE"}});
         return;
     }
-    g_sel_game = std::max(0, std::min(g_sel_game, (int)S.games.size() - 1));
-    int per = 6, first = (g_sel_game / per) * per;
+    g_sel_game = std::max(0, std::min(g_sel_game, n - 1));
+    const int cw = 560, ch = 190, gx = 24, py = 204, y0 = 322, isz = 150;
     for (int k = 0; k < per; k++) {
         int i = first + k;
-        if (i >= (int)S.games.size()) break;
+        if (i >= n) break;
         const Game& gm = S.games[(size_t)i];
-        int cr = 3 + (k / 2) * 7, cc = (k % 2) ? 29 : 3;
+        int cx = MX + (k % cols) * (cw + gx), cy = y0 + (k / cols) * py;
         bool sel = i == g_sel_game;
-        if (gm.cells_ready && !gm.cells.empty()) t.sixcells(cr, cc, 10, gm.cells.data(), 60);
-        else t.text(cr + 2, cc + 3, "...", C, -1, false, 0, true);
-        int tc = cc + 11;
-        auto lines = wrap(gm.name, 12, 4);
-        for (size_t li = 0; li < lines.size(); li++) {
-            if (sel) { t.fill(cr + (int)li, tc - 1, cr + (int)li, tc + 12, Y); t.text(cr + (int)li, tc, lines[li], K, Y); }
-            else t.text(cr + (int)li, tc, lines[li], W);
-        }
-        t.text(cr + 5, tc, gm.id, sel ? Y : C);
-        if (sel) for (int rr = 0; rr < 6; rr++) t.mosaic(cr + rr, cc - 1, 0x3F, Y, K);
+        if (sel) pr_marker(cx - 14, cy - 8, cw + 22, ch + 12);
+        int ix = cx + 6, iy = cy + 6;
+        if (const Sprite* sp = game_sprite(gm, isz)) pr_blit(*sp, ix, iy);
+        else pr_text_center(ix + isz / 2, iy + isz / 2 + 20, "?", 72, F_GOTHIC, pal::faint);
+        pr_frame(ix, iy, isz, isz, 2, pal::ink);
+        int tx = ix + isz + 26;
+        auto lines = pr_wrap(title_of(gm), cw - (tx - cx) - 8, 34, F_SERIF_B, 3);
+        for (size_t li = 0; li < lines.size(); li++) pr_text(tx, iy + 36 + (int)li * 40, lines[li], 34, F_SERIF_B, pal::ink);
+        pr_text(tx, iy + isz - 2, gm.id, 28, F_GOTHIC, sel ? pal::red : pal::grey, 3);
+        if (sel) pr_pad_key((float)(cx + cw - 46), (float)(cy + ch - 46), 24.0f, PAD_CROSS, pal::ink, pal::paper);
     }
-    int pages = ((int)S.games.size() + per - 1) / per;
-    t.fill(2, 30, 2, TCOLS - 2, B);
-    t.text_right(2, TCOLS - 3, strf("%d games   page %d/%d", (int)S.games.size(), first / per + 1, pages), W, B);
-    hint(t, "D-pad choose   X start   L1 R1 page");
+    draw_hints({{PAD_CROSS, "START"}, {-1, "PAGE"}});
 }
 
-static void progress_bar(Tele& t, int row, int c0, int width, double frac, int fg, int bg_track)
+static void meter(int x, int y, int w, int h, double frac, uint32_t c)
 {
-    // each cell holds two columns of blocks, so the bar moves in half-cell steps
-    int halves = (int)(frac * width * 2 + 0.5);
-    for (int i = 0; i < width; i++) {
-        int n = std::min(2, std::max(0, halves - i * 2));
-        int pat = n == 2 ? 0x3F : n == 1 ? 0x15 : 0;
-        t.mosaic(row, c0 + i, 0x3F, bg_track, K);
-        t.mosaic(row, c0 + i, pat, fg, bg_track);
-        if (pat == 0) t.c[row][c0 + i].ch = 0;
-    }
+    pr_fill(x, y, w, h, pal::white);
+    int fw = (int)((w - 8) * std::max(0.0, std::min(1.0, frac)));
+    if (fw > 0) pr_hatch(x + 4, y + 4, fw, h - 8, c);
+    pr_frame(x, y, w, h, 3, c);
 }
 
-static void page_files(Tele& t)
+static void page_files()
 {
     uint64_t f = 0, tot = 0;
     platform_disk_space(platform_path("/data"), f, tot);
-    band(t, 2, B, W, "FILES", f ? human_size(f) + " free" : "");
-    int row = 4;
-    int active = 0;
-    for (auto it = S.transfers.rbegin(); it != S.transfers.rend() && row < 12; ++it) {
+    section_head(P_FILES, "SECTION C", "FILES", "The cross installs a PKG.", f ? human_size(f) + " FREE" : "");
+    // left: what is arriving
+    const int lw = 660;
+    pr_text(MX, 350, "COMING IN", 36, F_GOTHIC, pal::ink, 4);
+    pr_fill(MX, 362, lw, 2, pal::ink);
+    int y = 388, active = 0;
+    for (auto it = S.transfers.rbegin(); it != S.transfers.rend() && y < 740; ++it) {
         if (it->finished && now_s() - it->t_last > 20) continue;
         if (it->failed && now_s() - it->t_last > 40) continue;
         double frac = it->total ? (double)it->done / (double)it->total : 0;
-        t.text(row, 2, it->name, it->failed ? R : W, -1, false, 36);
-        t.text_right(row, TCOLS - 3, it->failed ? "FAILED" : it->finished ? "RECEIVED" : strf("%d%%", (int)(frac * 100)), it->failed ? R : it->finished ? G : Y);
-        progress_bar(t, row + 1, 2, 38, frac, it->failed ? R : G, B);
+        uint32_t c = it->failed ? pal::red : pal::blue;
+        std::string status = it->failed ? "FAILED" : it->finished ? "RECEIVED" : strf("%d%%", (int)(frac * 100));
+        int sw = pr_text_right(MX + lw, y + 34, status, 34, F_GOTHIC, it->failed ? pal::red : it->finished ? pal::green : pal::ink, 3);
+        pr_text(MX, y + 32, pr_fit(it->name, lw - sw - 24, 30, F_SERIF_B), 30, F_SERIF_B, pal::ink);
+        meter(MX, y + 48, lw, 26, it->failed ? 1.0 : frac, c);
         double dt = it->t_last - it->t0;
-        std::string right = it->failed ? it->err : (it->finished ? human_size(it->total) : human_size(it->done));
-        t.text_right(row + 1, TCOLS - 3, tele_ellipsis(right, 10), C);
-        std::string sub = "from " + it->who + " to " + it->where;
-        if (!it->finished && !it->failed && dt > 0.5) sub += "  " + fmt_speed((double)it->done / dt);
-        t.text(row + 2, 2, sub, C, -1, false, TCOLS - 4);
-        row += 4;
+        std::string sub = it->failed ? it->err : "from " + it->who + " to " + it->where;
+        if (!it->finished && !it->failed && dt > 0.5) sub += "   " + fmt_speed((double)it->done / dt);
+        else if (it->finished) sub += "   " + human_size(it->total);
+        pr_text(MX, y + 108, pr_fit(sub, lw, 25, F_SERIF_I), 25, F_SERIF_I, pal::grey);
+        y += 132;
         active++;
     }
-    if (!active) { t.text(4, 2, "Nothing is arriving. Send files from the phone.", W, -1, false, TCOLS - 4); row = 6; }
+    if (!active) { pr_text(MX, 408, "Nothing is arriving.", 34, F_SERIF_I, pal::grey); pr_text(MX, 452, "Send files from the phone.", 34, F_SERIF_I, pal::grey); y = 470; }
+    // space on /data
+    if (tot) {
+        int sy = std::max(y + 24, 770);
+        pr_text(MX, sy + 30, "SPACE ON /DATA", 36, F_GOTHIC, pal::ink, 4);
+        pr_fill(MX, sy + 42, lw, 2, pal::ink);
+        meter(MX, sy + 62, lw, 26, (double)(tot - f) / (double)tot, pal::ink);
+        pr_text(MX, sy + 124, human_size(f) + " free of " + human_size(tot), 28, F_SERIF_I, pal::grey);
+    }
 
+    // right: what is on the console
+    const int rx = 860, rw = MR - rx;
+    pr_text(rx, 350, "ON THE CONSOLE", 36, F_GOTHIC, pal::ink, 4);
+    pr_text_right(MR, 348, "inbox and pkg folders", 26, F_SERIF_I, pal::grey);
+    pr_fill(rx, 362, rw, 2, pal::ink);
     if (now_s() - g_files_t > 2.0) { scan_files(); g_files_t = now_s(); }
-    band(t, row, B, W, "ON THE CONSOLE", "inbox and pkg folders");
-    row += 1;
     if (g_files.empty()) {
-        t.text(row + 1, 2, "Nothing here yet.", W);
+        pr_text(rx, 420, "Nothing here yet.", 34, F_SERIF_I, pal::grey);
     } else {
         g_sel_file = std::max(0, std::min(g_sel_file, (int)g_files.size() - 1));
-        int space = 24 - row;
+        const int rh = 54, space = 10;
         int first = (g_sel_file / space) * space;
         for (int k = 0; k < space; k++) {
             int i = first + k;
             if (i >= (int)g_files.size()) break;
             const FileRow& fr = g_files[(size_t)i];
             bool sel = i == g_sel_file;
-            int r = row + k;
-            if (sel) t.fill(r, 1, r, TCOLS - 2, Y);
-            int fg = sel ? K : (fr.pkg ? G : W);
-            t.text(r, 2, fr.name, fg, sel ? Y : -1, false, 34);
-            t.text_right(r, TCOLS - 3, human_size(fr.size), sel ? K : C, sel ? Y : -1);
-            if (fr.pkg) t.text(r, 37, "PKG", sel ? K : G, sel ? Y : -1);
+            int top = 376 + k * rh, base = top + 38;
+            if (sel) pr_marker(rx - 14, top - 2, rw + 26, rh - 2);
+            std::string size = human_size(fr.size);
+            int sw = pr_text_right(MR - 4, base, size, 30, F_GOTHIC, pal::grey, 2);
+            int right = MR - 4 - sw - 16;
+            if (fr.pkg) {
+                pr_frame(right - 64, base - 28, 64, 34, 2, pal::blue);
+                pr_text_center(right - 32, base - 4, "PKG", 25, F_GOTHIC, pal::blue, 3);
+                right -= 64 + 16;
+            }
+            std::string nm = pr_fit(fr.name, right - rx - 40, 31, fr.pkg ? F_SERIF_B : F_SERIF);
+            int nw = pr_text(rx, base, nm, 31, fr.pkg ? F_SERIF_B : F_SERIF, pal::ink);
+            if (!sel && rx + nw + 24 < right) pr_dotted(rx + nw + 14, right, base - 5, pal::faint);
         }
+        int pages = ((int)g_files.size() + space - 1) / space;
+        if (pages > 1) pr_text_right(MR, 928, strf("page %d of %d", first / space + 1, pages), 26, F_SERIF_I, pal::grey);
     }
-    hint(t, "D-pad choose  X install a PKG  triangle delete");
+    draw_hints({{PAD_CROSS, "INSTALL"}, {PAD_TRIANGLE, "DELETE"}, {-1, "PAGE"}});
 }
 
-static void page_notes(Tele& t)
+static void page_notes()
 {
-    band(t, 2, B, W, "NOTES", strf("%d", (int)S.notes.size()));
+    section_head(P_NOTES, "SECTION D", "NOTES", "Typed on the phone, or on this screen.", S.notes.empty() ? "" : strf("%d NOTE%s", (int)S.notes.size(), S.notes.size() == 1 ? "" : "S"));
+    // the sidebar
+    const int sx = 1272, sw = MR - sx;
+    pr_fill(sx, 330, sw, 4, pal::green);
+    pr_text(sx, 384, "HOW IT WORKS", 34, F_GOTHIC, pal::green, 4);
+    auto side = pr_wrap("Write on your phone and the note lands here. Press the square to write one back, with the console's own keyboard.", sw - 4, 29, F_SERIF_I, 8);
+    for (size_t i = 0; i < side.size(); i++) pr_text(sx, 432 + (int)i * 40, side[i], 29, F_SERIF_I, pal::grey);
+    int ky = 432 + (int)side.size() * 40 + 40;
+    pr_pad_key((float)(sx + 24), (float)ky, 24.0f, PAD_SQUARE, pal::ink, pal::paper);
+    pr_text(sx + 60, ky + 12, "WRITE A NOTE", 34, F_GOTHIC, pal::ink, 3);
+
     if (S.notes.empty()) {
-        t.text(5, 3, "No notes yet.", W);
-        t.text(7, 3, "Type on your phone and it shows up here,", C);
-        t.text(8, 3, "or press square to write one for the phone.", C);
-        hint(t, "square write a note for the phone");
+        pr_text(MX, 404, "No notes yet.", 52, F_SERIF_B, pal::ink);
+        pr_text(MX, 464, "Nothing has been written down.", 34, F_SERIF_I, pal::grey);
+        draw_hints({{PAD_SQUARE, "WRITE"}, {-1, "PAGE"}});
         return;
     }
     g_sel_note = std::max(0, std::min(g_sel_note, (int)S.notes.size() - 1));
-    // height of each note: one label row, then one or two double-height lines or up to five normal ones
-    auto layout = [&](const Note& n, bool& dbl, std::vector<std::string>& lines) {
-        auto l2 = wrap(n.text, 50, 20);
-        dbl = l2.size() <= 2 && tele_width(n.text) <= 90;
-        lines = dbl ? l2 : wrap(n.text, 50, 5);
-    };
-    auto height = [&](const Note& n) { bool d; std::vector<std::string> l; layout(n, d, l); return 1 + (int)l.size() * (d ? 2 : 1) + 1; };
+    const int cw = sx - MX - 70, line_h = 46;
+    auto lines_of = [&](const Note& n) { return pr_wrap(n.text, cw, 35, F_SERIF, 5); };
+    auto height = [&](const Note& n) { return 46 + (int)lines_of(n).size() * line_h + 22; };
     if (g_sel_note < g_note_top) g_note_top = g_sel_note;
     for (;;) {   // scroll down until the chosen note fits
         int used = 0;
         bool fits = false;
         for (int i = g_note_top; i < (int)S.notes.size(); i++) {
             used += height(S.notes[(size_t)i]);
-            if (i == g_sel_note) { fits = used <= 21; break; }
+            if (i == g_sel_note) { fits = used <= 600; break; }
         }
         if (fits || g_note_top >= g_sel_note) break;
         g_note_top++;
     }
-    int row = 3;
+    int y = 322;
     for (int i = g_note_top; i < (int)S.notes.size(); i++) {
         const Note& n = S.notes[(size_t)i];
-        bool dbl;
-        std::vector<std::string> lines;
-        layout(n, dbl, lines);
+        auto lines = lines_of(n);
         int h = height(n);
-        if (row + h - 1 > 24) break;
+        if (y + h > 922) break;
         bool sel = i == g_sel_note;
-        t.text(row, 3, n.from_phone ? "FROM " + n.who : "FROM THE PS4", n.from_phone ? G : C);
-        t.text_right(row, TCOLS - 3, hhmm(n.ts), Y);
-        for (size_t li = 0; li < lines.size(); li++) t.text(row + 1 + (int)li * (dbl ? 2 : 1), 3, lines[li], W, -1, dbl);
-        if (sel) for (int rr = 0; rr < h - 1; rr++) t.mosaic(row + rr, 1, 0x3F, Y, K);
-        row += h;
+        if (sel) pr_marker(MX - 16, y - 2, cw + 40, h - 14);
+        pr_text(MX, y + 30, n.from_phone ? "FROM " + upper(n.who) : "FROM THE PS4", 27, F_GOTHIC, pal::green, 4);
+        pr_text_right(MX + cw, y + 30, hhmm(n.ts), 27, F_GOTHIC, pal::grey, 3);
+        for (size_t li = 0; li < lines.size(); li++) pr_text(MX, y + 46 + 36 + (int)li * line_h - 10, lines[li], 35, F_SERIF, pal::ink);
+        if (!sel) pr_dotted(MX, MX + cw, y + h - 12, pal::faint);
+        y += h;
     }
-    hint(t, "D-pad choose  square write a note  triangle delete");
+    draw_hints({{PAD_SQUARE, "WRITE"}, {PAD_TRIANGLE, "DELETE"}, {-1, "PAGE"}});
 }
 
-// A dialog is a page of its own, like a teletext subpage: everything behind it is cleared.
-static void blank_content(Tele& t)
-{
-    for (int r = 1; r <= 25; r++)
-        for (int c = 0; c < TCOLS; c++) { TCell& x = t.c[r][c]; x.ch = ' '; x.fg = W; x.bg = K; x.flags = 0; }
-}
-
-static void draw_modal(Tele& t)
+// A question is a card laid on the page, with the page dimmed behind it.
+static void draw_modal()
 {
     if (!g_modal.on) return;
-    blank_content(t);
-    int r0 = 8, r1 = 17, c0 = 6, c1 = 45;
-    t.fill(r0, c0, r1, c1, B);
-    for (int r = r0; r <= r1; r++)
-        for (int c = c0; c <= c1; c++) { t.c[r][c].ch = ' '; t.c[r][c].flags = 0; }
-    t.fill(r0, c0, r0 + 1, c1, R);
-    t.text_center(r0, c0, c1, g_modal.head, W, R, true);
-    auto lines = wrap(g_modal.line1, c1 - c0 - 3, 3);
-    for (size_t i = 0; i < lines.size(); i++) t.text_center(r0 + 3 + (int)i * 2, c0, c1, lines[i], W, B, true);
-    if (!g_modal.line2.empty()) t.text_center(r0 + 9 - 1, c0, c1, g_modal.line2, C, B);
-    t.fill(r1, c0, r1, c1, K);
-    t.text(r1, c0 + 2, "X  yes", G, K);
-    t.text_right(r1, c1 - 2, "O  no", R, K);
+    pr_dim(150);
+    const int w = 1020, h = 500, x = (SCREEN_W - w) / 2, y = (SCREEN_H - h) / 2 - 10;
+    pr_fill(x + 16, y + 16, w, h, pal::ink);
+    pr_fill(x, y, w, h, pal::paper);
+    pr_frame(x, y, w, h, 4, pal::ink);
+    pr_fill(x + 24, y + 24, w - 48, 4, pal::red);
+    pr_text_center(x + w / 2, y + 138, g_modal.head, 100, F_GOTHIC, pal::red, 3);
+    pr_fill(x + 24, y + 164, w - 48, 1, pal::ink);
+    auto lines = pr_wrap(g_modal.line1, w - 120, 46, F_SERIF_B, 2);
+    for (size_t i = 0; i < lines.size(); i++) pr_text_center(x + w / 2, y + 240 + (int)i * 56, lines[i], 46, F_SERIF_B, pal::ink);
+    if (!g_modal.line2.empty()) pr_text_center(x + w / 2, y + 240 + (int)lines.size() * 56 + 8, pr_fit(g_modal.line2, w - 120, 30, F_SERIF_I), 30, F_SERIF_I, pal::grey);
+    const int by = y + h - 130, bw = 340, bh = 88;
+    int bx1 = x + w / 2 - bw - 24, bx2 = x + w / 2 + 24;
+    pr_fill(bx1, by, bw, bh, pal::red);
+    pr_pad_key((float)(bx1 + 54), (float)(by + bh / 2), 26.0f, PAD_CROSS, pal::paper, pal::red);
+    pr_text(bx1 + 104, by + 62, "YES", 58, F_GOTHIC, pal::white, 5);
+    pr_frame(bx2, by, bw, bh, 4, pal::ink);
+    pr_pad_key((float)(bx2 + 54), (float)(by + bh / 2), 26.0f, PAD_CIRCLE, pal::ink, pal::paper);
+    pr_text(bx2 + 104, by + 62, "NOT NOW", 58, F_GOTHIC, pal::ink, 5);
 }
 
-static void draw_launching(Tele& t)
+static void draw_launching()
 {
-    blank_content(t);
-    t.fill(9, 3, 16, TCOLS - 4, R);
-    for (int r = 9; r <= 16; r++)
-        for (int c = 3; c <= TCOLS - 4; c++) { t.c[r][c].ch = ' '; t.c[r][c].flags = 0; }
-    t.text_center(10, 3, TCOLS - 4, "STARTING", W, R, true);
-    auto lines = wrap(S.launching, TCOLS - 10, 2);
-    for (size_t i = 0; i < lines.size(); i++) t.text_center(12 + (int)i, 3, TCOLS - 4, lines[i], Y, R);
-    t.text_center(14, 3, TCOLS - 4, "Handset closes while it runs.", W, R, false);
-    t.text_center(15, 3, TCOLS - 4, "Reopen it from the PS4 home screen.", W, R, false);
+    pr_fill(0, 250, SCREEN_W, 520, pal::red);
+    pr_fill(0, 268, SCREEN_W, 3, pal::white);
+    pr_fill(0, 277, SCREEN_W, 1, pal::white);
+    pr_text_center(SCREEN_W / 2, 450, "STARTING", 190, F_GOTHIC, pal::white, 6);
+    auto lines = pr_wrap(S.launching, 1500, 58, F_SERIF_B, 2);
+    for (size_t i = 0; i < lines.size(); i++) pr_text_center(SCREEN_W / 2, 540 + (int)i * 68, lines[i], 58, F_SERIF_B, pal::white);
+    pr_text_center(SCREEN_W / 2, 650 + ((int)lines.size() - 1) * 40, "Handset closes while it runs. Reopen it from the PS4 home screen.", 36, F_SERIF_I, pal::white);
+    pr_fill(0, 742, SCREEN_W, 1, pal::white);
+    pr_fill(0, 750, SCREEN_W, 3, pal::white);
 }
 
 // ---------------------------------------------------------------- the loop
 
-static Tele g_cur, g_last;
+static uint64_t g_last_sig = 0;
 static bool g_have_last = false;
-static bool g_last_flash = true, g_last_qr = false;
-static std::string g_last_qr_text;
-static double g_last_draw = 0;
 
-static void build(Tele& t)
+static void build()
 {
-    t.clear(K);
+    pr_page();
     bool launching = !S.launching.empty() && now_s() - S.launch_t < 12;
-    g_qr_on = false;
-    if (!g_error.empty()) { page_error(t); header(t, 0); return; }
+    masthead();
+    if (launching && g_error.empty()) { draw_launching(); return; }
+    if (!g_error.empty()) { page_error(); return; }
     switch (g_page) {
-    case P_HOME: page_home(t); break;
-    case P_GAMES: page_games(t); break;
-    case P_FILES: page_files(t); break;
-    case P_NOTES: page_notes(t); break;
+    case P_HOME: page_home(); break;
+    case P_GAMES: page_games(); break;
+    case P_FILES: page_files(); break;
+    case P_NOTES: page_notes(); break;
     }
-    header(t, g_page);
-    fastext(t, g_page);
-    if (g_modal.on) { g_qr_on = false; draw_modal(t); }
-    if (launching) { g_qr_on = false; draw_launching(t); }
+    if (g_page == P_HOME) draw_hints({{-1, "PAGE"}});
+    tab_bar(g_page);
+    if (g_modal.on) draw_modal();
+}
+
+// What the screen shows, boiled down: a new frame is only drawn when this changes (and once a second, for the clock).
+static uint64_t signature()
+{
+    uint64_t h = 1469598103934665603ULL;
+    auto mix = [&](uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2); };
+    mix(S.rev); mix((uint64_t)g_page); mix((uint64_t)g_sel_game); mix((uint64_t)g_sel_file); mix((uint64_t)g_sel_note);
+    mix(g_modal.on ? 1u + (uint64_t)g_modal.kind : 0); mix((uint64_t)S.phones); mix((uint64_t)now_s());
+    mix(S.launching.empty() ? 0 : 1); mix(g_error.size());
+    return h;
 }
 
 static void draw_if_needed(bool force)
 {
-    build(g_cur);
-    bool flash_on = ((int)(now_s() * 2.0) & 1) == 0;
-    bool has_flash = false;
-    for (int r = 0; r < TROWS && !has_flash; r++)
-        for (int c = 0; c < TCOLS; c++) if (g_cur.c[r][c].flags & TF_FLASH) { has_flash = true; break; }
-    bool same = g_have_last && g_cur == g_last && (!has_flash || flash_on == g_last_flash) && g_qr_on == g_last_qr && g_qr_text == g_last_qr_text;
-    if (same && !force) return;
-    tele_render(g_cur, g_px, g_pitch, flash_on);
-    if (g_qr_on) tele_draw_qr(g_px, g_pitch, (SCREEN_W - TCOLS * CELL_W) / 2 + 2 * CELL_W, 5 * CELL_H + 8, 12 * CELL_W - 0, g_qr_text);
-    g_last = g_cur;
+    uint64_t sig = signature();
+    if (!force && g_have_last && sig == g_last_sig) return;
+    build();
+    g_last_sig = sig;
     g_have_last = true;
-    g_last_flash = flash_on;
-    g_last_qr = g_qr_on;
-    g_last_qr_text = g_qr_text;
 #ifdef __PS4__
     SDL_UpdateWindowSurface(g_win);
 #endif
@@ -678,7 +733,7 @@ static void compose_note()
     text = trim(text);
     if (text.empty()) return;
     note_add(false, "PS4", text);
-    ev_add("Note sent to the phone: " + tele_ellipsis(text, 28), C);
+    ev_add("Note sent to the phone: " + ellipsize(text, 28), C);
     g_prev = read_raw();
 }
 
@@ -708,11 +763,11 @@ static void act(uint32_t b)
     int dy = (b & BTN_DOWN ? 1 : 0) - (b & BTN_UP ? 1 : 0);
     int dx = (b & BTN_RIGHT ? 1 : 0) - (b & BTN_LEFT ? 1 : 0);
     if (g_page == P_GAMES && !S.games.empty()) {
-        g_sel_game = std::max(0, std::min((int)S.games.size() - 1, g_sel_game + dx + dy * 2));
+        g_sel_game = std::max(0, std::min((int)S.games.size() - 1, g_sel_game + dx + dy * 3));
         if (b & BTN_CROSS) {
             const Game& gm = S.games[(size_t)g_sel_game];
             g_modal = Modal();
-            g_modal.on = true; g_modal.kind = 1; g_modal.head = "START IT?"; g_modal.line1 = gm.name; g_modal.line2 = gm.id; g_modal.arg = gm.id;
+            g_modal.on = true; g_modal.kind = 1; g_modal.head = "START IT?"; g_modal.line1 = title_of(gm); g_modal.line2 = gm.id; g_modal.arg = gm.id;
         }
     } else if (g_page == P_FILES && !g_files.empty()) {
         g_sel_file = std::max(0, std::min((int)g_files.size() - 1, g_sel_file + dy));

@@ -235,3 +235,42 @@ bool write_text_file(const std::string& path, const std::string& data)
     if (ok) ok = rename(tmp.c_str(), path.c_str()) == 0;
     return ok;
 }
+
+// ---------------------------------------------------------------- text
+
+static uint32_t utf8_next(const std::string& s, size_t& i)
+{
+    unsigned char c = (unsigned char)s[i++];
+    if (c < 0x80) return c;
+    int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+    uint32_t cp = c & (0x3F >> extra);
+    for (int k = 0; k < extra && i < s.size(); k++) cp = (cp << 6) | ((unsigned char)s[i++] & 0x3F);
+    return cp;
+}
+
+std::string fold_latin(const std::string& s)
+{
+    static const char l1[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";   // U+00C0..U+00FF
+    static const char ea[] = "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiJjJjKkkLlLlLlLlLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";   // U+0100..U+017F
+    std::string o;
+    for (size_t i = 0; i < s.size();) {
+        uint32_t cp = utf8_next(s, i);
+        if (cp >= 0xC0 && cp <= 0xFF) cp = (unsigned char)l1[cp - 0xC0];
+        else if (cp >= 0x100 && cp <= 0x17F) cp = (unsigned char)ea[cp - 0x100];
+        if (cp < 0x80) o += (char)tolower((int)cp);
+        else o += '?';
+    }
+    return o;
+}
+
+std::string ellipsize(const std::string& s, int chars)
+{
+    int n = 0;
+    size_t i = 0;
+    while (i < s.size()) { utf8_next(s, i); n++; }
+    if (n <= chars) return s;
+    std::string o;
+    i = 0;
+    for (int k = 0; k < chars - 1 && i < s.size(); k++) { size_t st = i; utf8_next(s, i); o.append(s, st, i - st); }
+    return o + "\xE2\x80\xA6";
+}

@@ -4,6 +4,7 @@
 #include "app.h"
 #include "server.h"
 #include "tv.h"
+#include "print.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,10 +46,14 @@ int main()
     bool assets_ok = read_text_file(path_join(assets, "index.html"), index_probe);
     // the assets go into the server's table, which is plain memory, so reading them now is safe
     load_assets(assets);
+    // the TV's fonts and paper too
+    std::string pr_err;
+    bool paper_ok = pr_load(path_join(path_dirname(assets), "fonts"), path_join(assets, "paper.png"), pr_err);
 
     bool ok = platform_init(err);
     log_init(path_join(platform_data_dir(), "handset.log"));
     if (!assets_ok) logf("The phone page is missing from the package (looked in %s)", assets.c_str());
+    if (!paper_ok) logf("%s", pr_err.c_str());
 
     std::string verr;
     if (!tv_init(verr)) {
@@ -80,7 +85,7 @@ int main()
     app_init(net.ok ? net.ip_str : "", port);
     local_mkdirs(platform_path("/data/handset/inbox"));
     games_scan(true);
-    games_load_cells_async();
+    games_load_icons_async();
     ev_add("Handset is ready", C);
 #ifndef __PS4__
     logf("open http://127.0.0.1:%d/#%s", port, g.key.c_str());
