@@ -115,6 +115,7 @@ bool platform_net_info(NetInfo& out)
 }
 
 std::string platform_path(const std::string& p) { return p; }
+std::string platform_display_path(const std::string& p) { return p; }
 std::string platform_home_root() { return "/user/home"; }
 std::vector<std::string> platform_appmeta_roots() { return {"/user/appmeta", "/system_data/priv/appmeta"}; }
 std::string platform_data_dir() { return "/data/uplink"; }
@@ -179,6 +180,11 @@ bool platform_net_info(NetInfo& out)
 }
 
 std::string platform_path(const std::string& p) { return host_root() + p; }
+std::string platform_display_path(const std::string& p)   // what the console would call it: the test root is cut off
+{
+    const std::string r = host_root();
+    return !r.empty() && p.compare(0, r.size(), r) == 0 ? p.substr(r.size()) : p;
+}
 std::string platform_home_root() { return host_root() + "/user/home"; }
 std::vector<std::string> platform_appmeta_roots() { return {host_root() + "/user/appmeta"}; }
 std::string platform_data_dir() { return host_root() + "/data/uplink"; }

@@ -97,12 +97,20 @@ class H(BaseHTTPRequestHandler):
             start = int(rng[6:].split("-")[0] or 0)
             if start >= total: return self.send(416, {"error": {"message": "range"}})
         chunk = data[start:]
-        h = {"Content-Type": "application/octet-stream", "Content-Length": str(len(chunk))}
+        chunked = name.endswith(".zip")   # the real services often answer downloads with Transfer-Encoding: chunked
+        h = {"Content-Type": "application/octet-stream"}
+        h["Transfer-Encoding" if chunked else "Content-Length"] = "chunked" if chunked else str(len(chunk))
         if rng: h["Content-Range"] = f"bytes {start}-{total - 1}/{total}"
         h.update(headers or {})
         self.send_response(206 if rng else 200)
         for k, v in h.items(): self.send_header(k, v)
         self.end_headers()
+        if chunked:
+            for i in range(0, len(chunk), 700):
+                part = chunk[i:i + 700]
+                self.wfile.write(b"%x\r\n" % len(part) + part + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+            return
         if name == "big.bin" and not rng and self.fire_once(prov, "drop"):
             self.wfile.write(chunk[:len(chunk) // 3]); self.wfile.flush(); return self.drop()   # cut off part-way
         slow = float(os.environ.get("MOCK_DL_DELAY", "0"))   # seconds per 64 KiB, to watch progress screens

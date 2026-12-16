@@ -1217,7 +1217,7 @@ static void receive_flow()
             std::string last = store_get("settings.dest");
             for (size_t i = 0; i < dests.size(); i++) if (dests[i].path == last) d = (int)i;
             std::vector<Item> ds;
-            for (auto& x : dests) { Item it; it.text = x.label; it.sub = x.path; it.icon = x.label.compare(0, 3, "USB") == 0 ? IC_USB : IC_DISK; ds.push_back(it); }
+            for (auto& x : dests) { Item it; it.text = x.label; it.sub = platform_display_path(x.path); it.icon = x.label.compare(0, 3, "USB") == 0 ? IC_USB : IC_DISK; ds.push_back(it); }
             int c = menu("save to", "Where should the files go?", ds, d);
             if (c < 0) continue;
             d = c;
@@ -1229,14 +1229,14 @@ static void receive_flow()
         uint64_t total = 0;
         for (auto& it : items) total += it.e.size;
         std::string q = strf("Receive %d file%s (%s) from %s?", (int)items.size(), items.size() == 1 ? "" : "s", human_size(total).c_str(), p->title().c_str());
-        std::string body = "They will be saved in " + dest.path + ".\nFolders keep their layout. A file that is already there is never replaced; the new copy gets a number.";
+        std::string body = "They will be saved in " + platform_display_path(dest.path) + ".\nFolders keep their layout. A file that is already there is never replaced; the new copy gets a number.";
         if (!note.empty()) body += "\n! " + note;
         uint64_t freeb = free_space_at(dest.path);
         if (freeb && freeb < total + (16u << 20)) body += "\n! Only " + human_size(freeb) + " is free there, so some files will be skipped.";
         if (!g_net.ok) body += "\n! The console says it is offline.";
         if (!message("receive", q + "\n" + body, true)) continue;
         download_clean_partials(dest.path);
-        run_transfer(p, true, "to " + dest.path, dest.path, [&](UploadStatus* st) { download_start(p, items, dest.path, st); }, download_wait);
+        run_transfer(p, true, "to " + platform_display_path(dest.path), platform_display_path(dest.path), [&](UploadStatus* st) { download_start(p, items, dest.path, st); }, download_wait);
         return;
     }
 }

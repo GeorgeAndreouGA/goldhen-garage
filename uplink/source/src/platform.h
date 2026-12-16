@@ -27,6 +27,9 @@ std::vector<PsUser> platform_users();
 
 // Maps a console path ("/user/av_contents/photo") to where it really is: the same on a PS4, under UPLINK_ROOT in host tests.
 std::string platform_path(const std::string& ps4_path);
+// The way a path from platform_path() should be shown to the user: the console's own name for it (identical on a PS4, the
+// stand-in root cut off in host tests).
+std::string platform_display_path(const std::string& real_path);
 // Root of the per-user folders. "/user/home" on PS4.
 std::string platform_home_root();
 // Folders that contain <TITLEID>/param.sfo for installed games.

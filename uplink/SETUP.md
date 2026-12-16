@@ -35,7 +35,7 @@ Uplink asks for the `drive.file` permission only: it can see and change files it
 6. Under **Clients**, press **Create client**. Application type: **TVs and Limited Input devices**. Name it anything, **Create**.
 7. Copy the **Client ID** and the **Client secret**. These are `google.client_id` and `google.client_secret`.
 
-Uploads land in a folder called **PS4 Uplink** in My Drive.
+Uploads land in a folder called **PS4 Uplink** in My Drive. **Receive** shows that folder too, but only the files Uplink itself put there: the `drive.file` permission (the only Drive permission Google's code sign-in allows) hides everything else in your Drive, and also anything you drop into that folder by hand.
 
 ## OneDrive
 
@@ -47,7 +47,7 @@ Uplink asks for `Files.ReadWrite.AppFolder`, `User.Read` and `offline_access`. T
 4. Open **API permissions > Add a permission > Microsoft Graph > Delegated permissions** and add `Files.ReadWrite.AppFolder`, `User.Read` and `offline_access` if they aren't there already. None of them needs an administrator's consent.
 5. On **Overview**, copy the **Application (client) ID**. That is `microsoft.client_id`. There is no secret.
 
-Uploads land in `Apps/Uplink` in OneDrive (the name you gave the app).
+Uploads land in `Apps/Uplink` in OneDrive (the name you gave the app). **Receive** shows that folder, including files you add to it yourself, and needs nothing more.
 
 ## Dropbox
 
@@ -55,11 +55,11 @@ Dropbox doesn't offer an approve-by-code sign-in for apps like this, so Uplink s
 
 1. Open the [Dropbox App Console](https://www.dropbox.com/developers/apps) and press **Create app**.
 2. Choose **Scoped access**, then **App folder**. The name has to be unique across Dropbox, so something like `Uplink-yourname`.
-3. On the **Permissions** tab tick `files.content.write` and `account_info.read`, then press **Submit**.
+3. On the **Permissions** tab tick `files.content.write`, `account_info.read`, `files.metadata.read` and `files.content.read`, then press **Submit**. The last two are only for **Receive** (looking through the folder and copying files back to the console); sending works without them. Dropbox fixes the permissions into each sign-in, so if you signed in before ticking them, open **Accounts**, sign out of Dropbox and sign in again.
 4. On the **Settings** tab copy the **App key**. That is `dropbox.app_key`. You don't need the app secret.
 5. Leave **Redirect URIs** empty. Leave the app in **Development** status: that's fine for your own account.
 
-Uploads land in `Apps/<your app's name>` in Dropbox.
+Uploads land in `Apps/<your app's name>` in Dropbox, and **Receive** shows that same folder.
 
 ---
 
@@ -68,6 +68,7 @@ Uploads land in `Apps/<your app's name>` in Dropbox.
 - **"invalid_client" or "unauthorized_client" on the console:** the ID was copied wrong, or for Google the client type isn't **TVs and Limited Input devices**.
 - **Google signs you out after a week:** the app is still in **Testing**. Publish it (step 5 above).
 - **Microsoft says the app is not configured for public client flows:** step 3 of OneDrive.
+- **Receive says Dropbox "has not allowed reading yet":** the app is missing `files.metadata.read` or `files.content.read` (Dropbox step 3), or you signed in before they were on. Tick them, press **Submit**, then sign out and in again on the **Accounts** screen.
 - **Dropbox says the code is wrong:** the code from the page expires after a few minutes. Start the sign-in again.
 - Anything else: `/data/uplink/log.txt` on the console says what the service answered. Take out anything personal before you share it.
 
