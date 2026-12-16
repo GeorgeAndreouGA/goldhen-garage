@@ -6,3 +6,4 @@ source/sce_sys/param.sfo
 source/*.pkg
 source/plugin/build/
 source/plugin/*.oelf
+source/plugin/tally_tracker.prx

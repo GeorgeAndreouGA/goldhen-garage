@@ -1,6 +1,6 @@
 # GoldHEN Garage
 
-![emby_ps4, Lumen, Pad Tester, Ambient Frame, Uplink and Handset](.github/banner.png)
+![emby_ps4, Lumen, Pad Tester, Ambient Frame, Uplink, Handset and Tally](.github/banner.png)
 
 Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/GoldHEN). Every app comes with its full source and a fake-signed PKG you can install straight away. Each one has its own title ID, so they sit next to each other and don't replace anything.
 
@@ -12,10 +12,11 @@ Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/
 | [**Ambient Frame**](ambient-frame/) | Clock, photo frame and ambient music for when the PS4 sits idle | 1.02 | Not yet | [PKG, 6.3 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/ambient-frame/AmbientFrame_v1.02.pkg) |
 | [**Uplink**](uplink/) | Send screenshots, clips, saves and files to Google Drive, Dropbox, OneDrive or MEGA, and bring files back | 1.02 | Not yet | [PKG, 9.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/uplink/IV0000-UPLK00001_00-UPLINKPS40000000.pkg) |
 | [**Handset**](handset/) | Use your phone as a remote: start games, send files and PKGs to the PS4, pass notes to the TV | 1.00 | Not yet | [PKG, 6.6 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/handset/IV0000-HNDS00001_00-HANDSETPS4000000.pkg) |
+| [**Tally**](tally/) | Hours per game, a calendar of the days you played, streaks, and a year-end recap you can save as pictures | 1.00 | Not yet | [PKG, 6.8 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/tally/IV0000-TALY00001_00-TALLYPS400000000.pkg) |
 
 The same PKGs are on the [Releases](https://github.com/GeorgeAndreouGA/goldhen-garage/releases) page.
 
-emby_ps4 and Lumen have been installed and used on a real PS4, and they work. Pad Tester, Ambient Frame, Uplink and Handset build and run in desktop test builds, but nobody has run them on a console yet. If you try one, [an issue saying whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml) helps a lot.
+emby_ps4 and Lumen have been installed and used on a real PS4, and they work. Pad Tester, Ambient Frame, Uplink, Handset and Tally build and run in desktop test builds, but nobody has run them on a console yet. If you try one, [an issue saying whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml) helps a lot.
 
 ## emby_ps4
 
@@ -79,7 +80,17 @@ It does less than the name might suggest, and the README says so plainly: it can
 
 <img src="handset/screenshots/phone-games.jpg" alt="Handset on a phone: the game list in teletext style" width="260">
 
-The screenshots come from each app's desktop test build, not from a console capture.
+## Tally
+
+How much you play, as a risograph-printed zine: **hours per game**, a **calendar** of the days you played, streaks, the games **gathering dust** (with the space they take) and a **year-end recap** as five posters you can save as pictures. It looks like a pink-and-blue two-ink print on newsprint, with halftone dots for the game art, felt-pen circles and bits of tape.
+
+The catch, which the README explains plainly: the PS4 does not count hours on the console (only Sony's servers do), just when each game was last opened. So Tally works without hours (last played, days idle, a calendar of launches) and gets real hours from a small **opt-in counter plugin** that you switch on from inside the app. It counts time only, hooks nothing in your games and can be removed from the same page.
+
+<img src="tally/screenshots/today.jpg" alt="Tally's Today page: hours this week, a streak as tally marks and the games on the table, on newsprint with pink and blue ink" width="720">
+
+<img src="tally/screenshots/wrapped-game-of-the-year.jpg" alt="Tally's year-end recap: a game of the year poster" width="720">
+
+The screenshots come from each app's desktop test build, not from a console capture. (Tally's use a made-up console, so the games and hours are invented.)
 
 ## Install
 
@@ -100,6 +111,7 @@ Lumen needs firmware 9.00 to 14.00 (Garlic LLM's tested range). The other apps o
 | Ambient Frame | `/data/photoframe/log.txt` |
 | Uplink | `/data/uplink/log.txt` |
 | Handset | `/data/handset/handset.log` |
+| Tally | `/data/tally/log.txt` |
 
 You can pull them off the console with GoldHEN's FTP server.
 
@@ -107,7 +119,7 @@ You can pull them off the console with GoldHEN's FTP server.
 
 Each app's README has a **Build** section. In short:
 
-- **Pad Tester, Ambient Frame, Uplink and Handset:** [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2. Set `OO_PS4_TOOLCHAIN`, then run `make` inside the app's `source/` folder. Uplink needs `./deps/build-deps.sh` once first, to build mbedTLS. On newer Linux distros PkgTool also needs `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and OpenSSL 1.1 on `LD_LIBRARY_PATH`.
+- **Pad Tester, Ambient Frame, Uplink, Handset and Tally:** [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2. Set `OO_PS4_TOOLCHAIN`, then run `make` inside the app's `source/` folder. Uplink needs `./deps/build-deps.sh` once first, to build mbedTLS. On newer Linux distros PkgTool also needs `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and OpenSSL 1.1 on `LD_LIBRARY_PATH`.
 - **emby_ps4:** `emberly/source/scripts/build-ps4.sh`, which builds inside Docker with the `xfangfang/pacbrew` image.
 - **Lumen:** `lumen/source/build_chat.py`, which needs the OpenOrbis toolchain, clang with the amdgcn target, and Python with NumPy and Pillow.
 
@@ -125,7 +137,7 @@ Releases are published by a workflow; see [`.github/RELEASING.md`](.github/RELEA
 
 - **emby_ps4** (folder `emberly/`, its working name) is GPL-3.0-or-later, the same as [Playfin](https://github.com/LowganDev/PlayfinPS4) by LowganDev, which it is forked from. Its full source is in [`emberly/source/`](emberly/source/), with the [licence](emberly/LICENSE) and third-party notices.
 - **Lumen** is GPL-3.0, the same as [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm) by Leonardo Alegría, which it is forked from. The models and voices keep their own licences: see [`lumen/source/CREDITS.md`](lumen/source/CREDITS.md).
-- **Pad Tester, Ambient Frame, Uplink and Handset** are original code. Each README lists the third-party libraries and fonts it uses and their licences (MIT, public domain, CC0 and the SIL Open Font License).
+- **Pad Tester, Ambient Frame, Uplink, Handset and Tally** are original code. Each README lists the third-party libraries and fonts it uses and their licences (MIT, public domain, CC0 and the SIL Open Font License).
 - `sce_module/` and `sce_sys/about/right.sprx` in each app come from the OpenOrbis toolchain samples.
 
 PlayStation and PS4 are trademarks of Sony Interactive Entertainment. Emby is a trademark of its owners. This project is not affiliated with or endorsed by Sony or Emby.

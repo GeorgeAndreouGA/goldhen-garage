@@ -2,7 +2,7 @@
 #   make            PS4 package (IV0000-TALY00001_00-TALLYPS400000000.pkg)
 #   make host       Linux test build (bin/tally-host) with a software screen
 #   make plugin     the opt-in hour counter, assets/tally_tracker.prx (needs the GoldHEN plugin SDK, see plugin/Makefile)
-#   make tests      host tests
+#   make tests      host tests: the database reader, the ledger and the counter plugin's logic
 # Tally has no third-party libraries besides the ones in third_party/ (stb, libjbc).
 
 TITLE       := Tally
@@ -78,9 +78,22 @@ bin/tally-host: $(SRCS) src/*.h
 	@mkdir -p bin
 	clang++ $(HOSTFLAGS) -o $@ $(SRCS) -lpthread
 
-tests: bin/tally-host
-	python3 tests/appdb_test.py
-	python3 tests/ledger_test.py
+bin/appdb_dump: tests/appdb_dump.cpp src/appdb.cpp src/common.cpp src/*.h
+	@mkdir -p bin
+	clang++ $(HOSTFLAGS) -o $@ tests/appdb_dump.cpp src/appdb.cpp src/common.cpp
+
+bin/logic_test: tests/logic_test.cpp $(SRCS) src/*.h
+	@mkdir -p bin
+	clang++ $(HOSTFLAGS) -o $@ tests/logic_test.cpp src/common.cpp src/timeutil.cpp src/ledger.cpp src/library.cpp src/appdb.cpp src/platform.cpp src/tracker.cpp -lpthread
+
+bin/plugin_test: tests/plugin_test.c plugin/source/main.c
+	@mkdir -p bin
+	cc -O1 -g -Wall -DTALLY_DATA_DIR='"/tmp/tally-plugin-test"' -DTALLY_START_DELAY_S=10 -Itests/plugin_shim -o $@ tests/plugin_test.c -lpthread
+
+tests: bin/appdb_dump bin/logic_test bin/plugin_test
+	python3 tests/appdb_test.py bin/appdb_dump
+	bin/logic_test
+	bin/plugin_test
 
 clean:
 	rm -rf build bin eboot.bin pkg.gp4 sce_sys/param.sfo *.pkg
