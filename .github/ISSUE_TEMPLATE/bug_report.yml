@@ -14,6 +14,7 @@ body:
         - Uplink
         - Handset
         - Tally
+        - Longwave
     validations:
       required: true
   - type: input
@@ -53,5 +54,5 @@ body:
       label: Log
       description: |
         Attach or paste the app's log if it has one (get it off the console with GoldHEN's FTP server, port 2121).
-        emby_ps4: /data/Emberly/playfin.log · Lumen: /data/lumen_log.txt · Ambient Frame: /data/photoframe/log.txt · Uplink: /data/uplink/log.txt · Handset: /data/handset/handset.log · Tally: /data/tally/log.txt
+        emby_ps4: /data/Emberly/playfin.log · Lumen: /data/lumen_log.txt · Ambient Frame: /data/photoframe/log.txt · Uplink: /data/uplink/log.txt · Handset: /data/handset/handset.log · Tally: /data/tally/log.txt · Longwave: /data/longwave/log.txt
         Remove server addresses, usernames or tokens before posting.

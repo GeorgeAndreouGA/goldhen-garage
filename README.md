@@ -1,6 +1,6 @@
 # GoldHEN Garage
 
-![emby_ps4, Lumen, Pad Tester, Ambient Frame, Uplink, Handset and Tally](.github/banner.png)
+![emby_ps4, Lumen, Pad Tester, Ambient Frame, Uplink, Handset, Tally and Longwave](.github/banner.png)
 
 Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/GoldHEN). Every app comes with its full source and a fake-signed PKG you can install straight away. Each one has its own title ID, so they sit next to each other and don't replace anything.
 
@@ -13,10 +13,11 @@ Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/
 | [**Uplink**](uplink/) | Send screenshots, clips, saves and files to Google Drive, Dropbox, OneDrive or MEGA, and bring files back | 1.02 | Not yet | [PKG, 9.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/uplink/IV0000-UPLK00001_00-UPLINKPS40000000.pkg) |
 | [**Handset**](handset/) | Use your phone as a remote: start games, send files and PKGs to the PS4, pass notes to the TV | 1.00 | Not yet | [PKG, 6.6 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/handset/IV0000-HNDS00001_00-HANDSETPS4000000.pkg) |
 | [**Tally**](tally/) | Hours per game, a calendar of the days you played, streaks, and a year-end recap you can save as pictures | 1.00 | Not yet | [PKG, 6.8 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/tally/IV0000-TALY00001_00-TALLYPS400000000.pkg) |
+| [**Longwave**](longwave/) | Internet radio: thousands of live stations by country and genre, presets and a sleep timer, in a 1950s valve-radio look | 1.00 | Not yet | [PKG, 8.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/longwave/IV0000-LWAV00001_00-LONGWAVEPS400000.pkg) |
 
 The same PKGs are on the [Releases](https://github.com/GeorgeAndreouGA/goldhen-garage/releases) page.
 
-emby_ps4 and Lumen have been installed and used on a real PS4, and they work. Pad Tester, Ambient Frame, Uplink, Handset and Tally build and run in desktop test builds, but nobody has run them on a console yet. If you try one, [an issue saying whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml) helps a lot.
+emby_ps4 and Lumen have been installed and used on a real PS4, and they work. Pad Tester, Ambient Frame, Uplink, Handset, Tally and Longwave build and run in desktop test builds, but nobody has run them on a console yet. If you try one, [an issue saying whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml) helps a lot.
 
 ## emby_ps4
 
@@ -92,6 +93,16 @@ The catch, which the README explains plainly: the PS4 does not count hours on th
 
 The screenshots come from each app's desktop test build, not from a console capture. (Tally's use a made-up console, so the games and hours are invented.)
 
+## Longwave
+
+An **internet radio** that looks like a 1950s valve table radio: walnut and brass, a lit glass dial with a red needle, a magic-eye tuning indicator, piano-key presets and two knobs. It plays live stations from the free [radio-browser.info](https://www.radio-browser.info) directory, tens of thousands of them: browse by country, genre or name, tune with the dial (static in between, like the real thing), keep eight favourites on the preset keys, see the song that is playing, and set a sleep timer that fades the sound out. MP3, AAC, HE-AAC and HLS streams over HTTP and HTTPS.
+
+<img src="longwave/screenshots/on-air.jpg" alt="Longwave playing a station: the dial, the eye and the preset keys" width="720">
+
+<img src="longwave/screenshots/stations.jpg" alt="Longwave's Station Book: a printed list of stations" width="720">
+
+The screenshots come from the desktop test build, playing real stations, not from a console capture.
+
 ## Install
 
 1. Download the PKG from the table above.
@@ -112,6 +123,7 @@ Lumen needs firmware 9.00 to 14.00 (Garlic LLM's tested range). The other apps o
 | Uplink | `/data/uplink/log.txt` |
 | Handset | `/data/handset/handset.log` |
 | Tally | `/data/tally/log.txt` |
+| Longwave | `/data/longwave/log.txt` |
 
 You can pull them off the console with GoldHEN's FTP server.
 
@@ -119,7 +131,7 @@ You can pull them off the console with GoldHEN's FTP server.
 
 Each app's README has a **Build** section. In short:
 
-- **Pad Tester, Ambient Frame, Uplink, Handset and Tally:** [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2. Set `OO_PS4_TOOLCHAIN`, then run `make` inside the app's `source/` folder. Uplink needs `./deps/build-deps.sh` once first, to build mbedTLS. On newer Linux distros PkgTool also needs `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and OpenSSL 1.1 on `LD_LIBRARY_PATH`.
+- **Pad Tester, Ambient Frame, Uplink, Handset, Tally and Longwave:** [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2. Set `OO_PS4_TOOLCHAIN`, then run `make` inside the app's `source/` folder. Uplink and Longwave need `./deps/build-deps.sh` once first, to build mbedTLS (Longwave also `./deps/build-fdk.sh ps4`). On newer Linux distros PkgTool also needs `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and OpenSSL 1.1 on `LD_LIBRARY_PATH`.
 - **emby_ps4:** `emberly/source/scripts/build-ps4.sh`, which builds inside Docker with the `xfangfang/pacbrew` image.
 - **Lumen:** `lumen/source/build_chat.py`, which needs the OpenOrbis toolchain, clang with the amdgcn target, and Python with NumPy and Pillow.
 
@@ -137,7 +149,7 @@ Releases are published by a workflow; see [`.github/RELEASING.md`](.github/RELEA
 
 - **emby_ps4** (folder `emberly/`, its working name) is GPL-3.0-or-later, the same as [Playfin](https://github.com/LowganDev/PlayfinPS4) by LowganDev, which it is forked from. Its full source is in [`emberly/source/`](emberly/source/), with the [licence](emberly/LICENSE) and third-party notices.
 - **Lumen** is GPL-3.0, the same as [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm) by Leonardo Alegría, which it is forked from. The models and voices keep their own licences: see [`lumen/source/CREDITS.md`](lumen/source/CREDITS.md).
-- **Pad Tester, Ambient Frame, Uplink, Handset and Tally** are original code. Each README lists the third-party libraries and fonts it uses and their licences (MIT, public domain, CC0 and the SIL Open Font License).
+- **Pad Tester, Ambient Frame, Uplink, Handset, Tally and Longwave** are original code. Each README lists the third-party libraries and fonts it uses and their licences (MIT, public domain, CC0, the SIL Open Font License and, for Longwave's AAC decoder, Fraunhofer's FDK licence, which grants no patent rights).
 - `sce_module/` and `sce_sys/about/right.sprx` in each app come from the OpenOrbis toolchain samples.
 
 PlayStation and PS4 are trademarks of Sony Interactive Entertainment. Emby is a trademark of its owners. This project is not affiliated with or endorsed by Sony or Emby.
