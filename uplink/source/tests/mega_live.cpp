@@ -1,8 +1,13 @@
 // Live test against MEGA with a throwaway anonymous account (no e-mail, no password).
 //   mega_live <cacert.pem> <workdir>
 // Creates the account, a folder, uploads several files (also resumed halfway) and prints public links for verification.
+// Then reads everything back: through Mega directly, and through the provider interface and the download runner that the
+// app uses.
 #include "../src/mega.h"
 #include "../src/net.h"
+#include "../src/cloud.h"
+#include "../src/store.h"
+#include "../src/download.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -117,8 +122,44 @@ int main(int argc, char** argv)
             printf("DOWNLOADED %s %zu bytes, identical\n", names[i].c_str(), sizes[i]);
             fflush(stdout);
         }
-        // a dropped connection part-way: cancel after the first chunks, then download again from the start
         printf("RECEIVE OK\n");
+    }
+    {   // the same way the app does it: the provider (sign-in kept in the store), then the download runner
+        store_open(work + "/store.json");
+        store_remove_prefix("mega.");
+        store_set("mega.email", m.session().email);
+        store_set("mega.sid", m.session().sid);
+        store_set("mega.master", base64url_encode(m.session().master.data(), m.session().master.size()));
+        Provider* p = cloud_provider("mega");
+        UploadControl uc;
+        uc.status = [](const std::string& s) { printf("  [status] %s\n", s.c_str()); fflush(stdout); };
+        if (!p->signed_in()) { printf("FAILED: provider does not see the session\n"); return 1; }
+        make_file(work + "/via.bin", 700001, 77);
+        if (!p->prepare(uc, err) || !p->upload(work + "/via.bin", "via provider \xC3\xBCn\xC3\xAF.bin", uc, err)) { printf("provider upload FAILED: %s\n", err.c_str()); return 1; }
+        if (!p->browse_open(uc, err)) { printf("browse_open FAILED: %s\n", err.c_str()); return 1; }
+        std::vector<CloudEntry> top;
+        if (!p->list("", top, uc, err)) { printf("list FAILED: %s\n", err.c_str()); return 1; }
+        std::vector<CloudEntry> picked;
+        for (auto& e : top) { printf("  top: %s%s\n", e.name.c_str(), e.dir ? "/" : ""); if (e.dir) picked.push_back(e); }
+        if (picked.size() != 2) { printf("FAILED: expected the folders 'PS4 Uplink' and 'Uplink test', got %zu folders\n", picked.size()); return 1; }
+        std::vector<RecvItem> items;
+        std::string note;
+        if (!download_expand(p, picked, items, note, uc, err) || items.size() != 8) { printf("expand FAILED (%zu items): %s\n", items.size(), err.c_str()); return 1; }
+        UploadStatus st;
+        download_start(p, items, work + "/runner", &st);
+        while (!st.finished) { usleep(100000); }
+        download_wait();
+        printf("runner: %s\n", st.summary.c_str());
+        for (auto& e : st.errors) printf("  error: %s\n", e.c_str());
+        if (!st.ok || st.done != st.all) { printf("FAILED: the download runner did not finish cleanly\n"); return 1; }
+        for (auto& it : items) {
+            std::string a, b, orig = it.rel.compare(0, 11, "Uplink test") == 0 ? work + it.rel.substr(11) : work + "/via.bin";
+            read_text_file(work + "/runner/" + it.rel, a);
+            read_text_file(orig, b);
+            if (a != b) { printf("FAILED: %s differs from %s\n", it.rel.c_str(), orig.c_str()); return 1; }
+            printf("RUNNER %s %zu bytes, identical\n", it.rel.c_str(), a.size());
+        }
+        printf("PROVIDER RECEIVE OK\n");
     }
     printf("ALL OK\n");
     return 0;

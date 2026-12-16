@@ -105,6 +105,11 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         if name == "big.bin" and not rng and self.fire_once(prov, "drop"):
             self.wfile.write(chunk[:len(chunk) // 3]); self.wfile.flush(); return self.drop()   # cut off part-way
+        slow = float(os.environ.get("MOCK_DL_DELAY", "0"))   # seconds per 64 KiB, to watch progress screens
+        if slow > 0:
+            for i in range(0, len(chunk), 65536):
+                self.wfile.write(chunk[i:i + 65536]); self.wfile.flush(); time.sleep(slow)
+            return
         self.wfile.write(chunk)
 
     def page(self, entries, token):
