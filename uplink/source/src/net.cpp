@@ -366,9 +366,11 @@ RunResult run_on(Conn* c, const Url& u, HttpRequest& req, HttpResponse& resp, bo
     keep = conn_hdr.find("close") == std::string::npos;
 
     uint64_t total = 0;
+    const bool redirect_answer = req.max_redirects > 0 && (resp.status == 301 || resp.status == 302 || resp.status == 303 || resp.status == 307 ||
+                                                           resp.status == 308) && !resp.header("location").empty();
     auto emit = [&](const uint8_t* d, size_t n) -> bool {
         total += n;
-        if (req.on_body) return req.on_body(d, n);
+        if (req.on_body && !redirect_answer) return req.on_body(d, n);
         if (resp.body.size() + n > req.max_body) { err = "response too large"; return false; }
         resp.body.append((const char*)d, n);
         return true;
@@ -492,7 +494,7 @@ bool net_random(uint8_t* out, size_t n)
     return rng_cb(nullptr, out, n) == 0;
 }
 
-bool http_do(HttpRequest& req, HttpResponse& resp, std::string& err)
+static bool http_once(HttpRequest& req, HttpResponse& resp, std::string& err)
 {
     Url u;
     if (!parse_url(req.url, u)) { err = "bad URL: " + req.url; return false; }
@@ -521,6 +523,44 @@ bool http_do(HttpRequest& req, HttpResponse& resp, std::string& err)
         return false;
     }
     return false;
+}
+
+bool http_do(HttpRequest& req, HttpResponse& resp, std::string& err)
+{
+    if (req.max_redirects <= 0) return http_once(req, resp, err);
+    HttpRequest cur = req;
+    for (int hop = 0;; hop++) {
+        if (!http_once(cur, resp, err)) return false;
+        bool redirect = resp.status == 301 || resp.status == 302 || resp.status == 303 || resp.status == 307 || resp.status == 308;
+        std::string loc = resp.header("location");
+        if (!redirect || loc.empty()) return true;
+        if (hop >= req.max_redirects) { err = "too many redirects"; return false; }
+        Url from;
+        if (!parse_url(cur.url, from)) return true;
+        std::string next;
+        if (loc.compare(0, 7, "http://") == 0 || loc.compare(0, 8, "https://") == 0) next = loc;
+        else if (!loc.empty() && loc[0] == '/') next = std::string(from.tls ? "https://" : "http://") + from.host + (from.port == (from.tls ? 443 : 80) ? "" : strf(":%d", from.port)) + loc;
+        else { err = "redirect to an address this app cannot follow"; return false; }
+        Url to;
+        if (!parse_url(next, to)) { err = "bad redirect address"; return false; }
+        if (to.host != from.host) {   // never hand the sign-in token to another host
+            for (size_t i = 0; i < cur.headers.size();) {
+                if (lower(cur.headers[i].first) == "authorization") cur.headers.erase(cur.headers.begin() + (long)i); else i++;
+            }
+        }
+        // 303 (and the old habit with 301/302) turns the request into a plain GET
+        if (resp.status == 303 || ((resp.status == 301 || resp.status == 302) && cur.method != "GET" && cur.method != "HEAD")) {
+            cur.method = "GET";
+            cur.body = nullptr;
+            cur.body_len = 0;
+            for (size_t i = 0; i < cur.headers.size();) {
+                std::string k = lower(cur.headers[i].first);
+                if (k == "content-type" || k == "content-length") cur.headers.erase(cur.headers.begin() + (long)i); else i++;
+            }
+        }
+        cur.url = next;
+        resp = HttpResponse();
+    }
 }
 
 // ---- helpers

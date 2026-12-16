@@ -1,5 +1,7 @@
 // Drives the Drive / OneDrive / Dropbox providers against tests/mock_cloud.py.
-//   cloud_test <cacert.pem> <port> <workdir> [resume]
+//   cloud_test <cacert.pem> <port> <workdir> [resume | recv | noscope]
+//   (default: sign in and upload; resume: upload again after a restart; recv: browse and download everything the mock
+//   serves from $MOCK_LIB into <workdir>/recv; noscope: Dropbox answers missing_scope)
 #include "../src/cloud.h"
 #include "../src/net.h"
 #include "../src/store.h"
@@ -20,13 +22,49 @@ static void make_file(const std::string& path, size_t n, unsigned seed)
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
 
+static std::string lc(std::string s) { for (auto& c : s) if (c >= 'A' && c <= 'Z') c = (char)(c + 32); return s; }
+
+// Lists a folder and everything under it, downloads every file into dest (same layout) and checks sizes and ordering.
+static void walk(Provider* p, const char* pid, const std::string& folder, const std::string& dest, UploadControl& uc, int depth)
+{
+    std::vector<CloudEntry> v;
+    std::string err;
+    mkdir(dest.c_str(), 0755);
+    CHECK(p->list(folder, v, uc, err), "%s list: %s", pid, err.c_str());
+    for (size_t i = 1; i < v.size(); i++) {
+        const CloudEntry &a = v[i - 1], &b = v[i];
+        bool ordered = a.dir != b.dir ? a.dir : lc(a.name) <= lc(b.name);
+        CHECK(ordered, "%s listing out of order: %s before %s", pid, a.name.c_str(), b.name.c_str());
+    }
+    for (const CloudEntry& e : v) {
+        CHECK(strcmp(pid, "gdrive") != 0 || e.name.find(".gdoc") == std::string::npos, "%s listed a Google Doc (%s)", pid, e.name.c_str());
+        std::string local = dest + "/" + safe_local_name(e.name);
+        if (e.dir) { if (depth < 6) walk(p, pid, e.id, local, uc, depth + 1); continue; }
+        uint64_t last = 0, total = 0;
+        uc.progress = [&](uint64_t d, uint64_t t) { last = d; total = t; };
+        bool ok = p->download(e, local, uc, err);
+        struct stat st;
+        bool there = stat(local.c_str(), &st) == 0;
+        if (e.name == "badhash.bin") {
+            CHECK(!ok && err.find("checksum") != std::string::npos, "%s: a wrong checksum was accepted (%s)", pid, err.c_str());
+            CHECK(!there, "%s: a file that failed its checksum was left behind", pid);
+            continue;
+        }
+        CHECK(ok, "%s download %s: %s", pid, e.name.c_str(), err.c_str());
+        CHECK(there && (uint64_t)st.st_size == e.size, "%s: %s is %lld bytes, listing said %llu", pid, e.name.c_str(), there ? (long long)st.st_size : -1LL, (unsigned long long)e.size);
+        CHECK(last == e.size && total == e.size, "%s progress %llu/%llu for %llu", pid, (unsigned long long)last, (unsigned long long)total, (unsigned long long)e.size);
+        printf("%s: received %s (%llu bytes)\n", pid, local.c_str(), (unsigned long long)e.size);
+    }
+}
+
 int main(int argc, char** argv)
 {
     std::string pem, err;
     read_text_file(argv[1], pem);
     net_load_ca(pem, err);
     std::string port = argv[2], work = argv[3];
-    bool resume = argc > 4;
+    std::string mode = argc > 4 ? argv[4] : "";
+    bool resume = mode == "resume", recv = mode == "recv", noscope = mode == "noscope";
     mkdir(work.c_str(), 0755);
     log_init(work + "/log.txt");
     write_text_file(work + "/clients.json", "{\"google.client_id\":\"cid\",\"google.client_secret\":\"sec\",\"microsoft.client_id\":\"mid\",\"dropbox.app_key\":\"dkey\"}");
@@ -41,6 +79,41 @@ int main(int argc, char** argv)
     struct T { const char* name; size_t size; };
     T tests[] = {{"empty.bin", 0}, {"small ünï.bin", 123456}, {"mid.bin", 5 * 1048576 + 7}, {"big.bin", 20 * 1048576 + 1}};
     for (auto& t : tests) make_file(work + "/" + t.name, t.size, (unsigned)t.size);
+
+    if (recv || noscope) {
+        CHECK(safe_local_name("../../etc/passwd").find('/') == std::string::npos, "slashes survive safe_local_name");
+        CHECK(safe_local_name("..") == "file" && safe_local_name("").size() > 0, "safe_local_name of .. or empty");
+        std::string longname(400, 'a'), u8;
+        for (int i = 0; i < 120; i++) u8 += "\xC3\xBC";   // 240 bytes of ü
+        std::string cut = safe_local_name(u8 + ".zip");
+        CHECK(longname.size() > safe_local_name(longname).size() && safe_local_name(longname).size() <= 150, "long names are not shortened");
+        CHECK(cut.size() <= 150 && cut.size() > 4 && cut.substr(cut.size() - 4) == ".zip" && (cut.size() - 4) % 2 == 0, "a long UTF-8 name was cut inside a character (%zu bytes)", cut.size());
+        mkdir((work + "/recv").c_str(), 0755);
+        UploadControl uc;
+        uc.status = [](const std::string& s) { printf("   [%s]\n", s.c_str()); };
+        for (const char* id : {"gdrive", "onedrive", "dropbox"}) {
+            Provider* p = cloud_provider(id);
+            if (noscope && strcmp(id, "dropbox") != 0) continue;
+            CHECK(p->signed_in(), "%s lost its sign-in", id);
+            bool opened = p->browse_open(uc, err);
+            CHECK(opened, "%s browse_open: %s", id, err.c_str());
+            if (noscope) {
+                std::vector<CloudEntry> v;
+                CHECK(!p->list("", v, uc, err) && err.find("files.metadata.read") != std::string::npos, "dropbox without read permission: %s", err.c_str());
+                CloudEntry fake; fake.id = "id:xx"; fake.name = "x";
+                CHECK(!p->download(fake, work + "/recv/noscope.bin", uc, err) && err.find("files.content.read") != std::string::npos, "dropbox download without permission: %s", err.c_str());
+                printf("dropbox: no read permission -> \"%s\"\n", err.c_str());
+                continue;
+            }
+            CHECK(!p->receive_root().empty(), "%s has no receive root label", id);
+            std::vector<CloudEntry> top;
+            CHECK(p->list("", top, uc, err), "%s top list: %s", id, err.c_str());
+            CHECK(top.size() >= 4, "%s top level has only %zu entries (paging broken?)", id, top.size());
+            walk(p, id, "", work + "/recv/" + id, uc, 0);
+        }
+        printf(fails ? "FAILED (%d)\n" : "RECEIVE OK\n", fails);
+        return fails ? 1 : 0;
+    }
 
     for (const char* id : {"gdrive", "onedrive", "dropbox"}) {
         Provider* p = cloud_provider(id);

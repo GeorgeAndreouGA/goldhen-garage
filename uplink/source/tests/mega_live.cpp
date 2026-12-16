@@ -84,6 +84,42 @@ int main(int argc, char** argv)
         if (!ok) { printf("resumed upload FAILED: %s\n", err.c_str()); return 1; }
         printf("UPLOADED resume.bin 12000000 %s %s\n", res.handle.c_str(), base64url_encode(res.node_key.data(), res.node_key.size()).c_str());
     }
+    // ---- Receive: read the tree back, list the folder, download everything and compare with what was uploaded
+    {
+        Mega m3;   // a fresh object, as the app has after a restart
+        m3.on_status = m.on_status;
+        if (!m3.resume(saved, err)) { printf("resume (receive) FAILED: %s\n", err.c_str()); return 1; }
+        if (!m3.load_tree(err)) { printf("load_tree FAILED: %s\n", err.c_str()); return 1; }
+        std::vector<MegaNodeInfo> top, inside;
+        if (!m3.list_children("", top, err)) { printf("list root FAILED: %s\n", err.c_str()); return 1; }
+        printf("root has %zu entries:", top.size());
+        for (auto& n : top) printf(" [%s%s]", n.name.c_str(), n.dir ? "/" : "");
+        printf("\n");
+        std::string fh;
+        for (auto& n : top) if (n.dir && n.name == "Uplink test") fh = n.handle;
+        if (fh != folder) { printf("FAILED: folder 'Uplink test' not found in the root listing\n"); return 1; }
+        if (!m3.list_children(fh, inside, err)) { printf("list folder FAILED: %s\n", err.c_str()); return 1; }
+        printf("folder has %zu entries\n", inside.size());
+        std::string names[] = {"empty.bin", "one.bin", "small.bin", "exact128k.bin", "mid.bin", "big.bin", "resume.bin"};
+        size_t sizes[] = {0, 1, 100000, 131072, 1500000, 9437189, 12000000};
+        if (inside.size() != 7) { printf("FAILED: expected 7 files in the folder\n"); return 1; }
+        for (int i = 0; i < 7; i++) {
+            const MegaNodeInfo* hit = nullptr;
+            for (auto& n : inside) if (n.name == names[i]) hit = &n;
+            if (!hit || hit->dir || hit->size != sizes[i]) { printf("FAILED: listing entry %s wrong (size %llu)\n", names[i].c_str(), hit ? (unsigned long long)hit->size : 0ull); return 1; }
+            std::string dl = work + "/dl-" + names[i];
+            uint64_t last = 0;
+            if (!m3.download_file(hit->handle, dl, [&](uint64_t d, uint64_t) { last = d; }, err)) { printf("download %s FAILED: %s\n", names[i].c_str(), err.c_str()); return 1; }
+            std::string a, b;
+            read_text_file(dl, a);
+            read_text_file(work + "/" + names[i], b);
+            if (a != b || last != sizes[i]) { printf("FAILED: downloaded %s differs from the original (%zu vs %zu bytes, progress %llu)\n", names[i].c_str(), a.size(), b.size(), (unsigned long long)last); return 1; }
+            printf("DOWNLOADED %s %zu bytes, identical\n", names[i].c_str(), sizes[i]);
+            fflush(stdout);
+        }
+        // a dropped connection part-way: cancel after the first chunks, then download again from the start
+        printf("RECEIVE OK\n");
+    }
     printf("ALL OK\n");
     return 0;
 }

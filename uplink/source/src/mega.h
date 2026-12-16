@@ -29,6 +29,15 @@ struct MegaUploadState {
     static bool from_json(const std::string& s, MegaUploadState& out);
 };
 
+// A file or folder in the Cloud Drive (Receive).
+struct MegaNodeInfo {
+    std::string handle;
+    std::string name;
+    bool dir = false;
+    uint64_t size = 0;
+    int64_t mtime = 0;
+};
+
 struct MegaUploadResult {
     std::string handle;              // node handle of the new file
     std::vector<uint8_t> node_key;   // 32-byte node key (for links)
@@ -61,6 +70,15 @@ public:
                      const std::function<void(uint64_t, uint64_t)>& progress, MegaUploadState* state,
                      const std::function<void(const MegaUploadState&)>& checkpoint, MegaUploadResult* result, std::string& err);
 
+    // Receive. load_tree() reads the whole file tree once (streamed; it can be big), then list_children() answers from memory.
+    bool load_tree(std::string& err);
+    // Contents of a folder ("" = the Cloud Drive itself): folders first, then files, each by name.
+    bool list_children(const std::string& folder_handle, std::vector<MegaNodeInfo>& out, std::string& err);
+    // Downloads a file node to local_path (replacing it), decrypts it on the way and checks MEGA's checksum. Carries on after
+    // a dropped connection from the last whole chunk. progress(bytes_done, bytes_total).
+    bool download_file(const std::string& handle, const std::string& local_path, const std::function<void(uint64_t, uint64_t)>& progress,
+                       std::string& err);
+
     // Pieces of the sign-in, public so tests can check them against other MEGA clients.
     static bool derive_login_keys(int version, const std::string& email, const std::string& password, const std::string& salt_b64,
                                   std::vector<uint8_t>& pw_key, std::string& uh, std::string& err);
@@ -92,6 +110,17 @@ private:
     std::string pend_uh_;
     bool finish_login(cJSON* reply, const std::vector<uint8_t>& pw_key, std::string& err);
     bool list_top_folders(std::string& root, std::vector<std::pair<std::string, std::string>>& named, std::string& err);
+    // Streams the "f" node listing and hands every node object (as JSON text) to on_object.
+    bool fetch_nodes(const std::function<void(const std::string&)>& on_object, std::string& err);
+    struct TreeNode {
+        std::string h, p, k, a;   // handle, parent, key as sent (owner:key), attributes as sent
+        int t = 0;                // 0 file, 1 folder, 2 Cloud Drive, 3 inbox, 4 rubbish
+        uint64_t s = 0;
+        int64_t ts = 0;
+    };
+    std::vector<TreeNode> tree_;
+    std::string tree_root_;
+    bool tree_loaded_ = false;
     void status(const std::string& s) { if (on_status) on_status(s); }
 };
 

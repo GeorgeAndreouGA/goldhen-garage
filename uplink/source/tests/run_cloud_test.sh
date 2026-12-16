@@ -8,11 +8,35 @@ PORT=18765; W=/tmp/uplink-cloudtest; rm -rf "$W" /tmp/uplink-mock-out; mkdir -p 
 clang -c -O2 -o "$W/cJSON.o" third_party/cJSON.c
 clang++ -O2 -std=c++17 -Wall -Wno-unused-function -Isrc -I"$PFX/include" -o "$W/cloud_test" src/common.cpp src/net.cpp src/hashcash.cpp \
   src/mega.cpp src/cloud.cpp src/store.cpp tests/cloud_test.cpp "$W/cJSON.o" -L"$PFX/lib" -lmbedtls -lmbedx509 -lmbedcrypto -pthread
-python3 tests/mock_cloud.py $PORT /tmp/uplink-mock-out & MOCK=$!
+# what the mock serves for Receive: the same tree for every service
+LIB="$W/lib"
+for pr in gdrive onedrive dropbox; do
+  mkdir -p "$LIB/$pr/Photos 2024/Trip" "$LIB/$pr/Saves" "$LIB/$pr/Empty folder"
+  echo "hello from $pr" > "$LIB/$pr/readme.txt"
+  : > "$LIB/$pr/empty.bin"
+  head -c 123456 /dev/urandom > "$LIB/$pr/Photos 2024/ünï cödé.bin"
+  head -c 13000001 /dev/urandom > "$LIB/$pr/Photos 2024/Trip/big.bin"
+  head -c 2000 /dev/urandom > "$LIB/$pr/Saves/CUSA00001.zip"
+  head -c 777 /dev/urandom > "$LIB/$pr/Saves/CUSA00002.zip"
+  head -c 100 /dev/urandom > "$LIB/$pr/badhash.bin"
+  echo doc > "$LIB/$pr/notes.gdoc"
+done
+MOCK_LIB="$LIB" MOCK_PAGE=3 python3 tests/mock_cloud.py $PORT /tmp/uplink-mock-out & MOCK=$!
 trap 'kill $MOCK 2>/dev/null || true' EXIT
 sleep 1
 "$W/cloud_test" "$CA" $PORT "$W"
 "$W/cloud_test" "$CA" $PORT "$W" resume
+echo "--- Receive: browse and download everything"
+"$W/cloud_test" "$CA" $PORT "$W" recv
+touch "$LIB/dropbox/.noscope"
+"$W/cloud_test" "$CA" $PORT "$W" noscope
+rm -f "$LIB/dropbox/.noscope"
+rbad=0
+for pr in gdrive onedrive dropbox; do
+  # Google Docs are skipped, the file with the wrong checksum must not arrive
+  if diff -r -x '*.gdoc' -x badhash.bin "$LIB/$pr" "$W/recv/$pr" >/dev/null; then echo "received $pr tree is identical"; else echo "DIFFERENT received tree for $pr"; diff -r -x '*.gdoc' -x badhash.bin "$LIB/$pr" "$W/recv/$pr" | head; rbad=1; fi
+done
+[ $rbad = 0 ] || exit 1
 echo "--- comparing what the server received with the source files"
 bad=0
 check() { # provider dir, remote name, source file

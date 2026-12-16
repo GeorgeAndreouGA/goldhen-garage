@@ -21,6 +21,9 @@ struct HttpRequest {
     std::function<bool()> cancel;
     int timeout_ms = 30000;                                  // per read / write
     size_t max_body = 16u << 20;                             // cap for resp.body when on_body is not set
+    // Follows this many 301/302/303/307/308 answers (the Authorization header is dropped when the host changes). 0 = hand
+    // the redirect back to the caller. With on_body set, the body of a redirect answer is NOT passed to on_body.
+    int max_redirects = 0;
 };
 
 struct HttpResponse {

@@ -27,6 +27,15 @@ struct DevicePrompt {
     int interval_s = 5;
 };
 
+// One file or folder seen in the cloud (Receive).
+struct CloudEntry {
+    std::string id;          // what the service calls it: Drive file id, Dropbox id, OneDrive item id, MEGA node handle
+    std::string name;
+    bool dir = false;
+    uint64_t size = 0;       // files only
+    std::string hash;        // "md5:...", "sha1:...", "dbx:..." when the service tells us, else empty
+};
+
 class Provider {
 public:
     virtual ~Provider() {}
@@ -52,6 +61,18 @@ public:
     // sign-in: Password
     virtual MegaLogin password_signin(const std::string&, const std::string&, const std::string&, UploadControl&, std::string& err)
     { err = "not supported"; return MegaLogin::Error; }
+
+    // ---- Receive: browse the cloud and copy files to the console.
+    // Where Receive starts and what it can see: Drive/Dropbox/OneDrive show the folder Uplink uses (Drive only ever shows
+    // files Uplink itself uploaded), MEGA shows the whole Cloud Drive.
+    virtual std::string receive_root() const { return ""; }
+    // Getting ready to browse (refreshing tokens, reading MEGA's file tree). Call before list().
+    virtual bool browse_open(UploadControl&, std::string& err) { err = "not supported"; return false; }
+    // Contents of a folder; folder_id "" is the top. Folders first, then files, each by name.
+    virtual bool list(const std::string& /*folder_id*/, std::vector<CloudEntry>& /*out*/, UploadControl&, std::string& err) { err = "not supported"; return false; }
+    // Copies one file to local_path (the caller gives a temporary name and renames it when this returns true). The file is
+    // checked against the size / checksum the service reports. Carries on after a dropped connection.
+    virtual bool download(const CloudEntry&, const std::string& /*local_path*/, UploadControl&, std::string& err) { err = "not supported"; return false; }
 
     // Called once before a batch: refreshes tokens, finds or creates the destination folder.
     virtual bool prepare(UploadControl& uc, std::string& err) = 0;
@@ -81,6 +102,8 @@ bool cloud_error_is_transient(const std::string& error_text);
 
 // Characters that are not allowed in file names on most services are replaced.
 std::string safe_remote_name(const std::string& name);
+// A name from the cloud made safe to use as one component of a path on the console: no slashes, no "..", not too long.
+std::string safe_local_name(const std::string& name);
 
 // Worker threads MEGA's sign-in puzzle may use. The app lowers it while the background music plays, so the audio thread
 // never has to fight the puzzle for a core.
