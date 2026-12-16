@@ -1,5 +1,5 @@
 # Tally - build with OpenOrbis v0.5.2
-#   make            PS4 package (IV0000-TALY00001_00-TALLYPS40000000.pkg)
+#   make            PS4 package (IV0000-TALY00001_00-TALLYPS400000000.pkg)
 #   make host       Linux test build (bin/tally-host) with a software screen
 #   make plugin     the opt-in hour counter, assets/tally_tracker.prx (needs the GoldHEN plugin SDK, see plugin/Makefile)
 #   make tests      host tests
@@ -8,7 +8,7 @@
 TITLE       := Tally
 VERSION     := 1.00
 TITLE_ID    := TALY00001
-CONTENT_ID  := IV0000-TALY00001_00-TALLYPS40000000
+CONTENT_ID  := IV0000-TALY00001_00-TALLYPS400000000
 
 TOOLCHAIN   := $(OO_PS4_TOOLCHAIN)
 

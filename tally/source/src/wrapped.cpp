@@ -292,7 +292,7 @@ void draw_wrapped(WrappedState& ws)
     std::vector<Hint> h;
     if (pages > 1) h.push_back({BTN_LEFT | BTN_RIGHT, "pages"});
     if (g_app.ledger.years().size() > 1) h.push_back({BTN_UP | BTN_DOWN, "year"});
-    h.push_back({BTN_ACCEPT, "save pictures"});
+    if (w.any) h.push_back({BTN_ACCEPT, "save pictures"});
     h.push_back({BTN_L1, ""});
     h.push_back({BTN_R1, "other tabs"});
     draw_hint_row(330, 1030, h);

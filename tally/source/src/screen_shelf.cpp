@@ -165,17 +165,46 @@ static void draw_page(ShelfState& s, const std::vector<int>& order)
 
     // right: the figure
     const int rx = 640;
+    if (v.secs <= 0) {
+        // nothing counted for this game: what the console does know, and why that is all
+        ink_label(rx, 178, "LAST PLAYED", INK_BLACK, 22);
+        ui_marker_underline((float)rx, 214, 190, 5, INK_YELLOW, 14);
+        int bottom = 0;
+        if (v.last_day > 0 && td - v.last_day >= 1) {
+            std::string days = strf("%lld", (long long)(td - v.last_day));
+            int w = numeral(rx - 4, 246, days, 420, 300, bottom);
+            int t, b;
+            ui_text_ink_box("days ago", 52, F_HEAD_IT, t, b);
+            ui_text(rx + w + 22, bottom - b, "days ago", 52, INK_BLACK, F_HEAD_IT);
+        } else {
+            ui_text(rx, 250, v.last_day > 0 ? "today" : "never opened", 110, INK_BLACK, F_HEAD_IT);
+            bottom = 250 + 120;
+        }
+        std::vector<std::pair<std::string, std::string>> st;
+        st.push_back({"SIZE", g.bytes ? size_text(g.bytes) : "-"});
+        st.push_back({"INSTALLED", g.installed_at > 0 ? fmt_date_short(day_of(g.installed_at)) + strf(" %d", civil_from_days(day_of(g.installed_at)).y) : "-"});
+        for (size_t i = 0; i < st.size(); i++) {
+            int cx = 1130 + (int)i * 360;
+            ui_text(cx, 200, st[i].first, 16, INK_GREY, F_TYPE_BOLD, 0, 2);
+            ui_text(cx, 226, ui_fit(st[i].second, 40, F_HEAD, 330), 40, INK_BLACK, F_HEAD);
+        }
+        bool counting = A.hours_known();
+        draw_note(rx + 40, 560, 1000, counting ? "no time counted yet" : "no hours on this console",
+                  counting ? "The hour counter is on, but this game has not been played since it was switched on. Start it, play a few minutes, and the figures appear here."
+                           : "The PS4 only remembers when a game was last opened, so this page can say that and little else. Switch the hour counter on from the Notes page and every game you start from then on is timed.",
+                  0.4f, 7100);
+        return;
+    }
     ink_label(rx, 178, "TOTAL TIME", INK_BLACK, 22);
     ui_marker_underline((float)rx, 214, 190, 5, INK_YELLOW, 14);
     int bottom = 0;
-    std::string fig = v.secs > 0 ? (v.secs < 3600 ? fmt_hours(v.secs, true) : fmt_hours(v.secs, A.hm)) : "--";
+    std::string fig = v.secs < 3600 ? fmt_hours(v.secs, true) : fmt_hours(v.secs, A.hm);
     int w = numeral(rx - 4, 246, fig, 420, 300, bottom);
     if (v.secs >= 3600 && !A.hm) {
         int t, b;
         ui_text_ink_box("hours", 52, F_HEAD_IT, t, b);
         ui_text(rx + w + 22, bottom - b, "hours", 52, INK_BLACK, F_HEAD_IT);
     }
-    if (v.secs <= 0) ui_text(rx, bottom + 22, (g.console_secs < 0 && !A.hours_known() ? std::string("This console keeps no hours. Switch the tracker on in Notes.") : std::string("Nothing counted for this game yet.")), 26, INK_GREY, F_HEAD_IT, 560);
 
     // stats
     struct Stat { const char* cap; std::string val; };

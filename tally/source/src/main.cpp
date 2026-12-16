@@ -66,6 +66,22 @@ int main()
     wrapped_init(wrapped);
     if (const char* t = getenv("TALLY_TAB")) g_tab = atoi(t);
 
+#ifndef __PS4__
+    if (getenv("TALLY_BENCH")) {   // how long one frame of each page takes to draw (desktop only)
+        for (int tab = 0; tab < TAB_COUNT; tab++) {
+            g_tab = tab;
+            double t0 = ui_time();
+            for (int i = 0; i < 10; i++) { ui_begin_frame(); draw_current(shelf, cal, notes, wrapped); }
+            double t1 = ui_time();
+            logf("bench: tab %d: %.1f ms a frame (first ten frames, caches cold)", tab, (t1 - t0) * 100.0);
+            t0 = ui_time();
+            for (int i = 0; i < 10; i++) { ui_begin_frame(); draw_current(shelf, cal, notes, wrapped); }
+            t1 = ui_time();
+            logf("bench: tab %d: %.1f ms a frame (warm)", tab, (t1 - t0) * 100.0);
+        }
+        return 0;
+    }
+#endif
     bool dirty = true;
     double last_paint = -10;
     for (;;) {

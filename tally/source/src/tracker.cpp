@@ -1,8 +1,23 @@
 #include "tracker.h"
+
+#include <ctype.h>
 #include "platform.h"
 
 #include <string.h>
 #include <strings.h>
+
+// Case-insensitive "contains" (strcasestr is not in the console's libc).
+static bool contains_ci(const std::string& hay, const std::string& needle)
+{
+    if (needle.empty()) return true;
+    if (hay.size() < needle.size()) return false;
+    for (size_t i = 0; i + needle.size() <= hay.size(); i++) {
+        size_t k = 0;
+        while (k < needle.size() && tolower((unsigned char)hay[i + k]) == tolower((unsigned char)needle[k])) k++;
+        if (k == needle.size()) return true;
+    }
+    return false;
+}
 
 static const char* PLUGIN_NAME = "tally_tracker.prx";
 static const char* PLUGIN_LINE = "/data/GoldHEN/plugins/tally_tracker.prx";
@@ -43,7 +58,7 @@ bool ini_has_plugin(const std::string& ini, const std::string& needle)
 {
     bool crlf;
     for (auto& l : split_lines(ini, crlf))
-        if (!is_comment(l) && strcasestr(l.c_str(), needle.c_str())) return true;
+        if (!is_comment(l) && contains_ci(l, needle)) return true;
     return false;
 }
 
@@ -53,7 +68,7 @@ std::string ini_with_plugin(const std::string& ini, const std::string& line, boo
     std::vector<std::string> v = split_lines(ini, crlf);
     changed = false;
     for (auto& l : v)
-        if (!is_comment(l) && strcasestr(l.c_str(), PLUGIN_NAME)) return ini;   // already listed
+        if (!is_comment(l) && contains_ci(l, PLUGIN_NAME)) return ini;   // already listed
     if (v.empty()) crlf = false;
     for (size_t i = 0; i < v.size(); i++) {
         if (strcasecmp(trim(v[i]).c_str(), "[default]") == 0) {
@@ -75,7 +90,7 @@ std::string ini_without_plugin(const std::string& ini, const std::string& needle
     std::vector<std::string> v = split_lines(ini, crlf), o;
     changed = false;
     for (auto& l : v) {
-        if (strcasestr(l.c_str(), needle.c_str())) { changed = true; continue; }
+        if (contains_ci(l, needle)) { changed = true; continue; }
         o.push_back(l);
     }
     return changed ? join_lines(o, crlf) : ini;
@@ -106,7 +121,7 @@ bool tracker_install(const std::string& prx, std::string& msg)
     bool changed = false;
     std::string out = ini_with_plugin(ini, PLUGIN_LINE, changed);
     if (changed && !write_text_file(ini_path(), out)) { msg = "Could not update " + ini_path(); return false; }
-    msg = "Installed. Start a game and play; the next time you open Tally the hours are here. (GoldHEN's plugin loading must be on.)";
+    msg = "tally_tracker.prx is in /data/GoldHEN/plugins and listed in plugins.ini.";
     return true;
 }
 
