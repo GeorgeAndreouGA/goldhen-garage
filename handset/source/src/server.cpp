@@ -262,15 +262,6 @@ static const char* mime_of(const std::string& name)
     return "application/octet-stream";
 }
 
-static void cells_json(cJSON* o, const char* key, const std::vector<SixCell>& cells)
-{
-    // three characters per cell: pattern, foreground, background, each as one hex digit pair packed into a string of length 3*n
-    std::string s;
-    s.reserve(cells.size() * 3);
-    for (auto& c : cells) { s += (char)(48 + c.pat); s += (char)(48 + c.fg); s += (char)(48 + c.bg); }
-    cJSON_AddStringToObject(o, key, s.c_str());
-}
-
 static void h_hello(Req& r)
 {
     std::string tz = qget(r, "tz");
@@ -342,10 +333,9 @@ static void h_state(Req& r)
 static void h_games(Req& r)
 {
     games_scan(r.q.count("rescan") > 0);
-    games_load_cells_async();
+    games_load_cells_async();   // the TV's mosaic icons
     cJSON* j = ok_json();
     cJSON* arr = cJSON_AddArrayToObject(j, "games");
-    int pending = 0;
     {
         Lock l(g.m);
         for (auto& x : g.games) {
@@ -353,11 +343,9 @@ static void h_games(Req& r)
             cJSON_AddStringToObject(o, "id", x.id.c_str());
             cJSON_AddStringToObject(o, "name", x.name.c_str());
             cJSON_AddStringToObject(o, "cat", x.cat.c_str());
-            if (x.cells_ready) cells_json(o, "cells", x.cells); else pending++;
             cJSON_AddItemToArray(arr, o);
         }
     }
-    cJSON_AddNumberToObject(j, "pending", pending);
     respond_json(r, 200, j);
 }
 
@@ -445,15 +433,20 @@ static void h_captures(Req& r)
     respond_json(r, 200, j);
 }
 
-static void h_thumb(Req& r)
+// A small picture for the phone to print: a game's icon (?game=ID) or a screenshot (?p=PATH).
+static void h_pic(Req& r)
 {
-    std::string p = qget(r, "p");
-    if (!path_allowed(p, false)) return respond_err(r, 403, "not available");
-    std::vector<SixCell> cells;
-    if (!thumb_cells(p, 14, 5, cells)) return respond_err(r, 404, "no picture");
-    cJSON* j = ok_json();
-    cells_json(j, "cells", cells);
-    respond_json(r, 200, j);
+    std::string out, gid = qget(r, "game");
+    if (!gid.empty()) {
+        if (!game_icon_rgb(gid, out)) return respond_err(r, 404, "no icon");
+    } else {
+        std::string p = qget(r, "p");
+        if (!path_allowed(p, false)) return respond_err(r, 403, "not available");
+        if (!thumb_rgb(platform_path(p), 192, 108, out)) return respond_err(r, 404, "no picture");
+    }
+    std::string h = strf("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %zu\r\nConnection: close\r\n"
+                         "Cache-Control: private, max-age=3600\r\nX-Content-Type-Options: nosniff\r\n\r\n", out.size());
+    if (send_all(r.fd, h.data(), h.size()) && r.method != "HEAD") send_all(r.fd, out.data(), out.size());
 }
 
 static void h_get(Req& r)
@@ -712,8 +705,7 @@ static void route(Req& r)
             if (p == "/favicon.ico") return respond(r, 204, "image/x-icon", "");
             return respond(r, 404, "text/plain", "Not found");
         }
-        bool font = it->second.mime.compare(0, 4, "font") == 0;
-        std::string extra = font ? "" : "";
+        bool font = it->second.mime.compare(0, 4, "font") == 0 || it->second.mime == "image/png";   // fonts and pictures never change within a version
         std::string h = strf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nCache-Control: %s\r\n\r\n",
                              it->second.mime.c_str(), it->second.data.size(), font ? "max-age=86400" : "no-cache");
         if (send_all(r.fd, h.data(), h.size()) && r.method != "HEAD") send_all(r.fd, it->second.data.data(), it->second.data.size());
@@ -728,7 +720,7 @@ static void route(Req& r)
     if (p == "/api/roots") return h_roots(r);
     if (p == "/api/ls") return h_ls(r);
     if (p == "/api/captures") return h_captures(r);
-    if (p == "/api/thumb") return h_thumb(r);
+    if (p == "/api/pic") return h_pic(r);
     if (p == "/api/get") return h_get(r);
     if (p == "/api/put/status") return h_put_status(r);
     if (p == "/api/put" && r.method == "POST") return h_put(r);

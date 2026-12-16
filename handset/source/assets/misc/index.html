@@ -2,25 +2,31 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#000000">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#eeeadd">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Handset">
 <title>Handset</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
-<link rel="preload" href="/bedstead.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/gothic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/serif.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
 </head>
-<body>
-<div id="tv">
-  <div id="hd"></div>
-  <main id="pg"></main>
-</div>
-<nav id="fx"></nav>
-<input id="pnum" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Page number">
+<body data-sec="front">
+<header id="mast">
+  <div class="mast-in">
+    <span class="mast-title">Handset</span>
+    <span class="mast-date" id="date"></span>
+  </div>
+  <div class="dbl-rule"></div>
+</header>
+<div id="sig" hidden><b>No signal.</b> The console isn't answering. Is Handset still open on the TV?</div>
+<main id="pg"></main>
+<nav id="tabs" aria-label="Sections"></nav>
+<div id="slip" hidden></div>
 <input id="pick" type="file" multiple hidden>
 <script src="/app.js"></script>
 </body>
