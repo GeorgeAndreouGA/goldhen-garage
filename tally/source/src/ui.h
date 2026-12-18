@@ -91,6 +91,9 @@ struct Halftone;
 const Halftone* ui_halftone_load(const std::string& png_path, int size, float tilt_deg = 0, int shape = 1, int tone = 0);
 void ui_halftone_draw(const Halftone* h, int x, int y, int alpha = 255);
 int ui_halftone_size(const Halftone* h);
+int ui_halftone_height(const Halftone* h);
+// A photograph (PNG or JPEG) as a halftone print w x h pixels, cropped from the middle to that shape. nullptr when it cannot be read.
+const Halftone* ui_halftone_load_photo(const std::string& path, int w, int h, float tilt_deg = 0, int tone = 0);
 void ui_halftone_clear_cache();
 // Cover art made up on the spot for a game without an icon (same size and shape options as above). Stable for a given seed.
 const Halftone* ui_halftone_generate(uint32_t seed, int size, float tilt_deg = 0, int shape = 1);

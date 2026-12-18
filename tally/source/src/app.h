@@ -2,6 +2,7 @@
 #pragma once
 
 #include "common.h"
+#include "capsule.h"
 #include "ledger.h"
 #include "library.h"
 #include "tracker.h"
@@ -25,6 +26,7 @@ struct App {
     bool week_sun = false;
     bool homebrew = false;
     bool music = true;
+    bool capsule_pics = true;         // screenshots may appear in the month recap
     std::string prx;                  // the tracker plugin bundled in the package
     TrackerStatus tracker;
     bool tracker_seen_data = false;   // the ledger holds sessions
@@ -72,7 +74,7 @@ struct NotesState { int sel = 0; std::string toast; float toast_t = 0; };
 void draw_notes(NotesState& n);
 void notes_input(NotesState& n, uint32_t b);
 
-struct WrappedState { int year = 0; int page = 0; std::string toast; float toast_t = 0; };
+struct WrappedState { int year = 0; int page = 0; int mode = 0; MonthKey mk; std::string toast; float toast_t = 0; };   // mode 0: the year, 1: month by month (the time capsule)
 void wrapped_init(WrappedState& w);
 void draw_wrapped(WrappedState& w);
 void wrapped_input(WrappedState& w, uint32_t b);
@@ -82,6 +84,10 @@ int wrapped_page_count(const Wrapped& w);
 // Writes every page as a PNG to the data folder (and a USB drive when one is plugged in). Returns a message for the user.
 std::string wrapped_export(int year, bool& ok);
 std::string export_csv(bool& ok);
+// The time capsule: one month as a few posters (capsule_posters.cpp).
+void capsule_poster(const MonthStory& m, int page);
+int capsule_page_count(const MonthStory& m);
+std::string capsule_export(const MonthStory& m, bool& ok);
 
 // modal confirm / message card; returns true when accepted. Blocks, drawing `behind` each frame first.
 bool confirm_dialog(const std::string& title, const std::string& body, const std::string& yes, const std::string& no, const std::function<void()>& behind);
