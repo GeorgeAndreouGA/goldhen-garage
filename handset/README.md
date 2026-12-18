@@ -47,7 +47,7 @@ The phone pages were driven in a desktop browser against the desktop test build 
 
 ## What changed in 1.04
 
-A bug-fix release. Nothing new to learn: these are things that were wrong in 1.03, found by reading all the code, running the console side under a memory checker against a deliberately hostile game list (1,100 titles with broken metadata, emoji, invalid text, 300-character names), and adding checks to the desktop test. Each of the ones marked was reproduced on 1.03 first.
+A bug-fix release. Nothing new to learn: these are things that were wrong in 1.03, found by reading all the code, running the console side under a memory checker against a deliberately hostile game list (1,100 titles with broken metadata, emoji, invalid text, 300-character names), and adding checks to the desktop test. The redraw, `HEAD`, cut-note and stray `.part` bugs were reproduced on a 1.03 build before they were fixed; the others come from reading the code and were checked by the new tests after the fix.
 
 - **Pages redrew for nothing.** Every request for the game list counted as "something changed", so the TV and every open phone page redrew each time a phone opened the Games or Console tab, and about every half minute besides. Now only a real change counts.
 - **Sign-in told you the wrong thing.** Opening the page after Handset was restarted said "That code is wrong", when the code you had remembered was simply out of date. It now says Handset was restarted and asks for the new code. After eight wrong tries it said "wrong" again instead of telling you to wait; now it says to wait.
