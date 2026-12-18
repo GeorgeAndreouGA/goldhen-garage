@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId 'com.goldhengarage.handset'
-        minSdk 24
+        minSdk 26
         targetSdk 34
         versionCode 103
         versionName handsetVersion
@@ -51,6 +51,11 @@ android {
     lint {
         abortOnError false
     }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
 }
 
 tasks.register('pages', Exec) {

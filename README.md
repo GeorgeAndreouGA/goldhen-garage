@@ -11,13 +11,13 @@ Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/
 | [**Pad Tester**](pad-tester/) | Everything your controller reports, live: drift, triggers, touchpad, motion | 1.00 | Not yet | [PKG, 6.8 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/pad-tester/IV0000-PADT00001_00-PADTESTER0000000.pkg) |
 | [**Ambient Frame**](ambient-frame/) | Clock, photo frame and ambient music for when the PS4 sits idle | 1.02 | Not yet | [PKG, 6.3 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/ambient-frame/AmbientFrame_v1.02.pkg) |
 | [**Uplink**](uplink/) | Send screenshots, clips, saves and files to Google Drive, Dropbox, OneDrive or MEGA, and bring files back | 1.02 | Not yet | [PKG, 9.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/uplink/IV0000-UPLK00001_00-UPLINKPS40000000.pkg) |
-| [**Handset**](handset/) | Use your phone as a remote: start games, send files and PKGs to the PS4, pass notes to the TV | 1.02 | Not yet | [PKG, 7.1 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/handset/IV0000-HNDS00001_00-HANDSETPS4000000.pkg) |
+| [**Handset**](handset/) | Use your phone as a remote: start games, send files and PKGs to the PS4, pass notes to the TV. Android and iPhone apps keep a copy of your games, so you can see them with the PS4 off | 1.03 | Not yet (PKG and apps) | [PKG, 7.3 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/handset/IV0000-HNDS00001_00-HANDSETPS4000000.pkg), [Android APK](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/handset/Handset-1.03.apk), [iPhone IPA](https://github.com/GeorgeAndreouGA/goldhen-garage/releases/download/handset-v1.03/Handset-1.03.ipa) (unsigned, needs sideloading) |
 | [**Tally**](tally/) | Hours per game, a calendar of the days you played, streaks, and a year-end recap you can save as pictures | 1.00 | Not yet | [PKG, 6.8 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/tally/IV0000-TALY00001_00-TALLYPS400000000.pkg) |
 | [**Longwave**](longwave/) | Internet radio: thousands of live stations by country and genre, presets and a sleep timer, in a 1950s valve-radio look | 1.00 | Not yet | [PKG, 8.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/longwave/IV0000-LWAV00001_00-LONGWAVEPS400000.pkg) |
 
 The same PKGs are on the [Releases](https://github.com/GeorgeAndreouGA/goldhen-garage/releases) page.
 
-emby_ps4 and Lumen have been installed and used on a real PS4, and they work. Pad Tester, Ambient Frame, Uplink, Handset, Tally and Longwave build and run in desktop test builds, but nobody has run them on a console yet. If you try one, [an issue saying whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml) helps a lot.
+emby_ps4 and Lumen have been installed and used on a real PS4, and they work. Pad Tester, Ambient Frame, Uplink, Handset, Tally and Longwave build and run in desktop test builds, but nobody has run them on a console yet (and the Handset phone apps have not been run on a phone). If you try one, [an issue saying whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml) helps a lot.
 
 ## emby_ps4
 
@@ -75,11 +75,15 @@ MEGA works as soon as you install it. Google Drive, Dropbox and OneDrive need a 
 
 Your phone as a remote for the PS4. Scan the QR code on the TV and your phone gets a page to **start an installed game**, **send files to the console** (or pull screenshots and clips off it), **install a PKG** you just sent, and **pass notes** to the TV. Both the TV and the phone page are drawn as a printed programme guide: newsprint, double rules, League Gothic and Newsreader type, an ink colour per section (games red, files blue, notes green), a yellow highlighter, and game icons printed as halftone dots.
 
+**New in 1.03: phone apps for Android and iPhone.** The same page in its own window, plus a **shelf**: a copy of your game library, with versions, the firmware each game needs, patches and DLC, that stays on the phone, so you can look through your games when the PS4 is off. You refresh the copy whenever you like. The iPhone app isn't signed (Apple only runs signed apps), so it needs a sideloading tool such as AltStore; the README has the steps. The apps have not been run on a real phone yet.
+
 It does less than the name might suggest, and the README says so plainly: it can't type into other apps or games (the PS4 gives homebrew no way to), and it only works while it is the app on screen, because the PS4 suspends an app that loses focus. Starting a game from the phone closes Handset.
 
 <img src="handset/screenshots/together.jpg" alt="Handset: the TV as a printed programme guide on the left, the phone page on the right" width="720">
 
 <img src="handset/screenshots/phone-front.jpg" alt="Handset on a phone: the front page with a contents list" width="260"> <img src="handset/screenshots/phone-send.jpg" alt="Handset on a phone: choosing where files should go" width="260">
+
+<img src="handset/screenshots/app-together.jpg" alt="The Handset phone app: first-run setup, the shelf with a PS4 not answering stamp, a game card with version and DLC, and the Console page with Refresh copy" width="720">
 
 ## Tally
 
