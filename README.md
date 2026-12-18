@@ -1,6 +1,6 @@
 # GoldHEN Garage
 
-![emby_ps4, Lumen, Pad Tester, Ambient Frame, Uplink, Handset, Tally, Longwave and Trophy Book](.github/banner.png)
+![emby_ps4, Lumen, Pad Tester, Ambient Frame, Uplink, Handset, Tally, Longwave, Trophy Book and Loupe](.github/banner.png)
 
 Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/GoldHEN). Every app comes with its full source and a fake-signed PKG you can install straight away. Each one has its own title ID, so they sit next to each other and don't replace anything.
 
@@ -15,10 +15,11 @@ Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/
 | [**Tally**](tally/) | Hours per game, a calendar of the days you played, streaks, a year-end recap and a monthly time capsule with your trophies and screenshots | 1.01 | Not yet | [PKG, 6.9 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/tally/IV0000-TALY00001_00-TALLYPS400000000.pkg) |
 | [**Longwave**](longwave/) | Internet radio: thousands of live stations by country and genre, presets and a sleep timer, in a 1950s valve-radio look | 1.00 | Not yet | [PKG, 8.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/longwave/IV0000-LWAV00001_00-LONGWAVEPS400000.pkg) |
 | [**Trophy Book**](trophybook/) | Every trophy on the console in a printed stock book: stamps with postmarks, a want list with your notes, the games you are nearly done with, and pages saved as pictures | 1.00 | Not yet | [PKG, 8.1 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/trophybook/IV0000-TRBK00001_00-TROPHYBOOK000000.pkg) |
+| [**Loupe**](loupe/) | Checks your installed games and packages for damage and missing files, and tells you which games have a newer update out, laid out as a photographer's light table with film strips | 1.00 | Not yet | [PKG, 8.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/loupe/IV0000-LOUP00001_00-LOUPEPS400000000.pkg) |
 
 The same PKGs are on the [Releases](https://github.com/GeorgeAndreouGA/goldhen-garage/releases) page.
 
-emby_ps4 and Lumen have been installed and used on a real PS4, and they work. Pad Tester, Ambient Frame, Uplink, Handset, Tally, Longwave and Trophy Book build and run in desktop test builds, but nobody has run them on a console yet (and the Handset phone apps have not been run on a phone). If you try one, [an issue saying whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml) helps a lot.
+emby_ps4 and Lumen have been installed and used on a real PS4, and they work. Pad Tester, Ambient Frame, Uplink, Handset, Tally, Longwave, Trophy Book and Loupe build and run in desktop test builds, but nobody has run them on a console yet (and the Handset phone apps have not been run on a phone). If you try one, [an issue saying whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml) helps a lot.
 
 ## emby_ps4
 
@@ -124,6 +125,20 @@ The console holds no guides, only Sony's one-line description, so that is what t
 
 The screenshots come from the desktop test build with a made-up console, not from a console capture.
 
+## Loupe
+
+Checks every game on the console and every package on your drives for **damage and missing files**, and tells you which games have a **newer update** out. The look is a photographer's light table: each game is a frame on a strip of film, a game that checks out gets a chalk tick, a damaged or missing one gets a red grease-pencil cross, and the loupe page shows exactly which part is wrong and what to do about it.
+
+A **quick look** reads only the package header, its table of contents and the end of the file, so it takes seconds and catches a copy that stopped half way. A **proof** reads the whole package and checks its SHA-256 fingerprints against the ones stored inside it, which is slow (about as fast as the drive reads) but catches a flipped bit anywhere. It cannot check Sony's RSA signatures, and it says so on the page. The **Editions** page asks Sony's update server which patch is current for each title (only the title IDs are sent) and flags the games that are behind. Loose packages on USB and in `/data/pkg` get their own page.
+
+The real folder layout of installed games on a console, and the update server's answer, have not been checked on a real PS4; the app writes what it finds to its log and the Notes page, and the README lists what is unverified.
+
+<img src="loupe/screenshots/table.jpg" alt="Loupe: installed games as developed frames on strips of film, with ticks, a red cross on a damaged game and update tags" width="720">
+
+<img src="loupe/screenshots/loupe.jpg" alt="Loupe's magnifier page for a damaged game: the stamp, the proof sheet and the advice" width="720">
+
+The screenshots come from the desktop test build with a made-up console, not from a console capture.
+
 ## Install
 
 1. Download the PKG from the table above.
@@ -146,6 +161,7 @@ Lumen needs firmware 9.00 to 14.00 (Garlic LLM's tested range). The other apps o
 | Tally | `/data/tally/log.txt` |
 | Longwave | `/data/longwave/log.txt` |
 | Trophy Book | `/data/trophybook/log.txt` |
+| Loupe | `/data/loupe/log.txt` |
 
 You can pull them off the console with GoldHEN's FTP server.
 
@@ -153,7 +169,7 @@ You can pull them off the console with GoldHEN's FTP server.
 
 Each app's README has a **Build** section. In short:
 
-- **Pad Tester, Ambient Frame, Uplink, Handset, Tally, Longwave and Trophy Book:** [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2. Set `OO_PS4_TOOLCHAIN`, then run `make` inside the app's `source/` folder. Uplink and Longwave need `./deps/build-deps.sh` once first, to build mbedTLS (Longwave also `./deps/build-fdk.sh ps4`). On newer Linux distros PkgTool also needs `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and OpenSSL 1.1 on `LD_LIBRARY_PATH`.
+- **Pad Tester, Ambient Frame, Uplink, Handset, Tally, Longwave, Trophy Book and Loupe:** [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2. Set `OO_PS4_TOOLCHAIN`, then run `make` inside the app's `source/` folder. Uplink, Longwave and Loupe need `./deps/build-deps.sh` once first, to build mbedTLS (Longwave also `./deps/build-fdk.sh ps4`). On newer Linux distros PkgTool also needs `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and OpenSSL 1.1 on `LD_LIBRARY_PATH`.
 - **emby_ps4:** `emberly/source/scripts/build-ps4.sh`, which builds inside Docker with the `xfangfang/pacbrew` image.
 - **Lumen:** `lumen/source/build_chat.py`, which needs the OpenOrbis toolchain, clang with the amdgcn target, and Python with NumPy and Pillow.
 
@@ -171,7 +187,7 @@ Releases are published by a workflow; see [`.github/RELEASING.md`](.github/RELEA
 
 - **emby_ps4** (folder `emberly/`, its working name) is GPL-3.0-or-later, the same as [Playfin](https://github.com/LowganDev/PlayfinPS4) by LowganDev, which it is forked from. Its full source is in [`emberly/source/`](emberly/source/), with the [licence](emberly/LICENSE) and third-party notices.
 - **Lumen** is GPL-3.0, the same as [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm) by Leonardo Alegría, which it is forked from. The models and voices keep their own licences: see [`lumen/source/CREDITS.md`](lumen/source/CREDITS.md).
-- **Pad Tester, Ambient Frame, Uplink, Handset, Tally, Longwave and Trophy Book** are original code. Each README lists the third-party libraries and fonts it uses and their licences (MIT, public domain, CC0, the SIL Open Font License and, for Longwave's AAC decoder, Fraunhofer's FDK licence, which grants no patent rights).
+- **Pad Tester, Ambient Frame, Uplink, Handset, Tally, Longwave, Trophy Book and Loupe** are original code. Each README lists the third-party libraries and fonts it uses and their licences (MIT, public domain, CC0, the SIL Open Font License and, for Longwave's AAC decoder, Fraunhofer's FDK licence, which grants no patent rights).
 - `sce_module/` and `sce_sys/about/right.sprx` in each app come from the OpenOrbis toolchain samples.
 
 PlayStation and PS4 are trademarks of Sony Interactive Entertainment. Emby is a trademark of its owners. This project is not affiliated with or endorsed by Sony or Emby.
