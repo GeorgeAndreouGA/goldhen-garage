@@ -12,7 +12,7 @@ Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/
 | [**Ambient Frame**](ambient-frame/) | Clock, photo frame and ambient music for when the PS4 sits idle | 1.02 | Not yet | [PKG, 6.3 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/ambient-frame/AmbientFrame_v1.02.pkg) |
 | [**Uplink**](uplink/) | Send screenshots, clips, saves and files to Google Drive, Dropbox, OneDrive or MEGA, and bring files back | 1.02 | Not yet | [PKG, 9.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/uplink/IV0000-UPLK00001_00-UPLINKPS40000000.pkg) |
 | [**Handset**](handset/) | Use your phone as a remote: start games, send files and PKGs to the PS4, pass notes to the TV. Android and iPhone apps keep a copy of your games, so you can see them with the PS4 off | 1.04 | Not yet (PKG and apps) | [PKG, 7.3 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/handset/IV0000-HNDS00001_00-HANDSETPS4000000.pkg), [Android APK](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/handset/Handset-1.04.apk), [iPhone IPA](https://github.com/GeorgeAndreouGA/goldhen-garage/releases/download/handset-v1.04/Handset-1.04.ipa) (unsigned, needs sideloading) |
-| [**Tally**](tally/) | Hours per game, a calendar of the days you played, streaks, and a year-end recap you can save as pictures | 1.00 | Not yet | [PKG, 6.8 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/tally/IV0000-TALY00001_00-TALLYPS400000000.pkg) |
+| [**Tally**](tally/) | Hours per game, a calendar of the days you played, streaks, a year-end recap and a monthly time capsule with your trophies and screenshots | 1.01 | Not yet | [PKG, 6.9 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/tally/IV0000-TALY00001_00-TALLYPS400000000.pkg) |
 | [**Longwave**](longwave/) | Internet radio: thousands of live stations by country and genre, presets and a sleep timer, in a 1950s valve-radio look | 1.00 | Not yet | [PKG, 8.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/longwave/IV0000-LWAV00001_00-LONGWAVEPS400000.pkg) |
 | [**Trophy Book**](trophybook/) | Every trophy on the console in a printed stock book: stamps with postmarks, a want list with your notes, the games you are nearly done with, and pages saved as pictures | 1.00 | Not yet | [PKG, 8.1 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/trophybook/IV0000-TRBK00001_00-TROPHYBOOK000000.pkg) |
 
@@ -88,15 +88,19 @@ It does less than the name might suggest, and the README says so plainly: it can
 
 ## Tally
 
-How much you play, as a risograph-printed zine: **hours per game**, a **calendar** of the days you played, streaks, the games **gathering dust** (with the space they take) and a **year-end recap** as five posters you can save as pictures. It looks like a pink-and-blue two-ink print on newsprint, with halftone dots for the game art, felt-pen circles and bits of tape.
+How much you play, as a risograph-printed zine: **hours per game**, a **calendar** of the days you played, streaks, the games **gathering dust** (with the space they take) and a **year-end recap** as five posters you can save as pictures. New in 1.01 is a **monthly time capsule**: press triangle on the recap page and Tally turns any month into a five-page story, with the hours, the trophies you unlocked (platinum, gold, silver, bronze) and your screenshots as halftone prints. It looks like a pink-and-blue two-ink print on newsprint, with halftone dots for the game art, felt-pen circles and bits of tape.
 
-The catch, which the README explains plainly: the PS4 does not count hours on the console (only Sony's servers do), just when each game was last opened. So Tally works without hours (last played, days idle, a calendar of launches) and gets real hours from a small **opt-in counter plugin** that you switch on from inside the app. It counts time only, hooks nothing in your games and can be removed from the same page.
+The catch, which the README explains plainly: the PS4 does not count hours on the console (only Sony's servers do), just when each game was last opened. So Tally works without hours (last played, days idle, a calendar of launches) and gets real hours from a small **opt-in counter plugin** that you switch on from inside the app. It counts time only, hooks nothing in your games and can be removed from the same page. The trophy and screenshot parts read the console's own files and have not been checked on a real PS4 yet; the Notes page shows what Tally found, and a switch there keeps your screenshots out of the recap.
 
 <img src="tally/screenshots/today.jpg" alt="Tally's Today page: hours this week, a streak as tally marks and the games on the table, on newsprint with pink and blue ink" width="720">
 
+<img src="tally/screenshots/capsule-cover.jpg" alt="Tally's time capsule for one month: the month name, hours, days, trophies and pictures, with ticket stubs and taped game art" width="720">
+
+<img src="tally/screenshots/capsule-trophies.jpg" alt="Tally's time capsule: the trophies of the month as four cups and a list, with the platinum highlighted" width="720">
+
 <img src="tally/screenshots/wrapped-game-of-the-year.jpg" alt="Tally's year-end recap: a game of the year poster" width="720">
 
-The screenshots come from each app's desktop test build, not from a console capture. (Tally's use a made-up console, so the games and hours are invented.)
+The screenshots come from each app's desktop test build, not from a console capture. (Tally's use a made-up console, so the games, hours, trophies and pictures are invented.)
 
 ## Longwave
 

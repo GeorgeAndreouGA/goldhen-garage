@@ -8,7 +8,7 @@
 
 namespace {
 
-enum { N_TRACKER, N_HOURS, N_WEEK, N_HOMEBREW, N_MUSIC, N_EXPORT, N_FORGET, N_COUNT };
+enum { N_TRACKER, N_HOURS, N_WEEK, N_HOMEBREW, N_MUSIC, N_PICS, N_EXPORT, N_FORGET, N_COUNT };
 
 struct Row { std::string head, desc, state; int kind; };   // kind 0: text state, 1: checkbox (state "on"/"off"), 2: action
 
@@ -24,6 +24,7 @@ std::vector<Row> rows()
     r[N_WEEK] = {"Week starts on", "For the calendar page.", A.week_sun ? "Sunday" : "Monday", 0};
     r[N_HOMEBREW] = {"Show homebrew", "Apps like this one are left off the lists unless you ask.", A.homebrew ? "on" : "off", 1};
     r[N_MUSIC] = {"Background music", music_available() ? "A quiet loop made up for this app." : "The console would not open a sound output.", A.music ? "on" : "off", 1};
+    r[N_PICS] = {"Pictures in the month recap", "Screenshots from the console can be printed on the time capsule posters.", A.capsule_pics ? "on" : "off", 1};
     r[N_EXPORT] = {"Export to spreadsheet", "Two CSV files in /data/tally/export, and on a USB stick if one is in.", "", 2};
     r[N_FORGET] = {"Forget my history", "Deletes what Tally counted. The console's own records stay.", "", 2};
     return r;
@@ -31,7 +32,7 @@ std::vector<Row> rows()
 
 }  // namespace
 
-static const int ROW_H = 98, TOP = 200;
+static const int ROW_H = 88, TOP = 196;
 
 void draw_notes(NotesState& n)
 {
@@ -42,19 +43,19 @@ void draw_notes(NotesState& n)
     for (int i = 0; i < N_COUNT; i++) {
         int y = TOP + i * ROW_H;
         bool sel = i == n.sel;
-        if (sel) ui_highlighter(80, (float)y - 4, 960, ROW_H - 10, INK_PINK, 120, 1500 + (uint32_t)i);
+        if (sel) ui_highlighter(80, (float)y - 4, 960, ROW_H - 8, INK_PINK, 120, 1500 + (uint32_t)i);
         else if (i > 0) ui_dashed(88, (float)y - 8, 1030, (float)y - 8, 1.2f, 3, 6, ink_a(INK_GREY, 150));
         ui_text(104, y + 4, rs[i].head, 36, INK_BLACK, F_HEAD);
-        ui_text(104, y + 50, ui_fit(rs[i].desc, 19, F_TYPE, 740), 19, INK_GREY, F_TYPE);
+        ui_text(104, y + 46, ui_fit(rs[i].desc, 19, F_TYPE, 740), 19, INK_GREY, F_TYPE);
         if (rs[i].kind == 1) {
-            int bx = 960, by = y + 14;
+            int bx = 960, by = y + 10;
             ui_rrect_outline(bx, by, 44, 44, 6, 3, INK_BLACK);
             if (rs[i].state == "on") ui_marker_check((float)bx + 22, (float)by + 24, 54, 7, INK_PINK, 1600 + (uint32_t)i);
-            ui_text_right(bx - 20, y + 20, rs[i].state == "on" ? "ON" : "OFF", 24, rs[i].state == "on" ? INK_BLACK : INK_GREY, F_TYPE_BOLD, 2);
+            ui_text_right(bx - 20, y + 16, rs[i].state == "on" ? "ON" : "OFF", 24, rs[i].state == "on" ? INK_BLACK : INK_GREY, F_TYPE_BOLD, 2);
         } else if (rs[i].kind == 0) {
-            ui_text_right(1004, y + 18, rs[i].state, 30, INK_BLACK, F_TYPE_BOLD);
+            ui_text_right(1004, y + 14, rs[i].state, 30, INK_BLACK, F_TYPE_BOLD);
         } else {
-            ui_text_right(1004, y + 12, ">", 40, INK_GREY, F_HEAD);
+            ui_text_right(1004, y + 8, ">", 40, INK_GREY, F_HEAD);
         }
     }
 
@@ -70,6 +71,11 @@ void draw_notes(NotesState& n)
     ln.push_back("tracker      " + tr);
     if (A.ledger.has_tracked()) ln.push_back(strf("history      %d sessions since %s", (int)A.ledger.sessions().size(), fmt_date_short(day_of(A.ledger.tracked_since())).c_str()));
     else ln.push_back("history      nothing counted yet");
+    const CapsuleFacts& cf = capsule_facts();
+    if (cf.trophy_unlocked > 0) ln.push_back(strf("trophies     %d unlocked, %d sets, %d tied to a game", cf.trophy_unlocked, cf.trophy_sets, cf.trophy_matched));
+    else ln.push_back("trophies     none found" + (cf.trophy_note.empty() ? std::string() : ": " + cf.trophy_note));
+    if (cf.photos + cf.clips > 0) ln.push_back(strf("pictures     %d screenshots, %d clips", cf.photos, cf.clips));
+    else ln.push_back("pictures     none found" + (cf.capture_note.empty() ? std::string() : ": " + cf.capture_note));
     ln.push_back("data         " + platform_data_dir());
     ln.push_back(std::string("version      ") + APP_VERSION);
     int body_h = (int)ln.size() * 30;
@@ -134,6 +140,7 @@ void notes_input(NotesState& n, uint32_t b)
     case N_HOURS: A.hm = !A.hm; setting_set("hm", A.hm ? "1" : "0"); break;
     case N_WEEK: A.week_sun = !A.week_sun; setting_set("week_sun", A.week_sun ? "1" : "0"); break;
     case N_HOMEBREW: A.homebrew = !A.homebrew; setting_set("homebrew", A.homebrew ? "1" : "0"); A.build_views(); break;
+    case N_PICS: A.capsule_pics = !A.capsule_pics; setting_set("capsule_pics", A.capsule_pics ? "1" : "0"); break;
     case N_MUSIC: A.music = !A.music; setting_set("music", A.music ? "1" : "0"); music_set_enabled(A.music); break;
     case N_EXPORT: {
         bool ok = false;

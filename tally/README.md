@@ -1,10 +1,10 @@
 # Tally
 
-A homebrew app for a jailbroken PS4 (GoldHEN) that shows how much you play: **hours per game, a calendar of the days you played, streaks, what is gathering dust, and a year-end recap** you can save as pictures and share.
+A homebrew app for a jailbroken PS4 (GoldHEN) that shows how much you play: **hours per game, a calendar of the days you played, streaks, what is gathering dust, a year-end recap and a monthly time capsule** (play, trophies and screenshots of one month) you can save as pictures and share.
 
 It looks like a risograph-printed zine: pink and blue ink that did not quite line up, halftone dots for the game art, felt-pen circles and tally marks, bits of tape on newsprint.
 
-**Tested on a PS4: not yet.** It builds, links and runs in a desktop test build, where every page was clicked through, and the parts that read files and do sums have tests (see [Testing](#testing)). Nobody has run it on a console. Reading the console's real game list, the time zone setting, the music, the tracker plugin inside a real game and the speed of the drawing are all unverified. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml). The **Notes** page has a card called "what the console said" that lists what Tally found; pasting it into an issue helps a lot.
+**Tested on a PS4: not yet.** It builds, links and runs in a desktop test build, where every page was clicked through, and the parts that read files and do sums have tests (see [Testing](#testing)). Nobody has run it on a console. Reading the console's real game list, the trophy database, the screenshot folders, the time zone setting, the music, the tracker plugin inside a real game and the speed of the drawing are all unverified. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml). The **Notes** page has a card called "what the console said" that lists what Tally found; pasting it into an issue helps a lot.
 
 ![today](screenshots/today.jpg)
 *Every picture on this page is from the desktop test build, with a made-up console: the games, the covers and the play history are invented. Nothing here is a console capture.*
@@ -62,7 +62,7 @@ L1 and R1 turn the pages. **OPTIONS** asks whether to quit.
 
 ![calendar](screenshots/calendar.jpg)
 
-**Wrapped.** The year as five posters: the cover, your game of the year, the top five, the shape of the year (hours per month and per weekday) and odds and ends (biggest day, longest sitting, longest run, sessions after midnight, every day of the year as a square). Left and right turn the posters, up and down change the year, **X** saves them as 1920x1080 JPEGs to `/data/tally/wrapped/`, and to a `Tally` folder on a plugged-in USB drive, ready to post.
+**Wrapped.** The year as five posters: the cover, your game of the year, the top five, the shape of the year (hours per month and per weekday) and odds and ends (biggest day, longest sitting, longest run, sessions after midnight, every day of the year as a square). Left and right turn the posters, up and down change the year, **X** saves them as 1920x1080 JPEGs to `/data/tally/wrapped/`, and to a `Tally` folder on a plugged-in USB drive, ready to post. **Triangle** switches to the month-by-month view, the [time capsule](#the-time-capsule).
 
 ![wrapped, cover](screenshots/wrapped-cover.jpg)
 
@@ -70,9 +70,39 @@ L1 and R1 turn the pages. **OPTIONS** asks whether to quit.
 
 ![wrapped, the shape of the year](screenshots/wrapped-shape-of-the-year.jpg)
 
-**Notes.** The hour counter switch, decimal hours or hours and minutes, whether the week starts on Monday or Sunday, whether homebrew shows in the lists, the music, an export to two CSV files (`tally-sessions.csv` and `tally-games.csv`, to `/data/tally/export/` and a USB drive), and "forget my history". Beside it, a card that says what the console told Tally.
+**Notes.** The hour counter switch, decimal hours or hours and minutes, whether the week starts on Monday or Sunday, whether homebrew shows in the lists, the music, whether screenshots may appear in the month recap, an export to two CSV files (`tally-sessions.csv` and `tally-games.csv`, to `/data/tally/export/` and a USB drive), and "forget my history". Beside it, a card that says what the console told Tally.
 
 ![notes](screenshots/notes.jpg)
+
+## The time capsule
+
+Press **triangle** on the Wrapped page and it turns into a month at a time: a short zine for one month, drawn from three records the console keeps. Up and down change the month, left and right turn the pages, **X** saves them as JPEGs (`tally-capsule-2026-11-1.jpg` and onwards, to the same places as the year). It only shows the pages it has something for.
+
+1. **The cover:** the month in huge type, the hours and days, what you unlocked and took pictures of, and the games it was spent on.
+2. **The games of the month:** the top five by hours, and how the month compared with the one before. (Needs the hour counter.)
+3. **Trophies:** how many you unlocked, split into platinum, gold, silver and bronze, and the best ones with the game and the day. A platinum gets a highlighter.
+4. **What you saw:** up to six of your screenshots from that month, printed as halftone snapshots stuck to the page with tape, spread from the first week to the last. Videos are only counted, because the app cannot play or thumbnail them.
+5. **Day by day:** a calendar of the month with the hours of each day circled, a cup on days you unlocked something and a camera on days you took pictures.
+
+![the time capsule, cover](screenshots/capsule-cover.jpg)
+
+![the time capsule, trophies](screenshots/capsule-trophies.jpg)
+
+![the time capsule, pictures](screenshots/capsule-pictures.jpg)
+
+![the time capsule, day by day](screenshots/capsule-days.jpg)
+
+![the time capsule, games](screenshots/capsule-games.jpg)
+
+**Where it reads from.** Neither of these is documented by Sony, so Tally reads them tolerantly, and the Notes page says what it found.
+
+- **Trophies** come from each user's `/user/home/<id>/trophy/db/trophy_local.db`, the same database that other homebrew such as Apollo edits (tables `tbl_trophy_title` and `tbl_trophy_flag`). Only trophies that are unlocked and have a date count, by the day they were unlocked. The icons are inside encrypted images, so the cups are drawn by Tally.
+- **Screenshots and clips** come from `/user/av_contents/photo` and `/video`, looked through folder by folder. The picture's date is taken from a stamp like `20261203_211505` in its name when there is one, otherwise from the file's own date.
+- **Which game?** Trophy sets and pictures are tied to your games by name (a trophy set called "Lanternfall (PS4)" finds Lanternfall), by a title ID in the folder name, by which game was running at that moment (this needs the hour counter), or by the only game the console shows as opened that day. Anything that cannot be tied is still counted, it just shows the trophy set's name, or no name, instead of a game's.
+- **Everybody together.** Like the hours, trophies from every user on the console are added up.
+- **Pictures stay private.** Nothing leaves the console. The posters you save do contain the screenshots, so there is a switch on the Notes page ("Pictures in the month recap") that leaves them out.
+
+The test data has every one of these shapes (folders by title ID, by game name, loose files, trophy sets that only match through the sessions or not at all), but it is made up. What a real console's trophy database and capture folders look like is the main thing still to find out; if the Notes page says "none found", paste its card into an issue.
 
 ## Music
 
@@ -89,12 +119,12 @@ Everything is in `/data/tally/` on the console and never leaves it. Tally has no
 | `seen.tsv` | The console's "last played" time for each game, the first time Tally sees a new one |
 | `names.tsv` | Game names, so a game you uninstalled keeps its name in your history |
 | `settings.ini` | The Notes switches |
-| `export/`, `wrapped/` | The CSV files and the recap pictures |
+| `export/`, `wrapped/` | The CSV files and the recap pictures (year and time capsule) |
 | `log.txt` | A short log, for bug reports |
 
 Days are split at **local midnight**, using the console's time zone setting. A session that runs past midnight counts on both days, and a streak is a run of days with any play (or, without the counter, a launch the console showed).
 
-Tally only reads the console's game list (`/system_data/priv/mms/app.db`, read-only, including its write-ahead log; it uses its own small reader, no SQLite library) and the game icons. It never writes to the console's own files. The only file outside `/data/tally` it ever changes is GoldHEN's `plugins.ini` plus the plugin file, and only when you ask for the counter.
+Tally only reads the console's game list (`/system_data/priv/mms/app.db`, read-only, including its write-ahead log; it uses its own small reader, no SQLite library), the game icons, the trophy databases and the screenshot and clip folders. It never writes to the console's own files. The only file outside `/data/tally` it ever changes is GoldHEN's `plugins.ini` plus the plugin file, and only when you ask for the counter.
 
 ## Testing
 
@@ -108,9 +138,10 @@ make tests         # the tests below
 - `tests/appdb_test.py` checks the database reader against Python's `sqlite3` on 4 KB, 64 KB and 1 KB pages, UTF-8, UTF-16, overflow pages, added columns and an unmerged write-ahead log.
 - `tests/logic_test.cpp` checks the ledger (midnight splits, duplicate records, streaks, the year in review), the `plugins.ini` editing and how the counter's live file is picked up.
 - `tests/plugin_test.c` runs the counter plugin's real source against a simulated clock: a ten-minute session, an hour of rest mode in the middle (not counted), a game that never said goodbye (recovered by the next one), and things that are not games (left alone).
-- `tools/gen_fake_console.py <folder>` builds the made-up console the screenshots come from. Run the host build against it with `TALLY_ROOT=<folder>`; `TALLY_NOW` sets the clock, `TALLY_TZ` the time zone, and `TALLY_SCRIPT="2 D X @name"` presses buttons (U D L R X O S T, 1 = L1, 2 = R1, P = options) and saves a screenshot.
+- `tests/capsule_test.cpp` reads the made-up console with the real code and compares it with what the generator says it put there: which game each trophy set and each picture is tied to (three ways of filing pictures, three ways of matching sets), and the number of trophies, grades, pictures and clips of every month. It also checks the date parsing.
+- `tools/gen_fake_console.py <folder>` builds the made-up console the screenshots come from, trophies and screenshots included. Run the host build against it with `TALLY_ROOT=<folder>`; `TALLY_NOW` sets the clock, `TALLY_TZ` the time zone, and `TALLY_SCRIPT="2 D X @name"` presses buttons (U D L R X O S T, 1 = L1, 2 = R1, P = options) and saves a screenshot.
 
-What the tests cannot tell is whether a real PS4's `app.db` looks the way the research said it does (the columns of `tbl_appbrowse`), whether `sys_sdk_proc_info` and the plugin loader behave as they do in other GoldHEN plugins, and how fast a PS4 draws these pages.
+What the tests cannot tell is whether a real PS4's `app.db` looks the way the research said it does (the columns of `tbl_appbrowse`), whether its `trophy_local.db` and capture folders look like the ones Tally expects, whether `sys_sdk_proc_info` and the plugin loader behave as they do in other GoldHEN plugins, and how fast a PS4 draws these pages.
 
 ## Build
 

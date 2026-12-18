@@ -53,6 +53,7 @@ int main()
     g_app.week_sun = setting_get("week_sun", "0") == "1";
     g_app.homebrew = setting_get("homebrew", "0") == "1";
     g_app.music = setting_get("music", "1") != "0";
+    g_app.capsule_pics = setting_get("capsule_pics", "1") != "0";
     g_app.ledger.load(platform_data_dir());
     g_app.reload();
     music_set_enabled(g_app.music);
@@ -79,6 +80,19 @@ int main()
             t1 = ui_time();
             logf("bench: tab %d: %.1f ms a frame (warm)", tab, (t1 - t0) * 100.0);
         }
+        // the month recap, page by page (the pictures are cut into halftones the first time a page is drawn)
+        wrapped.mode = 1;
+        g_tab = TAB_WRAPPED;
+        int pages = capsule_page_count(capsule_month(g_app.ledger, wrapped.mk.y, wrapped.mk.m, g_app.capsule_pics));
+        for (int p = 0; p < pages; p++) {
+            wrapped.page = p;
+            double t0 = ui_time();
+            ui_begin_frame(); draw_current(shelf, cal, notes, wrapped);
+            double t1 = ui_time();
+            for (int i = 0; i < 10; i++) { ui_begin_frame(); draw_current(shelf, cal, notes, wrapped); }
+            double t2 = ui_time();
+            logf("bench: month page %d: first frame %.0f ms, then %.1f ms a frame", p + 1, (t1 - t0) * 1000.0, (t2 - t1) * 100.0);
+        }
         return 0;
     }
 #endif
@@ -104,7 +118,7 @@ int main()
         }
         if (b) dirty = true;
         double t = ui_time();
-        if (notes.toast_t > 0 || wrapped.toast_t > 0 || t - last_paint > 1.0) dirty = true;   // toasts fade; the clock-ish bits refresh
+        if (notes.toast_t > 0 || wrapped.toast_t > 0 || (g_tab != TAB_WRAPPED && t - last_paint > 1.0)) dirty = true;   // toasts fade; the clock-ish bits refresh (the posters have none, and the picture page is slow to draw)
         if (dirty) {
             ui_begin_frame();
             draw_current(shelf, cal, notes, wrapped);

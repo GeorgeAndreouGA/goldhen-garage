@@ -6,7 +6,6 @@
 #include <list>
 
 #define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_PNG
 #define STBI_NO_LINEAR
 #define STBI_NO_HDR
 #include "../third_party/stb_image.h"
@@ -121,15 +120,15 @@ void ht_cache_put(const std::string& key, Halftone* h)
 }
 
 // The picture as ink densities (0..1) per plane at size x size, from an RGB float image of the same size.
-struct Sep { int n; std::vector<float> d[3]; std::vector<float> k; };
+struct Sep { int w, h; std::vector<float> d[3]; std::vector<float> k; };
 
-Sep separate(const std::vector<float>& rgb, int n, int tone)
+Sep separate(const std::vector<float>& rgb, int w, int h, int tone)
 {
     Sep s;
-    s.n = n;
-    for (int i = 0; i < 3; i++) s.d[i].assign((size_t)n * n, 0);
-    s.k.assign((size_t)n * n, 0);
-    for (size_t i = 0; i < (size_t)n * n; i++) {
+    s.w = w; s.h = h;
+    for (int i = 0; i < 3; i++) s.d[i].assign((size_t)w * h, 0);
+    s.k.assign((size_t)w * h, 0);
+    for (size_t i = 0; i < (size_t)w * h; i++) {
         float r = rgb[i * 3], g = rgb[i * 3 + 1], b = rgb[i * 3 + 2];
         // a little more contrast and colour than the picture has: print is never shy
         auto curve = [&](float v) { v = v < 0 ? 0 : v > 1 ? 1 : v; return v * v * (3 - 2 * v) * 0.55f + v * 0.45f; };
@@ -155,15 +154,16 @@ Sep separate(const std::vector<float>& rgb, int n, int tone)
 // Screens: pink 75, blue 15, yellow 0 (offset a little), black 45 degrees.
 const float ANGLE[4] = {75, 15, 0, 45};
 
-void make_halftone(Halftone& h, const Sep& s, int n, float cell)
+void make_halftone(Halftone& h, const Sep& s, float cell)
 {
-    h.w = h.h = n;
-    for (int p = 0; p < 4; p++) h.plane[p].assign((size_t)n * n, 0);
+    const int nw = s.w, nh = s.h;
+    h.w = nw; h.h = nh;
+    for (int p = 0; p < 4; p++) h.plane[p].assign((size_t)nw * nh, 0);
     for (int p = 0; p < 4; p++) {
         const std::vector<float>& dens = p == 3 ? s.k : s.d[p];
         float ang = ANGLE[p] * PI / 180.0f, ca = cosf(ang), sa = sinf(ang);
-        for (int y = 0; y < n; y++)
-            for (int x = 0; x < n; x++) {
+        for (int y = 0; y < nh; y++)
+            for (int x = 0; x < nw; x++) {
                 float u = (x + 0.5f) * ca + (y + 0.5f) * sa, v = -(x + 0.5f) * sa + (y + 0.5f) * ca;
                 float iu = floorf(u / cell), iv = floorf(v / cell);
                 float cu = (iu + 0.5f) * cell, cv = (iv + 0.5f) * cell;
@@ -175,9 +175,9 @@ void make_halftone(Halftone& h, const Sep& s, int n, float cell)
                 static const float tx[5] = {0, 0.3f, -0.3f, 0, 0}, ty[5] = {0, 0, 0, 0.3f, -0.3f};
                 for (int t = 0; t < 5; t++) {
                     int sx = (int)(px + tx[t] * cell), sy = (int)(py + ty[t] * cell);
-                    sx = sx < 0 ? 0 : sx >= n ? n - 1 : sx;
-                    sy = sy < 0 ? 0 : sy >= n ? n - 1 : sy;
-                    dsum += dens[(size_t)sy * n + sx];
+                    sx = sx < 0 ? 0 : sx >= nw ? nw - 1 : sx;
+                    sy = sy < 0 ? 0 : sy >= nh ? nh - 1 : sy;
+                    dsum += dens[(size_t)sy * nw + sx];
                 }
                 float d = dsum / 5;
                 if (d <= 0.02f) continue;
@@ -186,25 +186,25 @@ void make_halftone(Halftone& h, const Sep& s, int n, float cell)
                 float cov = r - dist + 0.5f;
                 if (d > 0.93f) cov = 1;
                 if (cov <= 0) continue;
-                h.plane[p][(size_t)y * n + x] = (uint8_t)(255 * (cov > 1 ? 1 : cov));
+                h.plane[p][(size_t)y * nw + x] = (uint8_t)(255 * (cov > 1 ? 1 : cov));
             }
     }
 }
 
 void make_shape(Halftone& h, int shape)
 {
-    int n = h.w;
-    h.alpha.assign((size_t)n * n, 255);
+    const int nw = h.w, nh = h.h, n = nw < nh ? nw : nh;
+    h.alpha.assign((size_t)nw * nh, 255);
     if (shape == 0) return;
     float r = shape == 2 ? n * 0.5f : n * 0.1f;
-    for (int y = 0; y < n; y++)
-        for (int x = 0; x < n; x++) {
+    for (int y = 0; y < nh; y++)
+        for (int x = 0; x < nw; x++) {
             float px = x + 0.5f, py = y + 0.5f;
-            float qx = fabsf(px - n * 0.5f) - (n * 0.5f - r), qy = fabsf(py - n * 0.5f) - (n * 0.5f - r);
+            float qx = fabsf(px - nw * 0.5f) - (nw * 0.5f - r), qy = fabsf(py - nh * 0.5f) - (nh * 0.5f - r);
             float ox = qx > 0 ? qx : 0, oy = qy > 0 ? qy : 0;
             float d = sqrtf(ox * ox + oy * oy) + fminf(fmaxf(qx, qy), 0.0f) - r;
             float cov = 0.5f - d;
-            h.alpha[(size_t)y * n + x] = (uint8_t)(255 * (cov < 0 ? 0 : cov > 1 ? 1 : cov));
+            h.alpha[(size_t)y * nw + x] = (uint8_t)(255 * (cov < 0 ? 0 : cov > 1 ? 1 : cov));
         }
 }
 
@@ -212,37 +212,38 @@ Halftone* rotate_halftone(Halftone* h, float tilt)
 {
     if (fabsf(tilt) < 0.05f) return h;
     float a = tilt * PI / 180.0f, ca = cosf(a), sa = sinf(a);
-    int n = h->w;
-    int m = (int)ceilf(n * (fabsf(ca) + fabsf(sa))) + 2;
+    const int nw = h->w, nh = h->h;
+    const int mw = (int)ceilf(nw * fabsf(ca) + nh * fabsf(sa)) + 2, mh = (int)ceilf(nw * fabsf(sa) + nh * fabsf(ca)) + 2;
     Halftone* r = new Halftone;
-    r->w = r->h = m;
-    for (int p = 0; p < 4; p++) r->plane[p].assign((size_t)m * m, 0);
-    r->alpha.assign((size_t)m * m, 0);
-    for (int y = 0; y < m; y++)
-        for (int x = 0; x < m; x++) {
-            float dx = x + 0.5f - m * 0.5f, dy = y + 0.5f - m * 0.5f;
-            float u = dx * ca + dy * sa + n * 0.5f - 0.5f, v = -dx * sa + dy * ca + n * 0.5f - 0.5f;
+    r->w = mw; r->h = mh;
+    for (int p = 0; p < 4; p++) r->plane[p].assign((size_t)mw * mh, 0);
+    r->alpha.assign((size_t)mw * mh, 0);
+    for (int y = 0; y < mh; y++)
+        for (int x = 0; x < mw; x++) {
+            float dx = x + 0.5f - mw * 0.5f, dy = y + 0.5f - mh * 0.5f;
+            float u = dx * ca + dy * sa + nw * 0.5f - 0.5f, v = -dx * sa + dy * ca + nh * 0.5f - 0.5f;
             int iu = (int)floorf(u), iv = (int)floorf(v);
-            if (iu < -1 || iv < -1 || iu >= n || iv >= n) continue;
+            if (iu < -1 || iv < -1 || iu >= nw || iv >= nh) continue;
             float fu = u - iu, fv = v - iv;
             auto samp = [&](const std::vector<uint8_t>& pl) {
-                auto at = [&](int xx, int yy) -> float { return xx < 0 || yy < 0 || xx >= n || yy >= n ? 0.0f : pl[(size_t)yy * n + xx]; };
+                auto at = [&](int xx, int yy) -> float { return xx < 0 || yy < 0 || xx >= nw || yy >= nh ? 0.0f : pl[(size_t)yy * nw + xx]; };
                 return at(iu, iv) * (1 - fu) * (1 - fv) + at(iu + 1, iv) * fu * (1 - fv) + at(iu, iv + 1) * (1 - fu) * fv + at(iu + 1, iv + 1) * fu * fv;
             };
-            r->alpha[(size_t)y * m + x] = (uint8_t)samp(h->alpha);
-            for (int p = 0; p < 4; p++) r->plane[p][(size_t)y * m + x] = (uint8_t)samp(h->plane[p]);
+            r->alpha[(size_t)y * mw + x] = (uint8_t)samp(h->alpha);
+            for (int p = 0; p < 4; p++) r->plane[p][(size_t)y * mw + x] = (uint8_t)samp(h->plane[p]);
         }
     delete h;
     return r;
 }
 
 // Resamples an RGBA image to n x n by area averaging, over a paper-coloured backdrop.
-std::vector<float> to_float_rgb(const unsigned char* px, int w, int h, int n)
+std::vector<float> to_float_rgb(const unsigned char* px, int w, int h, int nw, int nh, int cx = 0, int cy = 0, int cw = 0, int ch = 0)
 {
-    std::vector<float> o((size_t)n * n * 3);
-    for (int y = 0; y < n; y++)
-        for (int x = 0; x < n; x++) {
-            int x0 = x * w / n, x1 = std::max(x0 + 1, (x + 1) * w / n), y0 = y * h / n, y1 = std::max(y0 + 1, (y + 1) * h / n);
+    if (cw <= 0) { cw = w; ch = h; }
+    std::vector<float> o((size_t)nw * nh * 3);
+    for (int y = 0; y < nh; y++)
+        for (int x = 0; x < nw; x++) {
+            int x0 = cx + (int)((int64_t)x * cw / nw), x1 = std::max(x0 + 1, cx + (int)((int64_t)(x + 1) * cw / nw)), y0 = cy + (int)((int64_t)y * ch / nh), y1 = std::max(y0 + 1, cy + (int)((int64_t)(y + 1) * ch / nh));
             float r = 0, g = 0, b = 0;
             int cnt = 0;
             for (int yy = y0; yy < y1 && yy < h; yy++)
@@ -255,7 +256,7 @@ std::vector<float> to_float_rgb(const unsigned char* px, int w, int h, int n)
                     cnt++;
                 }
             if (!cnt) cnt = 1;
-            o[((size_t)y * n + x) * 3] = r / cnt; o[((size_t)y * n + x) * 3 + 1] = g / cnt; o[((size_t)y * n + x) * 3 + 2] = b / cnt;
+            o[((size_t)y * nw + x) * 3] = r / cnt; o[((size_t)y * nw + x) * 3 + 1] = g / cnt; o[((size_t)y * nw + x) * 3 + 2] = b / cnt;
         }
     return o;
 }
@@ -272,11 +273,40 @@ const Halftone* ui_halftone_load(const std::string& path, int size, float tilt, 
         int w = 0, h = 0, ch = 0;
         unsigned char* px = stbi_load_from_memory((const unsigned char*)data.data(), (int)data.size(), &w, &h, &ch, 4);
         if (px && w > 0 && h > 0) {
-            std::vector<float> rgb = to_float_rgb(px, w, h, size);
-            Sep s = separate(rgb, size, tone);
+            std::vector<float> rgb = to_float_rgb(px, w, h, size, size);
+            Sep s = separate(rgb, size, size, tone);
             res = new Halftone;
-            make_halftone(*res, s, size, std::max(2.6f, size / 52.0f));
+            make_halftone(*res, s, std::max(2.6f, size / 52.0f));
             make_shape(*res, shape);
+            res = rotate_halftone(res, tilt);
+        }
+        if (px) stbi_image_free(px);
+    }
+    ht_cache_put(key, res);
+    return res;
+}
+
+const Halftone* ui_halftone_load_photo(const std::string& path, int w, int h, float tilt, int tone)
+{
+    std::string key = strf("photo|%s|%d|%d|%.1f|%d", path.c_str(), w, h, tilt, tone);
+    auto it = g_ht_cache.find(key);
+    if (it != g_ht_cache.end()) return it->second;
+    std::string data;
+    Halftone* res = nullptr;
+    if (read_binary_file(path, data)) {
+        int iw = 0, ih = 0, ch = 0;
+        unsigned char* px = stbi_load_from_memory((const unsigned char*)data.data(), (int)data.size(), &iw, &ih, &ch, 4);
+        if (px && iw > 0 && ih > 0) {
+            // crop the picture to the shape of the frame (centre), then average it down
+            int cw = iw, chh = ih;
+            if ((int64_t)iw * h > (int64_t)ih * w) cw = (int)((int64_t)ih * w / h); else chh = (int)((int64_t)iw * h / w);
+            if (cw < 1) cw = 1;
+            if (chh < 1) chh = 1;
+            std::vector<float> rgb = to_float_rgb(px, iw, ih, w, h, (iw - cw) / 2, (ih - chh) / 2, cw, chh);
+            Sep s = separate(rgb, w, h, tone);
+            res = new Halftone;
+            make_halftone(*res, s, std::max(3.2f, w / 130.0f));   // finer dots than the cover art: a photo has to stay recognisable
+            make_shape(*res, 0);
             res = rotate_halftone(res, tilt);
         }
         if (px) stbi_image_free(px);
@@ -314,9 +344,9 @@ const Halftone* ui_halftone_generate(uint32_t seed, int size, float tilt, int sh
             if (hypotf(u - sx, v - sy) < sr) for (int c = 0; c < 3; c++) col[c] = sun[c];
             for (int c = 0; c < 3; c++) rgb[((size_t)y * size + x) * 3 + c] = col[c];
         }
-    Sep s = separate(rgb, size, 0);
+    Sep s = separate(rgb, size, size, 0);
     Halftone* res = new Halftone;
-    make_halftone(*res, s, size, std::max(2.6f, size / 52.0f));
+    make_halftone(*res, s, std::max(2.6f, size / 52.0f));
     make_shape(*res, shape);
     res = rotate_halftone(res, tilt);
     ht_cache_put(key, res);
@@ -348,6 +378,7 @@ void ui_halftone_draw(const Halftone* h, int x, int y, int alpha)
 }
 
 int ui_halftone_size(const Halftone* h) { return h ? h->w : 0; }
+int ui_halftone_height(const Halftone* h) { return h ? h->h : 0; }
 
 void ui_halftone_clear_cache()
 {
