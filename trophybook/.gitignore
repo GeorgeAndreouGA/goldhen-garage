@@ -1,0 +1,6 @@
+source/build/
+source/bin/
+source/eboot.bin
+source/pkg.gp4
+source/sce_sys/param.sfo
+source/*.pkg
