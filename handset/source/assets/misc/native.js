@@ -23,7 +23,7 @@ window.__hsReply = function (id, ok, payload) {
 window.HandsetNative = {
   platform: A ? 'android' : 'ios',
   call: function (method, args) {
-    if (I) return I.postMessage({method: method, args: args || {}});
+    if (I) return I.postMessage({method: method, args: args || {}}).catch(function (e) { throw e instanceof Error ? e : new Error(String(e)); });   // the phone answers with plain text
     return new Promise(function (res, rej) {
       var id = ++n;
       pending[id] = {res: res, rej: rej};

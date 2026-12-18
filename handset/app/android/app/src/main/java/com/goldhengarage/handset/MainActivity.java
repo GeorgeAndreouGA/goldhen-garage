@@ -192,7 +192,7 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- the bridge to the pages
 
-    private class Bridge {
+    class Bridge {
         @JavascriptInterface
         public void post(final int id, final String method, final String args) {
             pool.execute(() -> {
