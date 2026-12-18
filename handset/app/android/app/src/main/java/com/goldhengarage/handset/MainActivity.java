@@ -73,8 +73,8 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new Chrome());
         web.setDownloadListener((url, ua, cd, mime, len) -> external(Uri.parse(url)));
 
-        if (b != null) web.restoreState(b);
-        else web.loadUrl(SHELF);
+        // after the system dropped the app from memory the old pages are restored; if there is nothing to restore, start at the shelf
+        if (b == null || web.restoreState(b) == null) web.loadUrl(SHELF);
     }
 
     @Override

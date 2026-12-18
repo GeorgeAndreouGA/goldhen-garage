@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <algorithm>
+#include <atomic>
 #include <map>
 
 #include "../third_party/cJSON.h"
@@ -187,9 +188,14 @@ void games_scan(bool force)
     for (auto& f : found)
         for (auto& o : g.games)
             if (o.id == f.id && o.icon_ready) { f.icon = o.icon; f.icon_ready = true; break; }
+    // Only a different list counts as a change: every phone poll asks for a rescan, and a bumped revision makes the TV and
+    // every open phone page redraw.
+    bool same = found.size() == g.games.size();
+    for (size_t i = 0; same && i < found.size(); i++)
+        same = found[i].id == g.games[i].id && found[i].name == g.games[i].name && found[i].cat == g.games[i].cat && found[i].dir == g.games[i].dir;
     g.games = found;
     g.games_scanned = now_s();
-    g.rev++;
+    if (!same) g.rev++;
 }
 
 // ---- the library copy: versions, patch, add-ons
@@ -216,9 +222,8 @@ static std::string sfo_title_in(const std::vector<std::string>& dirs, const std:
 static void dump_layout_once(const char* what, const std::string& dir)
 {
     // The folder layout for patches and add-ons comes from notes, not from a console. Write what is really there to the log once.
-    static int logged = 0;
-    if (logged >= 6) return;
-    logged++;
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) >= 6) return;
     std::vector<LocalEntry> ents;
     if (!local_list(dir, ents)) { logf("layout: %s %s: not readable", what, dir.c_str()); return; }
     std::string s;
@@ -537,10 +542,12 @@ std::string clean_name(const std::string& n)
     }
     o = trim(o);
     while (!o.empty() && o[0] == '.') o.erase(0, 1);
-    if (o.size() > 200) {
-        size_t cut = 200;
+    if (o.size() > 200) {   // too long for the file system: shorten the name but keep the ending (".pkg" is what makes it installable)
+        size_t dot = o.rfind('.');
+        std::string ext = dot != std::string::npos && o.size() - dot <= 12 ? o.substr(dot) : "";
+        size_t cut = 200 - ext.size();
         while (cut > 0 && ((unsigned char)o[cut] & 0xC0) == 0x80) cut--;
-        o.resize(cut);
+        o = o.substr(0, cut) + ext;
     }
     return o.empty() ? "file" : o;
 }

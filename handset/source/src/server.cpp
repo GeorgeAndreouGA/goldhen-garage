@@ -134,7 +134,7 @@ static bool key_ok(const std::string& given)
 {
     Lock l(g.m);
     const std::string& want = g.key;
-    if (given.size() != want.size()) return false;
+    if (want.empty() || given.size() != want.size()) return false;   // no code made yet (the server starts a moment before it) means nobody gets in
     unsigned diff = 0;
     for (size_t i = 0; i < want.size(); i++) diff |= (unsigned char)(given[i] ^ want[i]);
     return diff == 0;
@@ -435,6 +435,9 @@ static void h_ls(Req& r)
         // the inbox and package folders only exist once something was put there
         ents.clear();
     }
+    ents.erase(std::remove_if(ents.begin(), ents.end(), [](const LocalEntry& e) {   // half-sent uploads are not files yet
+        return e.name.size() > 5 && e.name.compare(e.name.size() - 5, 5, ".part") == 0;
+    }), ents.end());
     std::sort(ents.begin(), ents.end(), [](const LocalEntry& a, const LocalEntry& b) {
         if (a.dir != b.dir) return a.dir;
         return strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
@@ -445,7 +448,6 @@ static void h_ls(Req& r)
     int count = 0;
     for (auto& e : ents) {
         if (count++ >= 500) break;
-        if (e.name.size() > 5 && e.name.compare(e.name.size() - 5, 5, ".part") == 0) continue;
         cJSON* o = cJSON_CreateObject();
         cJSON_AddStringToObject(o, "n", e.name.c_str());
         cJSON_AddBoolToObject(o, "d", e.dir);
@@ -529,7 +531,7 @@ static void h_get(Req& r)
                          status, status_text(status), mime_of(name), (unsigned long long)len, disp.c_str(), enc.c_str());
     if (status == 206) h += strf("Content-Range: bytes %llu-%llu/%llu\r\n", (unsigned long long)from, (unsigned long long)to, (unsigned long long)size);
     h += "\r\n";
-    if (send_all(r.fd, h.data(), h.size()) && len > 0) {
+    if (send_all(r.fd, h.data(), h.size()) && len > 0 && r.method != "HEAD") {
         lseek(fd, (off_t)from, SEEK_SET);
         std::vector<char> buf(128 * 1024);
         uint64_t left = len;
@@ -571,7 +573,8 @@ static void h_put(Req& r)
     std::string dir = platform_path(d);
     if (!local_mkdirs(dir)) return respond_err(r, 500, std::string("can't create the folder: ") + sys_err(errno));
     std::string part = path_join(dir, n + ".part"), fin = path_join(dir, n);
-    int fd = open(part.c_str(), O_WRONLY | O_CREAT, 0666);
+    int fd = open(part.c_str(), O_WRONLY | (off == 0 ? O_CREAT : 0), 0666);
+    if (fd < 0 && off > 0 && errno == ENOENT) return respond_err(r, 409, "chunk out of order");   // nothing there to carry on: the phone starts again
     if (fd < 0) return respond_err(r, 500, std::string("can't create the file: ") + sys_err(errno));
     struct stat st;
     if (fstat(fd, &st) == 0 && off == 0) { if (ftruncate(fd, 0) != 0) {} }
@@ -613,6 +616,7 @@ static void h_put(Req& r)
     cJSON* j = ok_json();
     cJSON_AddNumberToObject(j, "have", (double)pos);
     cJSON_AddBoolToObject(j, "done", complete);
+    if (complete) cJSON_AddStringToObject(j, "path", path_join(d, n).c_str());   // the name it was really saved under (it may have been tidied)
     respond_json(r, 200, j);
 }
 
@@ -684,7 +688,12 @@ static void h_note_add(Req& r)
     std::string text = trim(t->valuestring);
     cJSON_Delete(in);
     if (text.empty()) return respond_err(r, 400, "nothing to send");
-    if (text.size() > 4000) text.resize(4000);
+    if (text.size() > 4000) {   // cut between characters: a half character is not valid text
+        size_t cut = 4000;
+        while (cut > 0 && ((unsigned char)text[cut] & 0xC0) == 0x80) cut--;
+        text.resize(cut);
+        text = trim(text);
+    }
     std::string who = who_is(r);
     int id = note_add(true, who, text);
     ev_add("Note from " + who + ": " + ellipsize(text, 30), M);
@@ -813,6 +822,9 @@ static void* accept_thread(void* arg)
     for (;;) {
         int fd = accept(lfd, nullptr, nullptr);
         if (fd < 0) { if (errno == EINTR) continue; usleep(100000); continue; }
+#ifdef __PS4__
+        { int one = 1; setsockopt(fd, SOL_SOCKET, 0x0800 /* SO_NOSIGPIPE, FreeBSD value */, &one, sizeof(one)); }
+#endif
         if (g_open >= 24) {
             const char* busy = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             send(fd, busy, strlen(busy), 0);
