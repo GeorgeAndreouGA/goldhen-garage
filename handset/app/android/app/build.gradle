@@ -1,0 +1,64 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The version follows the Handset PKG it goes with.
+def handsetVersion = '1.03'
+
+android {
+    namespace 'com.goldhengarage.handset'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.goldhengarage.handset'
+        minSdk 26
+        targetSdk 34
+        versionCode 103
+        versionName handsetVersion
+    }
+
+    // Every release is signed with the key in handset-release.keystore, so a newer APK installs over an older one.
+    // This key is NOT a secret: its password is in this file. It only keeps updates installable. The repository is public
+    // and the key stays public with it, so only trust an APK that you downloaded from this repository's releases.
+    signingConfigs {
+        release {
+            storeFile file('../handset-release.keystore')
+            storePassword 'handset-sideload'
+            keyAlias 'handset'
+            keyPassword 'handset-sideload'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    sourceSets {
+        main {
+            // app/build/assets/www is made by build-www.sh (the shelf plus what it shares with the live page)
+            assets.srcDirs = ['../../build/assets']
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}
+
+tasks.register('pages', Exec) {
+    commandLine "${projectDir}/../../build-www.sh"
+}
+preBuild.dependsOn 'pages'

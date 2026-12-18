@@ -1,0 +1,29 @@
+# Handset for iPhone. Generate the Xcode project with XcodeGen (brew install xcodegen), then build it.
+# Run app/build-www.sh first: it makes the pages this app carries (app/build/assets/www).
+name: Handset
+options:
+  bundleIdPrefix: com.goldhengarage
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.03"
+    CURRENT_PROJECT_VERSION: "103"
+targets:
+  Handset:
+    type: application
+    platform: iOS
+    sources:
+      - path: Handset
+      - path: ../build/assets/www
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.goldhengarage.handset
+        INFOPLIST_FILE: Handset/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO

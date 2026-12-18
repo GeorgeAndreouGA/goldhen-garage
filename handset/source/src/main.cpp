@@ -17,6 +17,8 @@ static void load_assets(const std::string& dir)
     static const A list[] = {
         {"index.html", "text/html; charset=utf-8"},
         {"app.js", "text/javascript; charset=utf-8"},
+        {"halftone.js", "text/javascript; charset=utf-8"},
+        {"native.js", "text/javascript; charset=utf-8"},
         {"style.css", "text/css; charset=utf-8"},
         {"gothic.woff2", "font/woff2"},
         {"serif.woff2", "font/woff2"},

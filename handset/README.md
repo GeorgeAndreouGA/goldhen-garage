@@ -1,6 +1,6 @@
 # Handset
 
-A homebrew app for a jailbroken PS4 (GoldHEN) that turns your **phone into a remote**. Open Handset on the console, scan the QR code on the TV, and your phone gets a page where you can start an installed game, send files to the PS4 (or pull screenshots and clips off it), install a PKG you just sent, and pass notes to the TV.
+A homebrew app for a jailbroken PS4 (GoldHEN) that turns your **phone into a remote**. Open Handset on the console, scan the QR code on the TV, and your phone gets a page where you can start an installed game, send files to the PS4 (or pull screenshots and clips off it), install a PKG you just sent, and pass notes to the TV. An **Android and iPhone app** (new in 1.03) does the same and also keeps a copy of your game library on the phone, with versions and DLC, so you can see your games with the PS4 off.
 
 Both screens are drawn as one **printed programme guide**, the kind that used to come with the TV listings: newsprint with a bit of grain, double rules, League Gothic headlines, Newsreader text, one ink per section the way listings magazines colour their channels (games red, files blue, notes green), a yellow highlighter for what you have chosen, dotted leaders and hatched progress bars. Game icons and screenshots are printed as halftone dots. The phone page is sized for a thumb (tabs along the bottom, a contents list on the front page, a drop cap, tick-boxes, a ruled notepad); the TV page is the same paper at sofa distance (big type, a tab bar for L1 and R1, and keycaps that show which button does what).
 
@@ -11,9 +11,47 @@ Both screens are drawn as one **printed programme guide**, the kind that used to
 
 ![TV front page](screenshots/tv-home.jpg)
 
+## The phone app: Android and iPhone (new in 1.03)
+
+Handset 1.03 has an **app for your phone**. It is the same phone page you already had, in its own window, plus a **shelf**: a copy of your game library that the app keeps on the phone. With the PS4 off you can still open the app and see your games, with their icons, **versions**, the **firmware** each one needs, its **size**, whether a **patch** is installed and the **DLC** by name.
+
+- **The copy updates when you say so.** The first time you sign in inside the app it copies the library by itself. After that, the **Console** tab has **Refresh copy**, and the Games tab tells you when the PS4 has changed since your last copy (a game added, updated or removed, or new DLC). A game you remove from the PS4 stays on the shelf, greyed, as "No longer on the PS4".
+- **Opening the app does the right thing.** If the PS4 is on with Handset open, the app goes straight into the live page. If not, you get the shelf and a stamp that says **PS4 not answering** and when the copy was made. When the PS4 comes back, a button appears.
+- **No typing of addresses unless you want to.** The first time, **Look on this Wi-Fi** finds the console (it asks every address on your network for a Handset on port 7410). Or type the address the TV shows.
+- Everything else works as before: games, files, pictures, notes, console. Without the app, the page in a browser is unchanged.
+
+![The Handset phone app: first run, the shelf with the PS4 off, a game's card with its version and DLC, and the Console page with Refresh copy](screenshots/app-together.jpg)
+*(Desktop test with a made-up game list, not a phone capture.)*
+
+### Install the app
+
+| Phone | File | How |
+| --- | --- | --- |
+| Android 8 or newer | `Handset-1.03.apk` | Download it from the [release](https://github.com/GeorgeAndreouGA/goldhen-garage/releases/tag/handset-v1.03), open it, and allow your browser or Files app to install unknown apps when Android asks. A newer APK installs over an older one. |
+| iPhone / iPad, iOS 15 or newer | `Handset-1.03.ipa` | The IPA is **not signed**: Apple only runs signed apps, and this one is not on the App Store or TestFlight. Install it with a sideloading tool that signs it with your own Apple ID: [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io). With a free Apple ID the app stops opening after 7 days until it is signed again (AltStore and SideStore do that for you while they can reach your computer or a VPN); a paid developer account makes it last a year. |
+
+iPhone: the first time the app looks for the PS4 it asks to **find devices on your local network**. Say yes, or it can not see the console. Android: the APK is signed with a key whose password is in this repository ([`app/android/app/build.gradle`](app/android/app/build.gradle)). That key only makes updates install over each other; it protects nothing, so only install an APK you downloaded from this repository's releases.
+
+### What the app does not do
+
+- **It can't start a game or reach the PS4 when it is off.** The PS4 has to be on with Handset open for anything live (starting games, files, notes). The shelf only *shows* what was on the console when you last copied it.
+- **It can't turn the PS4 on.** Waking a console from rest mode needs a Remote Play registration with your PSN account, which this does not do. Use the PlayStation App, or the controller, for now.
+- **Versions and DLC are read from where the PS4 is believed to keep them, and nobody has checked that on a console.** The app reads each game's own metadata for its version and firmware, and looks in `/user/patch/<title>` and `/user/addcont/<title>/` for patches and DLC (a DLC's name comes from its metadata, or is its label if there is none). If your console keeps them somewhere else, the shelf shows "not reported" or "none" instead of guessing. When Handset reads the library it writes what it really found in those folders to `/data/handset/handset.log` (lines starting `layout:`), so a bug report can fix it.
+- **The copy is only as fresh as your last refresh.** It does not update itself in the background.
+
+### Tested, and not
+
+The phone pages were driven in a desktop browser against the desktop test build of Handset, with a stand-in for the app: first-run setup, the Wi-Fi search, the jump into the live page, the first copy, the shelf with the PS4 on and off (the pictures are printed from the copy), and a game removed and a DLC added on the console and then refreshed (`app/tests/e2e.js`). The Android app builds from a clean machine in CI, and its address check, Wi-Fi scan and file store have unit tests. The iPhone app builds on a GitHub Mac runner and starts in the iOS simulator, where CI takes a screenshot.
+
+**Not tested: on a real phone or in an emulator.** The bridge between the page and the phone (saving the copy, the Wi-Fi search, picking files to send, saving a picture), the Android and iOS web views, and sideloading itself have never run on a device. If something fails, please say which phone and what you saw.
+
+## What changed in 1.03
+
+The phone app (above), and a new call on the console, `/api/library`, that lists every title with its version, patch and DLC (the app uses it for the copy). The phone page also gained **Refresh copy** and the stale-copy notice, but only inside the app. The TV is unchanged.
+
 ## What changed in 1.02
 
-The TV was redrawn to match the phone. Up to 1.01 the TV was a teletext screen (a grid of chunky characters on black, mosaic picture blocks, page numbers); it is now the same printed guide as the phone, with real fonts, halftone game icons and a QR code you can scan from the sofa. Nothing it does has changed, except that the games grid is three across instead of two (the D-pad moves left and right by one, up and down by a row), and the PS4 tile has the new look too. 1.01 had already redrawn the phone page; before that, both screens were teletext.
+The TV was redrawn to match the phone: the same printed guide, with real fonts, halftone game icons and a QR code you can scan from the sofa. The games grid went from two across to three, and the PS4 tile got the new look. 1.01 had redrawn the phone page; before that, both screens were teletext.
 
 ## Install
 
@@ -84,7 +122,7 @@ Someone who has the code can read and write these places, and only these: the Ha
 | --- | --- |
 | `/data/handset/inbox/` | Where uploads land by default. Not cleaned automatically |
 | `/data/handset/notes.json` | Notes (both directions) |
-| `/data/handset/handset.log` | Log. Attach it to a bug report |
+| `/data/handset/handset.log` | Log. Attach it to a bug report. Lines starting `layout:` show what the PS4 keeps in the patch and DLC folders |
 
 When the console stops answering, a black strip across the top of the phone page says **No signal** until it is back.
 
@@ -111,7 +149,27 @@ HANDSET_SCRIPT="W60 @home 2 W20 D R @games Q" bin/handset-host
 
 `HANDSET_SCRIPT` takes `U D L R X O S T` (buttons), `1 2` (L1, R1), `W<n>` (wait n frames), `@name` (save `name.ppm`) and `Q` (quit). `HANDSET_ROOT` is a stand-in for the console's file system, `HANDSET_ASSETS` points at the web files (the fonts are read from `../fonts` next to it), `HANDSET_FAKE_TEXT` answers the keyboard prompt.
 
-Source map: `src/server.cpp` the HTTP server and API, `src/app.cpp` shared state (games, notes, transfers), `src/tv.cpp` the TV pages and the controller, `src/print.cpp` the TV's drawing layer (paper, text, shapes, halftone pictures, QR code), `src/platform.cpp` the console calls (launching, installing, keyboard) and their desktop stand-ins, `assets/misc/` the phone page, `assets/fonts/` the TV's fonts. Tools in `tools/`: `gen_webicon.py` draws the PS4 tile and the phone's home-screen icon, `gen_paper.py` the paper grain, `subset_fonts.py` cuts League Gothic and Newsreader down to Latin (woff2 for the phone, static TrueType for the TV).
+Source map: `src/server.cpp` the HTTP server and API (`/api/library` for the phone app's copy, `/ping` for finding the console), `src/app.cpp` shared state (games, notes, transfers), `src/tv.cpp` the TV pages and the controller, `src/print.cpp` the TV's drawing layer (paper, text, shapes, halftone pictures, QR code), `src/platform.cpp` the console calls (launching, installing, keyboard) and their desktop stand-ins, `assets/misc/` the phone page, `assets/fonts/` the TV's fonts. Tools in `tools/`: `gen_webicon.py` draws the PS4 tile and the phone's home-screen icon, `gen_paper.py` the paper grain, `subset_fonts.py` cuts League Gothic and Newsreader down to Latin (woff2 for the phone, static TrueType for the TV).
+
+### The phone apps
+
+The apps live in `app/`. Both carry the same web pages: the shelf (`app/www/`) and the pieces it shares with the live page (`source/assets/misc/`: the stylesheet, fonts, paper tile, `halftone.js` and `native.js`). `app/build-www.sh` puts them together into `app/build/assets/www`. The apps only add a thin native layer: a web view, a small bridge (the list of calls is at the top of `native.js`), the console's address, a few files for the copy, and the Wi-Fi search.
+
+```sh
+# Android: JDK 17 and the Android SDK (platform 34). Writes app/android/app/build/outputs/apk/release/app-release.apk
+cd app/android && ./gradlew assembleRelease testDebugUnitTest
+
+# iPhone: macOS with Xcode and XcodeGen (brew install xcodegen)
+./app/build-www.sh && cd app/ios && xcodegen generate
+xcodebuild -project Handset.xcodeproj -scheme Handset -configuration Release -sdk iphoneos \
+  -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+# then zip the .app inside a folder called Payload to make the .ipa (the "Handset apps" workflow does this)
+
+# the page tests: needs the desktop build (make host in source/) and Playwright for Node
+node app/tests/e2e.js <repo-root> <fake-console-root> <screenshots-folder>
+```
+
+The `Handset apps` workflow (`.github/workflows/handset-apps.yml`) builds both apps on every change, and from the Actions tab it can attach the IPA to a release.
 
 ## Licences and credits
 

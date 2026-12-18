@@ -24,3 +24,4 @@ uplink-v1.00
 uplink-v1.01
 handset-v1.00
 handset-v1.01
+handset-v1.02

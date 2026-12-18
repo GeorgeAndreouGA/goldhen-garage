@@ -1,0 +1,100 @@
+name: Handset apps
+
+# Builds the Handset phone apps and checks them.
+#   android: builds the APK from a clean machine (the one in the release is built the same way).
+#   ios:     builds the app for the simulator and takes a screenshot of the shelf, then builds the unsigned IPA.
+# Runs on every push that touches the apps. To put the IPA on a release, run it by hand from the Actions tab and
+# give the release's tag (for example handset-v1.03); the IPA is attached to that release.
+on:
+  push:
+    paths:
+      - 'handset/app/**'
+      - 'handset/source/assets/misc/**'
+      - '.github/workflows/handset-apps.yml'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Attach the IPA to this release (leave empty to only build it)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the APK
+        working-directory: handset/app/android
+        run: ./gradlew --no-daemon assembleRelease
+      - name: Show what was built
+        run: |
+          ls -l handset/app/android/app/build/outputs/apk/release/
+          $ANDROID_HOME/build-tools/*/apksigner verify --print-certs handset/app/android/app/build/outputs/apk/release/app-release.apk | head -3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Handset-android
+          path: handset/app/android/app/build/outputs/apk/release/app-release.apk
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Make the pages and the Xcode project
+        run: |
+          ./handset/app/build-www.sh
+          cd handset/app/ios
+          xcodegen generate
+      - name: Build for the simulator
+        working-directory: handset/app/ios
+        run: |
+          set -o pipefail
+          xcodebuild -project Handset.xcodeproj -scheme Handset -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build | tail -40
+      - name: Run it in the simulator and take a screenshot
+        working-directory: handset/app/ios
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "simulator $UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build-sim/Build/Products/Debug-iphonesimulator/Handset.app
+          xcrun simctl launch "$UDID" com.goldhengarage.handset
+          sleep 10
+          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/ios-first-run.png"
+          xcrun simctl terminate "$UDID" com.goldhengarage.handset
+          # second start with a pretend console and a small copy of the library
+          SIMCTL_CHILD_HANDSET_DEMO=1 xcrun simctl launch "$UDID" com.goldhengarage.handset
+          sleep 12
+          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/ios-shelf.png"
+      - name: Build the unsigned IPA
+        working-directory: handset/app/ios
+        run: |
+          set -o pipefail
+          xcodebuild -project Handset.xcodeproj -scheme Handset -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build-dev CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -20
+          VER=$(grep -o 'MARKETING_VERSION: "[0-9.]*"' project.yml | grep -o '[0-9.]*' | head -1)
+          mkdir -p Payload
+          cp -R build-dev/Build/Products/Release-iphoneos/Handset.app Payload/
+          zip -qry "$GITHUB_WORKSPACE/Handset-$VER.ipa" Payload
+          ls -l "$GITHUB_WORKSPACE"/Handset-*.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Handset-ios
+          path: |
+            Handset-*.ipa
+            ios-first-run.png
+            ios-shelf.png
+      - name: Attach the IPA to the release
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.inputs.release_tag }}" Handset-*.ipa --clobber --repo "$GITHUB_REPOSITORY"

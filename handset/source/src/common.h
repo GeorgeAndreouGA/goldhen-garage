@@ -7,7 +7,7 @@
 #include <vector>
 
 #define APP_NAME    "Handset"
-#define APP_VERSION "1.02"
+#define APP_VERSION "1.03"
 
 // Logging: goes to stdout (GoldHEN klog on console) and to the log file.
 void log_init(const std::string& path);

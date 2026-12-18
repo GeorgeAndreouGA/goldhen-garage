@@ -37,46 +37,6 @@ function head(letter, right, title, deck) {
 function leader(k, v, small) { return '<div class="leader"><span class="k">' + esc(k) + '</span><span class="dot"></span><span class="v' + (small ? ' s' : '') + '">' + esc(v) + '</span></div>'; }
 
 // ---------------------------------------------------------------- printing pictures
-// The console sends a small RGB picture; we print it as a halftone: coloured dots on a 45 degree screen, plus black dots on a
-// second screen in the shadows, the way a cheap two-pass press does it. Dot size follows darkness, so white stays paper.
-function printPic(cv, buf, pitch) {
-  var dv = new DataView(buf), w = dv.getUint16(0, true), h = dv.getUint16(2, true), px = new Uint8Array(buf, 4);
-  var dpr = Math.min(3, window.devicePixelRatio || 1);
-  var cw = cv.clientWidth || 68, ch = cv.clientHeight || 68;
-  cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
-  var g = cv.getContext('2d'), W = cv.width, H = cv.height;
-  g.clearRect(0, 0, W, H);
-  var p = pitch * dpr, sc = Math.max(W / w, H / h), ox = (W - w * sc) / 2, oy = (H - h * sc) / 2;
-  function at(x, y) {
-    var sx = Math.max(0, Math.min(w - 1, Math.floor((x - ox) / sc))), sy = Math.max(0, Math.min(h - 1, Math.floor((y - oy) / sc))), i = (sy * w + sx) * 3;
-    return [px[i], px[i + 1], px[i + 2]];
-  }
-  function screen(angle, fn) {
-    var c = Math.cos(angle) * p, s = Math.sin(angle) * p, n = Math.ceil(Math.hypot(W, H) / p) + 2;
-    for (var u = -n; u <= n; u++) for (var v = -n; v <= n; v++) {
-      var x = W / 2 + u * c - v * s, y = H / 2 + u * s + v * c;
-      if (x < -p || y < -p || x > W + p || y > H + p) continue;
-      fn(x, y);
-    }
-  }
-  var rmax = p * 0.74;
-  screen(Math.PI / 4, function (x, y) {
-    var c = at(x, y), lum = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255, d = Math.pow(Math.max(0, 1 - lum), 0.8) * 1.05;
-    var r = rmax * Math.sqrt(Math.min(1, d));
-    if (r < 0.45 * dpr) return;
-    g.fillStyle = 'rgb(' + Math.round(c[0] * 0.78) + ',' + Math.round(c[1] * 0.78) + ',' + Math.round(c[2] * 0.78) + ')';
-    g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill();
-  });
-  screen(Math.PI / 12, function (x, y) {
-    var c = at(x + 0.7 * dpr, y + 0.5 * dpr), lum = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255, d = (0.5 - lum) * 2;
-    if (d <= 0) return;
-    var r = rmax * 0.82 * Math.sqrt(Math.min(1, d));
-    if (r < 0.45 * dpr) return;
-    g.fillStyle = '#1b1a17';
-    g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill();
-  });
-}
-
 // pictures are fetched one or two at a time (the console makes each one on request) and kept for the next time the list is drawn
 var picCache = {}, picQueue = [], picBusy = 0, picObs = null;
 function picKey(cv) { return cv.dataset.game ? 'g:' + cv.dataset.game : 'p:' + cv.dataset.cap; }
@@ -107,7 +67,7 @@ function picPump() {
 }
 
 // ---------------------------------------------------------------- talking to the console
-var appVersion = '1.01', KEY = '', offline = false, authFail = '', state = {rev: 0, events: [], transfers: [], phones: 0, launching: '', games: 0, notes: 0};
+var appVersion = '1.03', KEY = '', offline = false, authFail = '', state = {rev: 0, events: [], transfers: [], phones: 0, launching: '', games: 0, notes: 0};
 function loadKey() {
   var m = /^#?(\d{6})$/.exec(location.hash || '');
   if (m) { KEY = m[1]; try { localStorage.setItem('hs.k', KEY); } catch (e) {} history.replaceState(null, '', location.pathname); }
@@ -237,7 +197,7 @@ function renderGames() {
   if (!hd) return;
   var q = gFilter.toLowerCase(), shown = (games || []).filter(function (g) { return !q || g.name.toLowerCase().indexOf(q) >= 0 || g.id.toLowerCase().indexOf(q) >= 0; });
   hd.innerHTML = head('B', games ? (q ? shown.length + ' of ' + games.length : plural(games.length, 'title')) : '', 'Games', 'Tap one to start it.');
-  var h = '';
+  var h = copyBanner();
   if (gLaunch) {
     if (gLaunch.state === 'sent') h += '<div class="press"><h2>On its way</h2><p>Starting ' + esc(gLaunch.name) + '. The PS4 closes Handset while a game runs. Open Handset again from the home screen to come back here.</p></div>';
     else h += '<div class="press bad"><h2>Would not start</h2><p>' + esc(gLaunch.name) + ': ' + esc(gLaunch.err) + '</p></div>';
@@ -481,10 +441,89 @@ function renderConsole() {
   var ev = (state.events || []).slice().reverse();
   if (!ev.length) h += '<p class="empty" style="padding:4px 0">Nothing yet.</p>';
   ev.forEach(function (e) { h += '<div class="leader" style="align-items:baseline;padding:6px 0"><span class="small" style="min-width:48px">' + hm(e.t) + '</span><span class="k" style="flex:1">' + esc(e.s) + '</span></div>'; });
+  h += copySection();
   h += '<h2 class="sub" style="color:var(--ink)">Access</h2><div class="btns"><button class="btn ink" data-go="newkey">New code</button><button class="btn alt" data-go="signout">Sign out</button></div>';
   h += '<p class="note" style="margin-top:10px">A new code appears on the TV and locks every other phone out, in case someone else joined.</p>';
   h += '<p class="colophon">Handset ' + esc(appVersion) + '. Set in League Gothic and Newsreader. Teletext on the TV, newsprint in your hand.</p>';
   el.innerHTML = h;
+}
+
+// ---------------------------------------------------------------- the copy of the library kept by the phone app
+// Only inside the Handset app (Android or iPhone). The app keeps library.json (titles, versions, patch, add-ons) and one picture per
+// title; its shelf page shows them with the PS4 off. Pressing Refresh copy, or the first sign-in, brings them up to date.
+var NAT = window.HandsetNative;
+var copy = {busy: false, n: 0, of: 0, err: '', info: null, stale: false, checked: false};
+function nat(m, a) { return NAT.call(m, a || {}); }
+function b64(buf) { var s = '', u = new Uint8Array(buf); for (var i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+function readCopy() { return nat('store.get', {name: 'library.json'}).then(function (t) { try { return t ? JSON.parse(t) : null; } catch (e) { return null; } }); }
+function copyUi() { if (page === 500) renderConsole(); if (page === 200) renderGames(); }
+function checkCopy() {
+  if (!NAT || copy.busy) return Promise.resolve();
+  return Promise.all([readCopy(), api('/api/library')]).then(function (r) {
+    var mine = r[0], now = r[1];
+    copy.info = mine ? {copied: mine.copied, count: mine.games.filter(function (g) { return !g.gone; }).length, gone: mine.games.filter(function (g) { return g.gone; }).length} : null;
+    copy.stale = !mine || mine.rev !== now.rev;
+    copy.checked = true; copyUi();
+  }, function () {});
+}
+function copyLibrary() {
+  if (!NAT || copy.busy) return Promise.resolve();
+  copy.busy = true; copy.err = ''; copy.n = 0; copy.of = 0; copyUi();
+  var lib = null;
+  return readCopy().then(function (prev) {
+    return api('/api/library').then(function (j) {
+      lib = j;
+      var old = {}, todo = [], now = Date.now();
+      ((prev && prev.games) || []).forEach(function (g) { old[g.id] = g; });
+      var games = j.games.map(function (g) {
+        var o = old[g.id], x = {id: g.id, name: g.name, cat: g.cat, appVer: g.appVer, ver: g.ver, sysVer: g.sysVer, size: g.size, patch: g.patch, patchSize: g.patchSize, dlc: g.dlc, seen: now,
+                                ic: !!(o && o.ic && o.appVer === g.appVer)};   // a title that changed version gets its picture again
+        if (!x.ic) todo.push(x);
+        return x;
+      });
+      var here = {};
+      j.games.forEach(function (g) { here[g.id] = 1; });
+      ((prev && prev.games) || []).forEach(function (o) { if (!here[o.id]) { o.gone = true; games.push(o); } });   // gone from the console, kept on the shelf
+      copy.of = todo.length; copyUi();
+      var i = 0;
+      function worker() {
+        if (i >= todo.length) return Promise.resolve();
+        var x = todo[i++];
+        return apiBin('/api/pic', {game: x.id}).then(function (buf) { return nat('store.putBin', {name: 'ic-' + x.id, b64: b64(buf)}).then(function () { x.ic = true; }); }, function () {})
+          .then(function () { copy.n++; if (copy.n % 4 === 0) copyUi(); return worker(); });
+      }
+      return Promise.all([worker(), worker(), worker()]).then(function () { return games; });
+    });
+  }).then(function (games) {
+    var out = {copied: Date.now(), rev: lib.rev, console: lib.console, games: games};
+    return nat('store.put', {name: 'library.json', text: JSON.stringify(out)}).then(function () {
+      copy.info = {copied: out.copied, count: games.filter(function (g) { return !g.gone; }).length, gone: games.filter(function (g) { return g.gone; }).length};
+      copy.stale = false; copy.checked = true;
+      flash('Copy refreshed: ' + plural(copy.info.count, 'title') + ' on this phone.');
+    });
+  }).catch(function (e) { copy.err = e && e.message ? e.message : 'Could not make the copy.'; flash(copy.err, true); })
+    .then(function () { copy.busy = false; copyUi(); });
+}
+function autoCopy() {
+  if (!NAT) return;
+  readCopy().then(function (mine) { if (!mine) { flash('Keeping a copy of your games on this phone.'); copyLibrary(); } }, function () {});
+}
+function copyBanner() {
+  if (!NAT || !copy.checked || !copy.stale || copy.busy) return '';
+  return '<div class="press"><h2>' + (copy.info ? 'Your copy is behind' : 'No copy on this phone yet') + '</h2><p>' + (copy.info ? 'Games, versions or DLC changed on the PS4 since this phone last copied them.' : 'Copy your games to this phone and the shelf shows them with the PS4 off.') + '</p><div class="btns"><button class="btn red" data-go="cprefresh">Refresh copy</button></div></div>';
+}
+function copySection() {
+  if (!NAT) return '';
+  var h = '<h2 class="sub" style="color:var(--ink)">Copy on this phone</h2>';
+  if (copy.busy) h += '<p class="note dots">Copying' + (copy.of ? ' ' + Math.min(copy.n, copy.of) + ' of ' + copy.of + ' pictures' : '') + '</p>';
+  else {
+    if (copy.info) h += leader('Copied', when(copy.info.copied / 1000)) + leader('Titles', String(copy.info.count)) + (copy.info.gone ? leader('No longer on the PS4', String(copy.info.gone)) : '');
+    else h += '<p class="note">Nothing copied yet.</p>';
+    if (copy.err) h += '<p class="err">' + esc(copy.err) + '</p>';
+    h += '<div class="btns"><button class="btn ink" data-go="cprefresh">Refresh copy</button><button class="btn alt" data-go="shelf">Open the shelf</button></div>';
+    h += '<p class="note" style="margin-top:10px">The shelf shows your games, with their versions and DLC, when the PS4 is off. Refresh the copy whenever you install something.</p>';
+  }
+  return h;
 }
 
 // ---------------------------------------------------------------- router
@@ -493,20 +532,20 @@ function render() {
   if (!KEY) { pg.innerHTML = signInPage(); fitFlag(); paintCode(); return; }
   switch (page) {
     case 100: pg.innerHTML = frontPage(); fitFlag(); break;
-    case 200: pg.innerHTML = gamesPage(); renderGames(); loadGames(); break;
+    case 200: pg.innerHTML = gamesPage(); renderGames(); loadGames(); checkCopy(); break;
     case 300: pg.innerHTML = filesPage(); break;
     case 310: pg.innerHTML = sendPage(); renderSend(); loadRoots(); break;
     case 320: pg.innerHTML = capsPage(); renderCaps(); loadCaps(); break;
     case 330: pg.innerHTML = browsePage(); loadDir(browsePath); break;
     case 400: pg.innerHTML = notesPage(); renderNotes(); loadNotes(); break;
-    case 500: pg.innerHTML = consolePage(); renderConsole(); loadStatus(); break;
+    case 500: pg.innerHTML = consolePage(); renderConsole(); loadStatus(); checkCopy(); break;
   }
 }
 
 function act(a) {
   var i = a.indexOf(':'), verb = i < 0 ? a : a.slice(0, i), arg = i < 0 ? '' : a.slice(i + 1);
   switch (verb) {
-    case 'signin': { var v = ($('code').value || '').replace(/\D/g, ''); if (v.length !== 6) { authFail = 'The code is six figures.'; render(); return; } KEY = v; authFail = ''; api('/api/hello', {tz: -new Date().getTimezoneOffset()}).then(function (j) { appVersion = j.version || appVersion; try { localStorage.setItem('hs.k', KEY); } catch (e) {} go(100); poll(); }, function () { if (KEY) signedOut(offline ? 'Can not reach the PS4. Same Wi-Fi?' : 'That code is wrong.'); }); return; }
+    case 'signin': { var v = ($('code').value || '').replace(/\D/g, ''); if (v.length !== 6) { authFail = 'The code is six figures.'; render(); return; } KEY = v; authFail = ''; api('/api/hello', {tz: -new Date().getTimezoneOffset()}).then(function (j) { appVersion = j.version || appVersion; try { localStorage.setItem('hs.k', KEY); } catch (e) {} go(100); poll(); autoCopy(); }, function () { if (KEY) signedOut(offline ? 'Can not reach the PS4. Same Wi-Fi?' : 'That code is wrong.'); }); return; }
     case 'pick': gSel = gSel === arg ? '' : arg; gLaunch = null; renderGames(); keepInView('.ask'); return;
     case 'unpick': gSel = ''; renderGames(); return;
     case 'launch': {
@@ -533,6 +572,8 @@ function act(a) {
     case 'delnote': api('/api/note/delete', {id: arg}, {}).then(loadNotes, function () {}); return;
     case 'newkey': api('/api/newkey', {}, {}).then(function (j) { KEY = j.key; try { localStorage.setItem('hs.k', KEY); } catch (e) {} flash('The new code is on the TV. Other phones are out.'); loadStatus(); }, function (e) { flash(e.message, true); }); return;
     case 'signout': signedOut(''); return;
+    case 'cprefresh': copyLibrary(); return;
+    case 'shelf': if (NAT) nat('nav.shelf').then(null, function (e) { flash(e.message, true); }); return;
   }
   if (/^\d+$/.test(a)) { if (a === '330') browsePath = ''; go(a); }
 }
@@ -586,11 +627,12 @@ window.addEventListener('hashchange', function () {   // a QR scan or a pasted l
   loadKey(); authFail = '';
   api('/api/hello', {tz: -new Date().getTimezoneOffset()}).then(function () { go(100); poll(); }, function () { signedOut('That code is wrong.'); });
 });
+if (NAT) { var sb = document.createElement('button'); sb.className = 'sigbtn'; sb.setAttribute('data-go', 'shelf'); sb.textContent = 'Open the shelf'; sig.appendChild(sb); }
 loadKey();
 drawMast(); drawTabs();
 if (KEY) document.body.setAttribute('data-sec', 'front');
 if (KEY) {
-  api('/api/hello', {tz: -new Date().getTimezoneOffset()}).then(function (j) { appVersion = j.version || appVersion; state.version = appVersion; render(); poll(); }, function () { render(); });
+  api('/api/hello', {tz: -new Date().getTimezoneOffset()}).then(function (j) { appVersion = j.version || appVersion; state.version = appVersion; render(); poll(); autoCopy(); }, function () { render(); });
 }
 render();
 })();
