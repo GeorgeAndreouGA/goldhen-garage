@@ -1,6 +1,6 @@
 # Handset
 
-A homebrew app for a jailbroken PS4 (GoldHEN) that turns your **phone into a remote**. Open Handset on the console, scan the QR code on the TV, and your phone gets a page where you can start an installed game, send files to the PS4 (or pull screenshots and clips off it), install a PKG you just sent, and pass notes to the TV. An **Android and iPhone app** (new in 1.03) does the same and also keeps a copy of your game library on the phone, with versions and DLC, so you can see your games with the PS4 off.
+A homebrew app for a jailbroken PS4 (GoldHEN) that turns your **phone into a remote**. Open Handset on the console, scan the QR code on the TV, and your phone gets a page where you can start an installed game, send files to the PS4 (or pull screenshots and clips off it), install a PKG you just sent, and pass notes to the TV. An **Android and iPhone app** (new in 1.03, fixed up in 1.04) does the same and also keeps a copy of your game library on the phone, with versions and DLC, so you can see your games with the PS4 off.
 
 Both screens are drawn as one **printed programme guide**, the kind that used to come with the TV listings: newsprint with a bit of grain, double rules, League Gothic headlines, Newsreader text, one ink per section the way listings magazines colour their channels (games red, files blue, notes green), a yellow highlighter for what you have chosen, dotted leaders and hatched progress bars. Game icons and screenshots are printed as halftone dots. The phone page is sized for a thumb (tabs along the bottom, a contents list on the front page, a drop cap, tick-boxes, a ruled notepad); the TV page is the same paper at sofa distance (big type, a tab bar for L1 and R1, and keycaps that show which button does what).
 
@@ -13,7 +13,7 @@ Both screens are drawn as one **printed programme guide**, the kind that used to
 
 ## The phone app: Android and iPhone (new in 1.03)
 
-Handset 1.03 has an **app for your phone**. It is the same phone page you already had, in its own window, plus a **shelf**: a copy of your game library that the app keeps on the phone. With the PS4 off you can still open the app and see your games, with their icons, **versions**, the **firmware** each one needs, its **size**, whether a **patch** is installed and the **DLC** by name.
+Handset 1.03 brought an **app for your phone**. It is the same phone page you already had, in its own window, plus a **shelf**: a copy of your game library that the app keeps on the phone. With the PS4 off you can still open the app and see your games, with their icons, **versions**, the **firmware** each one needs, its **size**, whether a **patch** is installed and the **DLC** by name.
 
 - **The copy updates when you say so.** The first time you sign in inside the app it copies the library by itself. After that, the **Console** tab has **Refresh copy**, and the Games tab tells you when the PS4 has changed since your last copy (a game added, updated or removed, or new DLC). A game you remove from the PS4 stays on the shelf, greyed, as "No longer on the PS4".
 - **Opening the app does the right thing.** If the PS4 is on with Handset open, the app goes straight into the live page. If not, you get the shelf and a stamp that says **PS4 not answering** and when the copy was made. When the PS4 comes back, a button appears.
@@ -27,8 +27,8 @@ Handset 1.03 has an **app for your phone**. It is the same phone page you alread
 
 | Phone | File | How |
 | --- | --- | --- |
-| Android 8 or newer | `Handset-1.03.apk` | Download it from the [release](https://github.com/GeorgeAndreouGA/goldhen-garage/releases/tag/handset-v1.03), open it, and allow your browser or Files app to install unknown apps when Android asks. A newer APK installs over an older one. |
-| iPhone / iPad, iOS 15 or newer | `Handset-1.03.ipa` | The IPA is **not signed**: Apple only runs signed apps, and this one is not on the App Store or TestFlight. Install it with a sideloading tool that signs it with your own Apple ID: [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io). With a free Apple ID the app stops opening after 7 days until it is signed again (AltStore and SideStore do that for you while they can reach your computer or a VPN); a paid developer account makes it last a year. |
+| Android 8 or newer | `Handset-1.04.apk` | Download it from the [release](https://github.com/GeorgeAndreouGA/goldhen-garage/releases/tag/handset-v1.04), open it, and allow your browser or Files app to install unknown apps when Android asks. A newer APK installs over an older one. |
+| iPhone / iPad, iOS 15 or newer | `Handset-1.04.ipa` | The IPA is **not signed**: Apple only runs signed apps, and this one is not on the App Store or TestFlight. Install it with a sideloading tool that signs it with your own Apple ID: [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io). With a free Apple ID the app stops opening after 7 days until it is signed again (AltStore and SideStore do that for you while they can reach your computer or a VPN); a paid developer account makes it last a year. |
 
 iPhone: the first time the app looks for the PS4 it asks to **find devices on your local network**. Say yes, or it can not see the console. Android: the APK is signed with a key whose password is in this repository ([`app/android/app/build.gradle`](app/android/app/build.gradle)). That key only makes updates install over each other; it protects nothing, so only install an APK you downloaded from this repository's releases.
 
@@ -44,6 +44,23 @@ iPhone: the first time the app looks for the PS4 it asks to **find devices on yo
 The phone pages were driven in a desktop browser against the desktop test build of Handset, with a stand-in for the app: first-run setup, the Wi-Fi search, the jump into the live page, the first copy, the shelf with the PS4 on and off (the pictures are printed from the copy), and a game removed and a DLC added on the console and then refreshed (`app/tests/e2e.js`). The Android app builds from a clean machine in CI, and its address check, Wi-Fi scan and file store have unit tests. The iPhone app builds on a GitHub Mac runner and starts in the iOS simulator, where CI takes a screenshot.
 
 **Not tested: on a real phone or in an emulator.** The bridge between the page and the phone (saving the copy, the Wi-Fi search, picking files to send, saving a picture), the Android and iOS web views, and sideloading itself have never run on a device. If something fails, please say which phone and what you saw.
+
+## What changed in 1.04
+
+A bug-fix release. Nothing new to learn: these are things that were wrong in 1.03, found by reading all the code, running the console side under a memory checker against a deliberately hostile game list (1,100 titles with broken metadata, emoji, invalid text, 300-character names), and adding checks to the desktop test. The redraw, `HEAD`, cut-note and stray `.part` bugs were reproduced on a 1.03 build before they were fixed; the others come from reading the code and were checked by the new tests after the fix.
+
+- **Pages redrew for nothing.** Every request for the game list counted as "something changed", so the TV and every open phone page redrew each time a phone opened the Games or Console tab, and about every half minute besides. Now only a real change counts.
+- **Sign-in told you the wrong thing.** Opening the page after Handset was restarted said "That code is wrong", when the code you had remembered was simply out of date. It now says Handset was restarted and asks for the new code. After eight wrong tries it said "wrong" again instead of telling you to wait; now it says to wait.
+- **Titles.** Games starting with an accent (an "Ü" or "É") were filed under the wrong letter, numbers sorted as "Game 10, Game 2", and "Pokémon" could not be found by typing "pokemon". Fixed on the phone page and on the shelf, which now share the same code for it.
+- **Files.** A file name longer than 200 characters lost its ending, so a long-named `.pkg` lost its Install button; the ending is kept now, and the phone uses the name the file was really saved under. Browse showed only the first 500 items of a folder without saying so; it says how many more there are. Half-sent uploads (`.part`) no longer count towards that 500. A resumed upload aimed at a file that was not there left an empty `.part` behind.
+- **Notes.** A long note in Japanese or any other non-Latin text was cut in the middle of a character at the 4,000-byte limit, which left broken text in the saved notes. It is cut between characters now.
+- **Downloads.** A `HEAD` request for a file sent the whole file as well. It sends only the headers now.
+- **The code window.** The web server starts a moment before the 6-digit code is made, and during that moment an empty code would have been accepted. It never is now.
+- **A busy console.** When 24 connections were open, the "busy" reply to a 25th had no protection against that phone dropping off, which on the PS4 can end the app. It has it now.
+- **The phone apps.** Changing the console address while a check of the old one was still out left the screen saying "PS4 not answering" for the new one; it checks the new one at once. A port such as `:99999` is refused. The app stops asking in the background. If the jump into Handset fails, the reason is shown. Android starts at the shelf, not on a blank page, when the system had dropped the app and has nothing to restore. iPhone gives up opening the live page after 10 seconds and goes back to the shelf, instead of leaving a blank page for a minute.
+- **A stale line.** The Console page said "Teletext on the TV" long after the TV was redrawn.
+
+Still not tested on a console or on a phone. The Android app's own build and unit tests pass here, and so does a desktop run of the phone pages against the console code with a stand-in for the app; the iPhone changes (one line) are only built in CI.
 
 ## What changed in 1.03
 

@@ -6,7 +6,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 out="${1:-$here/build/assets/www}"
 mkdir -p "$out"
 cp "$here"/www/* "$out"/
-for f in style.css gothic.woff2 serif.woff2 serif-italic.woff2 paper.png halftone.js native.js; do
+for f in style.css gothic.woff2 serif.woff2 serif-italic.woff2 paper.png halftone.js titles.js native.js; do
   cp "$here/../source/assets/misc/$f" "$out/$f"
 done
 echo "pages ready in $out"
