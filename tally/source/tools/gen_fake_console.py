@@ -130,6 +130,159 @@ def icon(motif, pal, seed, size=512):
     return im
 
 
+# ---------------------------------------------------------------------------------------------------------------- trophies and pictures
+LOCAL_OFFSET_H = 2   # the screenshots' file names carry console local time; the desktop runs use TALLY_TZ=120
+
+TROPHY_WORDS = [
+    ("First Light", "Reach the first lantern."), ("Slow Burn", "Finish a level without hurrying."), ("Packed Light", "Carry nothing you do not need."),
+    ("Wrong Turn", "Get lost on purpose."), ("Good Neighbour", "Help someone who did not ask."), ("Shortcut", "Find the path nobody told you about."),
+    ("Full Tank", "Never run out of anything."), ("Night Owl", "Play past midnight. We will not tell."), ("Collector", "Gather every shiny thing in the first area."),
+    ("Quiet Hands", "Complete a chapter without being seen."), ("Bonfire Story", "Listen to the whole tale."), ("Lucky Streak", "Win three times in a row."),
+    ("Long Way Round", "Take the scenic route."), ("Hat Trick", "Wear three hats at once."), ("Photo Finish", "Win by less than a blink."),
+    ("Tidy Up", "Put everything back where you found it."), ("Home Stretch", "Reach the last stretch with a full heart."), ("Cartographer", "Fill in the whole map."),
+    ("Early Bird", "Start before the sun is up."), ("Second Wind", "Come back from the brink."), ("Big Spender", "Spend it all in one place."),
+    ("Pen Pal", "Write back to everyone."), ("Hidden Gem", "Find what the map did not show."), ("Nine Lives", "Try again, nine times."),
+    ("Perfect Pitch", "Hit every note."), ("Bookworm", "Read every page."), ("Fair Weather", "Play in all four seasons."), ("Mind the Gap", "Jump the one gap that matters."),
+]
+
+
+def iso(epoch):
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.00Z")
+
+
+def build_trophies(root, rnd, windows, now, expect):
+    """One trophy set per game, unlocked during the games' play windows. Some sets are named so a name match fails (the session vote has to find them)."""
+    ud = f"{root}/user/home/10000000/trophy/db"
+    os.makedirs(ud, exist_ok=True)
+    path = f"{ud}/trophy_local.db"
+    if os.path.exists(path): os.remove(path)
+    con = sqlite3.connect(path)
+    con.execute("create table tbl_trophy_title (id INTEGER PRIMARY KEY, trophy_title_id TEXT, title TEXT, description TEXT, status INTEGER, progress INTEGER, trophy_num INTEGER, unlocked_trophy_num INTEGER, platinum_num INTEGER, unlocked_platinum_num INTEGER, gold_num INTEGER, unlocked_gold_num INTEGER, silver_num INTEGER, unlocked_silver_num INTEGER, bronze_num INTEGER, unlocked_bronze_num INTEGER)")
+    con.execute("create table tbl_trophy_flag (title_id INTEGER, trophyid INTEGER, groupid INTEGER, grade INTEGER, unlocked INTEGER, visible INTEGER, title TEXT, description TEXT, time_unlocked TEXT, time_unlocked_uc TEXT)")
+    con.execute("create table tbl_trophy_group (title_id INTEGER, groupid INTEGER, progress INTEGER, unlocked_trophy_num INTEGER, trophy_num INTEGER)")
+    by_game = {}
+    for g, st, secs in windows: by_game.setdefault(g, []).append((st, secs))
+    titles = {}
+    set_id = 0
+    total = 0
+    for gi, g in enumerate(GAMES):
+        gid, name = g[0], g[1]
+        wins = sorted(by_game.get(gid, []))
+        if not wins: continue
+        set_id += 1
+        np_id = "NPWR9%04d_00" % (1000 + gi)
+        title = {1: name + " (PS4\u2122)", 2: name.replace("&", "and")}.get(gi, name)    # game 2 only matches through its play windows
+        n = 14 + (gi * 5) % 22
+        con.execute("insert into tbl_trophy_title (id, trophy_title_id, title, description, status) values (?,?,?,?,0)", (set_id, np_id, title, "Trophy set for " + name))
+        grades = [1] + [2] * 2 + [3] * 5 + [4] * (n - 8)
+        rnd.shuffle(grades)
+        frac = {0: 0.75, 1: 0.55, 2: 0.4, 3: 0.35, 4: 0.6, 6: 0.3, 8: 0.35, 9: 0.5}.get(gi, 0.25)
+        unl = int(n * frac)
+        order = list(range(n)); rnd.shuffle(order)
+        n_unlocked = {1: 0, 2: 0, 3: 0, 4: 0}
+        for k in range(n):
+            tw = TROPHY_WORDS[(k * 7 + gi * 3) % len(TROPHY_WORDS)]
+            is_unlocked = (order[k] < unl and grades[k] != 1) or (grades[k] == 1 and gi in (0, 4))
+            when = ""
+            if is_unlocked:
+                # earlier trophies in earlier windows
+                st, secs = wins[min(len(wins) - 1, int(len(wins) * (order[k] / max(1, unl)) * rnd.uniform(0.6, 1.0)))]
+                if grades[k] == 1:   # the platinum comes last: Lanternfall's on 22 November, Moth Kingdom's in April
+                    target = int(datetime(2026, 11 if gi == 0 else 4, 22 if gi == 0 else 14, 20, tzinfo=timezone.utc).timestamp())
+                    st, secs = min(wins, key=lambda w: abs(w[0] - target))
+                t = st + int(secs * rnd.uniform(0.08, 0.92))
+                when = iso(t)
+                n_unlocked[grades[k]] += 1
+                expect["unlock"].append((np_id, gid, t, grades[k]))
+            con.execute("insert into tbl_trophy_flag values (?,?,0,?,?,?,?,?,?,?)", (set_id, k, grades[k], 1 if is_unlocked else 0, 1 if (is_unlocked or k % 9) else 0,
+                        tw[0] + ("" if k < len(TROPHY_WORDS) else " II"), tw[1], when or "0001-01-01T00:00:00.00Z", when or "0001-01-01T00:00:00.00Z"))
+        con.execute("update tbl_trophy_title set trophy_num=?, unlocked_trophy_num=?, progress=? where id=?", (n, sum(n_unlocked.values()), 100 * sum(n_unlocked.values()) // n, set_id))
+        expect["set"][np_id] = gid
+        total += sum(n_unlocked.values())
+    # a set for a game that is no longer on the console and was played before the counter: it belongs to nothing Tally knows
+    set_id += 1
+    con.execute("insert into tbl_trophy_title (id, trophy_title_id, title, description, status) values (?,?,?,?,0)", (set_id, "NPWR9999_00", "Archipelago Arcade", "Trophy set for a game that was deleted"))
+    for k in range(6):
+        t = int(datetime(2026, 11, 2 + k * 3, 15, 20, tzinfo=timezone.utc).timestamp())
+        con.execute("insert into tbl_trophy_flag values (?,?,0,?,1,1,?,?,?,?)", (set_id, k, 4 if k else 3, TROPHY_WORDS[k + 3][0], TROPHY_WORDS[k + 3][1], iso(t), iso(t)))
+        expect["unlock"].append(("NPWR9999_00", None, t, 4 if k else 3))
+    expect["set"]["NPWR9999_00"] = None
+    con.commit(); con.close()
+
+
+def shot(motif_i, variant, size=(1280, 720)):
+    gid, name, pal, motif, gb, w, idle = GAMES[motif_i]
+    im = icon(motif, pal, motif_i * 31 + 7, 1280)
+    off = (variant * 160) % 560
+    im = im.crop((0, off, 1280, off + 720)) if variant % 2 == 0 else im.crop((0, off, 1280, off + 720)).transpose(Image.FLIP_LEFT_RIGHT)
+    d = ImageDraw.Draw(im, "RGBA")
+    d.rectangle([40, 36, 380, 60], fill=(0, 0, 0, 120)); d.rectangle([44, 40, 44 + int(330 * (0.45 + 0.17 * variant)), 56], fill=(250, 90, 90, 230))
+    d.rectangle([1080, 40, 1240, 100], fill=(0, 0, 0, 100)); d.ellipse([1100, 54, 1128, 82], fill=(255, 220, 90, 240))
+    d.rectangle([0, 660, 1280, 720], fill=(0, 0, 0, 60))
+    return im
+
+
+def build_pictures(root, rnd, windows, now, expect):
+    """Screenshots in three kinds of folders (by title id, by game name, loose), taken during play windows, plus a few clips."""
+    photos = f"{root}/user/av_contents/photo"
+    videos = f"{root}/user/av_contents/video"
+    os.makedirs(photos, exist_ok=True); os.makedirs(videos, exist_ok=True)
+    cache = {}
+    ws = [w for w in windows if w[1] > int(datetime(2026, 9, 20, tzinfo=timezone.utc).timestamp())]
+    n = 0
+    for idx, (gid, st, secs) in enumerate(ws):
+        if rnd.random() > (0.45 if st > int(datetime(2026, 10, 25, tzinfo=timezone.utc).timestamp()) else 0.12): continue
+        gi = [g[0] for g in GAMES].index(gid)
+        v = rnd.randint(0, 4)
+        t = st + int(secs * rnd.uniform(0.1, 0.9))
+        local = datetime.fromtimestamp(t + LOCAL_OFFSET_H * 3600, timezone.utc)
+        stamp = local.strftime("%Y%m%d%H%M%S")
+        kind = idx % 3
+        if kind == 0: folder, fname, intended = f"{photos}/{gid}", f"{GAMES[gi][1].replace(' ', '')}_{stamp}.jpg", gid
+        elif kind == 1: folder, fname, intended = f"{photos}/{GAMES[gi][1]}", f"{GAMES[gi][1]}_{local.strftime('%Y-%m-%d_%H-%M-%S')}.jpg", gid
+        else: folder, fname, intended = photos, f"Screenshot_{stamp}.jpg", gid
+        os.makedirs(folder, exist_ok=True)
+        key = (gi, v)
+        if key not in cache: cache[key] = shot(gi, v)
+        p = f"{folder}/{fname}"
+        cache[key].save(p, quality=80)
+        os.utime(p, (t, t))
+        expect["cap"].append((p[len(root):], t, intended))
+        n += 1
+    for i, d in enumerate([datetime(2026, 11, 8, 19, 40), datetime(2026, 11, 21, 22, 5), datetime(2026, 12, 4, 20, 30)]):
+        t = int(d.replace(tzinfo=timezone.utc).timestamp())
+        fd = f"{videos}/{GAMES[i * 2][0]}"
+        os.makedirs(fd, exist_ok=True)
+        p = f"{fd}/clip_{d.strftime('%Y%m%d_%H%M%S')}.mp4"
+        open(p, "wb").write(b"\0\0\0\x18ftypmp42" + os.urandom(20000))
+        os.utime(p, (t, t))
+        expect["clip"].append(t)
+    return n
+
+
+def month_of(t):
+    d = datetime.fromtimestamp(t + LOCAL_OFFSET_H * 3600, timezone.utc)
+    return "%04d-%02d" % (d.year, d.month)
+
+
+def write_expect(root, expect):
+    months = {}
+    for np_id, gid, t, grade in expect["unlock"]:
+        m = months.setdefault(month_of(t), {"trophies": 0, "g1": 0, "g2": 0, "g3": 0, "g4": 0, "photos": 0, "clips": 0})
+        m["trophies"] += 1; m["g%d" % grade] += 1
+    for p, t, g in expect["cap"]:
+        months.setdefault(month_of(t), {"trophies": 0, "g1": 0, "g2": 0, "g3": 0, "g4": 0, "photos": 0, "clips": 0})["photos"] += 1
+    for t in expect["clip"]:
+        months.setdefault(month_of(t), {"trophies": 0, "g1": 0, "g2": 0, "g3": 0, "g4": 0, "photos": 0, "clips": 0})["clips"] += 1
+    with open(f"{root}/expect.txt", "w") as f:
+        f.write("trophies_total %d\n" % len(expect["unlock"]))
+        f.write("photos_total %d\n" % len(expect["cap"]))
+        f.write("clips_total %d\n" % len(expect["clip"]))
+        for np_id, gid in sorted(expect["set"].items()): f.write("set %s %s\n" % (np_id, gid or "-"))
+        for p, t, g in expect["cap"]: f.write("cap %s %s\n" % (p, g))
+        for m, v in sorted(months.items()): f.write("month %s %s\n" % (m, " ".join("%s=%d" % kv for kv in sorted(v.items()))))
+
+
 def build(root, empty=False, no_tracker=False, year=2026, now=None):
     now = now or datetime(2026, 12, 15, 20, 30, tzinfo=timezone.utc)
     os.makedirs(f"{root}/system_data/priv/mms", exist_ok=True)
@@ -200,6 +353,22 @@ def build(root, empty=False, no_tracker=False, year=2026, now=None):
     sessions.sort(key=lambda s: s[1])
     with open(f"{root}/data/tally/sessions.tsv", "w") as f:
         for s in sessions: f.write("%s\t%d\t%d\n" % s)
+    if not empty:
+        # the console's trophy and capture records exist whether or not the counter does: without sessions, invent play windows to hang them on
+        windows = list(sessions)
+        if not windows:
+            r2 = random.Random(99)
+            d = datetime(year, 9, 1, tzinfo=timezone.utc)
+            while d < now:
+                if r2.random() < 0.8:
+                    g = r2.choices(GAMES, weights=[x[5] for x in GAMES])[0]
+                    windows.append((g[0], int(d.replace(hour=r2.choice([19, 20, 21]), minute=r2.randint(0, 59)).timestamp()), r2.randint(30, 150) * 60))
+                d += timedelta(days=1)
+        expect = {"unlock": [], "set": {}, "cap": [], "clip": []}
+        r3 = random.Random(4242)
+        build_trophies(root, r3, windows, now, expect)
+        build_pictures(root, r3, windows, now, expect)
+        write_expect(root, expect)
     return len(sessions)
 
 

@@ -269,6 +269,26 @@ std::string wrapped_export(int year, bool& ok)
     return strf("%d pictures, tally-%d-1.jpg and onwards, are in\n", pages, year) + where;
 }
 
+std::string capsule_export(const MonthStory& m, bool& ok)
+{
+    int pages = capsule_page_count(m);
+    std::string dir = path_join(platform_data_dir(), "wrapped");
+    std::vector<std::string> usb;
+    for (const std::string& u : platform_usb_roots()) usb.push_back(path_join(u, "Tally"));
+    ok = true;
+    for (int i = 0; i < pages; i++) {
+        ui_begin_frame();
+        capsule_poster(m, i);
+        std::string name = strf("tally-capsule-%d-%02d-%d.jpg", m.year, m.month, i + 1);
+        if (!ui_save_jpg(path_join(dir, name), 92)) { ok = false; break; }
+        for (const std::string& u : usb) ui_save_jpg(path_join(u, name), 92);
+    }
+    if (!ok) return "Could not write the pictures to " + dir;
+    std::string where = dir;
+    for (const std::string& u : usb) where += "\nand " + u;
+    return strf("%d pictures, tally-capsule-%d-%02d-1.jpg and onwards, are in\n", pages, m.year, m.month) + where;
+}
+
 // ------------------------------------------------------------------ the screen
 
 void wrapped_init(WrappedState& w)
@@ -276,26 +296,45 @@ void wrapped_init(WrappedState& w)
     std::vector<int> ys = g_app.ledger.years();
     w.year = ys.empty() ? civil_from_days(g_app.today).y : ys.back();
     w.page = 0;
+    std::vector<MonthKey> ms = capsule_months(g_app.ledger);
+    if (!ms.empty()) w.mk = ms.back();
+    else { Civil c = civil_from_days(g_app.today); w.mk = {c.y, c.m}; }
 }
+
+static MonthStory month_story(const WrappedState& ws) { return capsule_month(g_app.ledger, ws.mk.y, ws.mk.m, g_app.capsule_pics); }
 
 void draw_wrapped(WrappedState& ws)
 {
-    Wrapped w = g_app.ledger.wrapped(ws.year);
-    int pages = wrapped_page_count(w);
+    bool month = ws.mode == 1;
+    Wrapped w;
+    MonthStory ms;
+    int pages;
+    bool any;
+    if (month) {
+        ms = month_story(ws);
+        pages = capsule_page_count(ms);
+        any = ms.any;
+    } else {
+        w = g_app.ledger.wrapped(ws.year);
+        pages = wrapped_page_count(w);
+        any = w.any;
+    }
     if (ws.page >= pages) ws.page = pages - 1;
     if (ws.page < 0) ws.page = 0;
-    wrapped_poster(w, ws.page);
+    if (month) capsule_poster(ms, ws.page);
+    else wrapped_poster(w, ws.page);
     // a slim strip with the controls, stuck over the bottom edge of the poster
     ui_blend(BL_NORMAL);
-    ui_card(300, 1018, 1320, 50, 0, C_CARD, 6700, 100);
+    ui_card(180, 1018, 1560, 50, 0, C_CARD, 6700, 100);
     begin_print();
     std::vector<Hint> h;
     if (pages > 1) h.push_back({BTN_LEFT | BTN_RIGHT, "pages"});
-    if (g_app.ledger.years().size() > 1) h.push_back({BTN_UP | BTN_DOWN, "year"});
-    if (w.any) h.push_back({BTN_ACCEPT, "save pictures"});
+    if (month ? capsule_months(g_app.ledger).size() > 1 : g_app.ledger.years().size() > 1) h.push_back({BTN_UP | BTN_DOWN, month ? "month" : "year"});
+    h.push_back({BTN_TRIANGLE, month ? "the whole year" : "month by month"});
+    if (any) h.push_back({BTN_ACCEPT, "save pictures"});
     h.push_back({BTN_L1, ""});
     h.push_back({BTN_R1, "other tabs"});
-    draw_hint_row(330, 1030, h);
+    draw_hint_row(210, 1030, h);
     if (ws.toast_t > 0) {
         ws.toast_t -= 0.033f;
         ui_text_center(SCREEN_W / 2, 972, ws.toast, 26, INK_BLUE, F_HAND);
@@ -304,17 +343,39 @@ void draw_wrapped(WrappedState& ws)
 
 void wrapped_input(WrappedState& ws, uint32_t b)
 {
-    std::vector<int> ys = g_app.ledger.years();
-    Wrapped w = g_app.ledger.wrapped(ws.year);
-    int pages = wrapped_page_count(w);
+    bool month = ws.mode == 1;
+    if (b & BTN_TRIANGLE) { ws.mode = month ? 0 : 1; ws.page = 0; return; }
+    int pages, any;
+    Wrapped w;
+    MonthStory ms;
+    if (month) {
+        ms = month_story(ws);
+        pages = capsule_page_count(ms);
+        any = ms.any;
+        std::vector<MonthKey> keys = capsule_months(g_app.ledger);
+        auto it = std::find(keys.begin(), keys.end(), ws.mk);
+        if (it == keys.end()) {   // a month with nothing in it: step to the nearest one with something
+            it = std::lower_bound(keys.begin(), keys.end(), ws.mk);
+            if ((b & BTN_DOWN) && it != keys.begin()) { ws.mk = *(it - 1); ws.page = 0; }
+            else if ((b & BTN_UP) && it != keys.end()) { ws.mk = *it; ws.page = 0; }
+        } else {
+            if ((b & BTN_UP) && it + 1 != keys.end()) { ws.mk = *(it + 1); ws.page = 0; }
+            if ((b & BTN_DOWN) && it != keys.begin()) { ws.mk = *(it - 1); ws.page = 0; }
+        }
+    } else {
+        std::vector<int> ys = g_app.ledger.years();
+        w = g_app.ledger.wrapped(ws.year);
+        pages = wrapped_page_count(w);
+        any = w.any;
+        auto it = std::find(ys.begin(), ys.end(), ws.year);
+        if ((b & BTN_UP) && it != ys.end() && it + 1 != ys.end()) { ws.year = *(it + 1); ws.page = 0; }
+        if ((b & BTN_DOWN) && it != ys.end() && it != ys.begin()) { ws.year = *(it - 1); ws.page = 0; }
+    }
     if ((b & BTN_RIGHT) && ws.page < pages - 1) ws.page++;
     if ((b & BTN_LEFT) && ws.page > 0) ws.page--;
-    auto it = std::find(ys.begin(), ys.end(), ws.year);
-    if ((b & BTN_UP) && it != ys.end() && it + 1 != ys.end()) { ws.year = *(it + 1); ws.page = 0; }
-    if ((b & BTN_DOWN) && it != ys.end() && it != ys.begin()) { ws.year = *(it - 1); ws.page = 0; }
-    if ((b & BTN_ACCEPT) && w.any) {
+    if ((b & BTN_ACCEPT) && any) {
         auto behind = [&] { draw_wrapped(ws); };
-        // paint a "saving" note first: encoding five pictures takes a few seconds
+        // paint a "saving" note first: encoding the pictures takes a few seconds
         ui_begin_frame();
         draw_wrapped(ws);
         ui_blend(BL_NORMAL);
@@ -323,7 +384,7 @@ void wrapped_input(WrappedState& ws, uint32_t b)
         ui_text_center(SCREEN_W / 2, 500, "saving the pictures...", 44, INK_BLACK, F_HEAD_IT);
         ui_end_frame();
         bool ok = false;
-        std::string msg = wrapped_export(ws.year, ok);
+        std::string msg = month ? capsule_export(month_story(ws), ok) : wrapped_export(ws.year, ok);
         message_dialog(ok ? "Saved" : "Could not save", msg, behind);
     }
 }

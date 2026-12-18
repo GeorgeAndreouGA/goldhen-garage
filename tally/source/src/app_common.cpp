@@ -59,6 +59,7 @@ void App::reload()
     }
     tracker = tracker_status();
     build_views();
+    capsule_load(games, ledger);
 }
 
 // ---------------------------------------------------------------- art
