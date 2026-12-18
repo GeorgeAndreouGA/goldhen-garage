@@ -346,6 +346,56 @@ static void h_games(Req& r)
     respond_json(r, 200, j);
 }
 
+// Everything the phone app keeps as its copy: titles with versions, patch and add-ons. "rev" changes whenever any of it does.
+static void h_library(Req& r)
+{
+    std::vector<LibEntry> lib = library_scan();
+    uint32_t h = 2166136261u;
+    auto mix = [&](const std::string& s) { for (unsigned char c : s) { h ^= c; h *= 16777619u; } h ^= 0xff; h *= 16777619u; };
+    cJSON* j = ok_json();
+    cJSON* arr = cJSON_AddArrayToObject(j, "games");
+    for (auto& e : lib) {
+        cJSON* o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "id", e.id.c_str());
+        cJSON_AddStringToObject(o, "name", e.name.c_str());
+        cJSON_AddStringToObject(o, "cat", e.cat.c_str());
+        cJSON_AddStringToObject(o, "appVer", e.app_ver.c_str());
+        cJSON_AddStringToObject(o, "ver", e.ver.c_str());
+        cJSON_AddStringToObject(o, "sysVer", e.sys_ver.c_str());
+        cJSON_AddNumberToObject(o, "size", (double)e.size);
+        cJSON_AddBoolToObject(o, "patch", e.patch);
+        cJSON_AddNumberToObject(o, "patchSize", (double)e.patch_size);
+        cJSON* dl = cJSON_AddArrayToObject(o, "dlc");
+        mix(e.id); mix(e.name); mix(e.app_ver); mix(e.ver); mix(e.sys_ver); mix(strf("%llu %d %llu", (unsigned long long)e.size, e.patch ? 1 : 0, (unsigned long long)e.patch_size));
+        for (auto& d : e.dlc) {
+            cJSON* x = cJSON_CreateObject();
+            cJSON_AddStringToObject(x, "id", d.id.c_str());
+            cJSON_AddStringToObject(x, "name", d.name.c_str());
+            cJSON_AddNumberToObject(x, "size", (double)d.size);
+            cJSON_AddItemToArray(dl, x);
+            mix(d.id); mix(d.name); mix(strf("%llu", (unsigned long long)d.size));
+        }
+        cJSON_AddItemToArray(arr, o);
+    }
+    cJSON_AddStringToObject(j, "rev", strf("%08x", h).c_str());
+    cJSON_AddStringToObject(j, "app", APP_NAME);
+    cJSON_AddStringToObject(j, "version", APP_VERSION);
+    {
+        Lock l(g.m);
+        cJSON* c = cJSON_AddObjectToObject(j, "console");
+        cJSON_AddStringToObject(c, "ip", g.ip.c_str());
+        cJSON_AddNumberToObject(c, "port", g.port);
+        cJSON_AddStringToObject(c, "fw", g.fw.c_str());
+    }
+    respond_json(r, 200, j);
+}
+
+// No code needed: lets the phone app tell a Handset from any other web server while it looks for the console.
+static void h_ping(Req& r)
+{
+    respond(r, 200, "application/json", strf("{\"app\":\"%s\",\"version\":\"%s\"}", APP_NAME, APP_VERSION));
+}
+
 static void h_launch(Req& r)
 {
     if (!read_small_body(r)) return respond_err(r, 400, "bad body");
@@ -695,6 +745,7 @@ static void h_newkey(Req& r)
 static void route(Req& r)
 {
     if (r.method != "GET" && r.method != "POST" && r.method != "HEAD") return respond_err(r, 400, "method not supported");
+    if (r.path == "/ping") return h_ping(r);
     if (r.path.compare(0, 5, "/api/") != 0) {
         std::string p = r.path == "/" ? "/index.html" : r.path;
         auto it = g_assets.find(p);
@@ -713,6 +764,7 @@ static void route(Req& r)
     if (p == "/api/hello") return h_hello(r);
     if (p == "/api/state") return h_state(r);
     if (p == "/api/games") return h_games(r);
+    if (p == "/api/library") return h_library(r);
     if (p == "/api/launch" && r.method == "POST") return h_launch(r);
     if (p == "/api/roots") return h_roots(r);
     if (p == "/api/ls") return h_ls(r);

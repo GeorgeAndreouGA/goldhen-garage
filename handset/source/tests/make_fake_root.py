@@ -22,10 +22,14 @@ def sfo(entries):
     ko = 20 + len(idx); do = ko + len(keys)
     return b'\0PSF' + struct.pack('<IIII', 0x101, ko, do, len(entries)) + idx + keys + data
 
-def title(tid, name, icon, cat='gd'):
+def title(tid, name, icon, cat='gd', ver=None, fw=None, size=0):
     d = f'{root}/user/appmeta/{tid}'; os.makedirs(d, exist_ok=True)
     os.makedirs(f'{root}/user/app/{tid}', exist_ok=True)
-    open(f'{d}/param.sfo', 'wb').write(sfo([('CATEGORY', cat), ('TITLE', name), ('TITLE_ID', tid)]))
+    if size: open(f'{root}/user/app/{tid}/app.pkg', 'wb').write(b'\0' * size)
+    ents = [('CATEGORY', cat), ('TITLE', name), ('TITLE_ID', tid)]
+    if ver: ents += [('APP_VER', ver), ('VERSION', '01.00')]
+    if fw: ents += [('SYSTEM_VER', fw)]
+    open(f'{d}/param.sfo', 'wb').write(sfo(ents))
     icon.convert('RGB').resize((512, 512)).save(f'{d}/icon0.png')
 
 def art(seed, bg1, bg2, kind):
@@ -78,12 +82,28 @@ games = [
     ('CUSA10009', 'Café Cosmos', art(9, (50, 20, 90), (10, 5, 40), 'stars')),
     ('CUSA10010', 'ハンドセット物語', art(10, (230, 230, 120), (200, 120, 60), 'garden')),
 ]
-for tid, name, icon in games: title(tid, name, icon)
+VERS = {'CUSA10001': ('01.07', 0x05050000, 41_000_000), 'CUSA10002': ('01.00', 0x05000000, 8_500_000), 'CUSA10003': ('01.12', 0x06720000, 23_000_000),
+        'CUSA10004': ('01.03', 0x07550000, 17_000_000), 'CUSA10006': ('02.01', 0x09000000, 5_000_000), 'CUSA10007': ('01.05', 0x10000000, 52_000_000)}
+for tid, name, icon in games:
+    v = VERS.get(tid)
+    title(tid, name, icon, ver=v[0] if v else None, fw=v[1] if v else None, size=v[2] if v else 0)
 for tid, name, path in [('PADT00001', 'Pad Tester', 'pad-tester/icon0.png'), ('UPLK00001', 'Uplink', 'uplink/icon0.png'),
                         ('AMBF00001', 'Ambient Frame', 'ambient-frame/source/sce_sys/icon0.png'),
                         ('EMBR00001', 'emby_ps4', 'emberly/source/resources/ps4/sce_sys/icon0.png'),
                         ('LUMN00001', 'Lumen', 'lumen/source/chat/sce_sys/icon0.png')]:
     title(tid, name, Image.open(f'{repo}/{path}'))
+# a patch and add-ons, where george's notes say the console keeps them (unverified on a console; the app logs the real layout)
+os.makedirs(f'{root}/user/patch/CUSA10001', exist_ok=True); open(f'{root}/user/patch/CUSA10001/patch.pkg', 'wb').write(b'\0' * 6_000_000)
+os.makedirs(f'{root}/user/patch/CUSA10007', exist_ok=True); open(f'{root}/user/patch/CUSA10007/patch.pkg', 'wb').write(b'\0' * 2_000_000)
+for tid, label, name, where in [('CUSA10001', 'DLC0001', 'Skyline Racer: Night Pack', 'appmeta'), ('CUSA10001', 'DLC0002', None, None),
+                                ('CUSA10003', 'SEASONPASS1', 'Parade Season Pass', 'inside'), ('CUSA10007', 'EXTRA00000000', 'Ember Keep: Soundtrack', 'appmeta'),
+                                ('CUSA10007', 'EXTRA00000001', 'Ember Keep: Costume Set', 'appmeta')]:
+    d = f'{root}/user/addcont/{tid}/{label}'; os.makedirs(d, exist_ok=True); open(f'{d}/ac.pkg', 'wb').write(b'\0' * 900_000)
+    if where == 'appmeta':
+        m = f'{root}/user/appmeta/addcont/{tid}/{label}'; os.makedirs(m, exist_ok=True)
+        open(f'{m}/param.sfo', 'wb').write(sfo([('CATEGORY', 'ac'), ('TITLE', name)]))
+    elif where == 'inside':
+        os.makedirs(f'{d}/sce_sys', exist_ok=True); open(f'{d}/sce_sys/param.sfo', 'wb').write(sfo([('CATEGORY', 'ac'), ('TITLE', name)]))
 # something that must not show: a patch and a system app
 title('CUSA10001', 'Skyline Racer', games[0][2])
 os.makedirs(f'{root}/user/appmeta/CUSA10099', exist_ok=True)

@@ -110,6 +110,28 @@ static bool sfo_string(const std::string& d, const char* key, std::string& out)
     return false;
 }
 
+static bool sfo_uint(const std::string& d, const char* key, uint32_t& out)
+{
+    if (d.size() < 20) return false;
+    const unsigned char* b = (const unsigned char*)d.data();
+    if (memcmp(b, "\0PSF", 4) != 0) return false;
+    uint32_t keys = rd32(b + 8), data = rd32(b + 12), n = rd32(b + 16);
+    for (uint32_t i = 0; i < n; i++) {
+        size_t e = 20 + (size_t)i * 16;
+        if (e + 16 > d.size()) return false;
+        uint16_t koff = rd16(b + e), fmt = rd16(b + e + 2);
+        uint32_t len = rd32(b + e + 4), doff = rd32(b + e + 12);
+        size_t kp = (size_t)keys + koff;
+        if (kp >= d.size()) return false;
+        if (strcmp((const char*)b + kp, key) != 0) continue;
+        size_t dp = (size_t)data + doff;
+        if (fmt != 0x0404 || len != 4 || dp + 4 > d.size()) return false;
+        out = rd32(b + dp);
+        return true;
+    }
+    return false;
+}
+
 static bool looks_like_title_id(const std::string& s)
 {
     if (s.size() != 9) return false;
@@ -168,6 +190,90 @@ void games_scan(bool force)
     g.games = found;
     g.games_scanned = now_s();
     g.rev++;
+}
+
+// ---- the library copy: versions, patch, add-ons
+
+static uint64_t files_size(const std::string& dir)
+{
+    std::vector<LocalEntry> ents;
+    uint64_t n = 0;
+    if (local_list(dir, ents)) for (auto& e : ents) if (!e.dir) n += e.size;
+    return n;
+}
+
+static std::string sfo_title_in(const std::vector<std::string>& dirs, const std::string& fallback)
+{
+    for (auto& d : dirs) {
+        std::string sfo, t;
+        if (read_text_file(path_join(d, "param.sfo"), sfo) || read_text_file(path_join(path_join(d, "sce_sys"), "param.sfo"), sfo)) {
+            if (sfo_string(sfo, "TITLE", t) && !t.empty()) { for (auto& c : t) if (c == '\n' || c == '\r') c = ' '; return t; }
+        }
+    }
+    return fallback;
+}
+
+static void dump_layout_once(const char* what, const std::string& dir)
+{
+    // The folder layout for patches and add-ons comes from notes, not from a console. Write what is really there to the log once.
+    static int logged = 0;
+    if (logged >= 6) return;
+    logged++;
+    std::vector<LocalEntry> ents;
+    if (!local_list(dir, ents)) { logf("layout: %s %s: not readable", what, dir.c_str()); return; }
+    std::string s;
+    for (size_t i = 0; i < ents.size() && i < 12; i++) s += (i ? ", " : "") + ents[i].name + (ents[i].dir ? "/" : strf(" (%llu)", (unsigned long long)ents[i].size));
+    logf("layout: %s %s: %s", what, dir.c_str(), s.c_str());
+}
+
+std::vector<LibEntry> library_scan()
+{
+    games_scan(true);
+    std::vector<Game> list;
+    {
+        Lock l(g.m);
+        list = g.games;
+    }
+    std::vector<LibEntry> out;
+    std::string app_root = platform_path("/user/app"), patch_root = platform_path("/user/patch"), add_root = platform_path("/user/addcont");
+    for (auto& gm : list) {
+        LibEntry e;
+        e.id = gm.id; e.name = gm.name; e.cat = gm.cat;
+        std::string sfo;
+        if (read_text_file(path_join(gm.dir, "param.sfo"), sfo)) {
+            std::string v;
+            if (sfo_string(sfo, "APP_VER", v)) e.app_ver = v;
+            if (sfo_string(sfo, "VERSION", v)) e.ver = v;
+            uint32_t sv = 0;
+            if (sfo_uint(sfo, "SYSTEM_VER", sv) && sv) e.sys_ver = strf("%x.%02x", (sv >> 24) & 0xff, (sv >> 16) & 0xff);
+        }
+        e.size = files_size(path_join(app_root, gm.id));
+        std::string pd = path_join(patch_root, gm.id);
+        if (local_is_dir(pd)) {
+            e.patch = true;
+            e.patch_size = files_size(pd);
+            dump_layout_once("patch", pd);
+        }
+        std::string ad = path_join(add_root, gm.id);
+        std::vector<LocalEntry> labels;
+        if (local_is_dir(ad) && local_list(ad, labels)) {
+            dump_layout_once("addcont", ad);
+            std::sort(labels.begin(), labels.end(), [](const LocalEntry& a, const LocalEntry& b) { return a.name < b.name; });
+            for (auto& lb : labels) {
+                if (!lb.dir) continue;
+                Dlc d;
+                d.id = lb.name;
+                std::string dir = path_join(ad, lb.name);
+                std::vector<std::string> metas = {dir};
+                for (auto& root : platform_appmeta_roots()) metas.push_back(path_join(path_join(path_join(root, "addcont"), gm.id), lb.name));
+                d.name = sfo_title_in(metas, lb.name);
+                d.size = files_size(dir);
+                e.dlc.push_back(d);
+            }
+        }
+        out.push_back(e);
+    }
+    return out;
 }
 
 bool game_find(const std::string& id, Game& out)

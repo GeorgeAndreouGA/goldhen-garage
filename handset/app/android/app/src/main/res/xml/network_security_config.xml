@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Handset on the PS4 speaks plain HTTP on your Wi-Fi, so cleartext has to be allowed. The app only ever opens the one address you set. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

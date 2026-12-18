@@ -18,6 +18,17 @@ struct Game {
     std::shared_ptr<const std::string> icon;   // the icon as game_icon_rgb() makes it (null if there is none)
 };
 
+// What the phone app keeps as its copy of one title: versions, patch and add-ons (see library_scan()).
+struct Dlc { std::string id, name; uint64_t size = 0; };
+struct LibEntry {
+    std::string id, name, cat;
+    std::string app_ver, ver, sys_ver;   // "01.05", "01.00", "5.05" (empty when the console doesn't say)
+    uint64_t size = 0;                   // the game's own files
+    bool patch = false;
+    uint64_t patch_size = 0;
+    std::vector<Dlc> dlc;
+};
+
 struct Note {
     int id = 0;
     int64_t ts = 0;
@@ -89,6 +100,8 @@ void touch_rev();
 // ---- titles
 void games_scan(bool force = false);
 bool game_find(const std::string& id, Game& out);
+// Every launchable title with its versions, patch and add-ons. Reads a few folders per title, so call it on request only.
+std::vector<LibEntry> library_scan();
 // Loads the icons (shrunk, for the TV to print as halftone) in the background.
 void games_load_icons_async();
 bool app_launch(const std::string& id, const std::string& who, std::string& err);

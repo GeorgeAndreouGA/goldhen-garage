@@ -1,0 +1,24 @@
+/* The shelf: what the phone app shows with the PS4 off. Same newsprint as the live page; the status is a rubber stamp. */
+main { padding-bottom: calc(34px + var(--safe-b)); }
+#slip { bottom: calc(18px + var(--safe-b)); }
+.stamp { margin: 18px 0 6px; padding: 12px 14px 10px; border: 3px solid var(--red); color: var(--red); transform: rotate(-1.4deg);
+         text-align: center; position: relative; opacity: .92; }
+.stamp::after { content: ''; position: absolute; inset: 3px; border: 1px solid var(--red); pointer-events: none; }
+.stamp b { display: block; font: 400 34px/1 var(--gothic); letter-spacing: .14em; text-transform: uppercase; }
+.stamp span { display: block; margin-top: 5px; font: 400 15px/1.2 var(--gothic); letter-spacing: .16em; text-transform: uppercase; }
+.stamp.on { border-color: var(--green); color: var(--green); }
+.stamp.on::after { border-color: var(--green); }
+.stamp.wait { border-color: var(--ink2); color: var(--ink2); }
+.stamp.wait::after { border-color: var(--ink2); }
+.game.gone { opacity: .55; }
+.game.gone .ic canvas { filter: grayscale(1); }
+.game .id.warn { color: var(--red); }
+.detail { padding: 6px 0 14px; border-bottom: 1px solid var(--ink); }
+.detail .add { margin: 2px 0 0 14px; }
+.detail .add .leader { padding: 4px 0; }
+.detail .add .k { font-size: 16px; }
+.found { display: flex; justify-content: space-between; align-items: baseline; width: 100%; padding: 14px 0; border-bottom: 1px solid var(--hair); }
+.found .nm { font: 600 20px/1.2 var(--serif); }
+.found .v { font: 400 15px/1 var(--gothic); letter-spacing: .12em; text-transform: uppercase; color: var(--ink2); }
+.found:active { background: var(--mark); }
+.foot { margin-top: 26px; }
