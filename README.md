@@ -1,6 +1,6 @@
 # GoldHEN Garage
 
-![emby_ps4, Lumen, Pad Tester, Ambient Frame, Uplink, Handset, Tally and Longwave](.github/banner.png)
+![emby_ps4, Lumen, Pad Tester, Ambient Frame, Uplink, Handset, Tally, Longwave and Trophy Book](.github/banner.png)
 
 Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/GoldHEN). Every app comes with its full source and a fake-signed PKG you can install straight away. Each one has its own title ID, so they sit next to each other and don't replace anything.
 
@@ -14,10 +14,11 @@ Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/
 | [**Handset**](handset/) | Use your phone as a remote: start games, send files and PKGs to the PS4, pass notes to the TV. Android and iPhone apps keep a copy of your games, so you can see them with the PS4 off | 1.04 | Not yet (PKG and apps) | [PKG, 7.3 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/handset/IV0000-HNDS00001_00-HANDSETPS4000000.pkg), [Android APK](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/handset/Handset-1.04.apk), [iPhone IPA](https://github.com/GeorgeAndreouGA/goldhen-garage/releases/download/handset-v1.04/Handset-1.04.ipa) (unsigned, needs sideloading) |
 | [**Tally**](tally/) | Hours per game, a calendar of the days you played, streaks, and a year-end recap you can save as pictures | 1.00 | Not yet | [PKG, 6.8 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/tally/IV0000-TALY00001_00-TALLYPS400000000.pkg) |
 | [**Longwave**](longwave/) | Internet radio: thousands of live stations by country and genre, presets and a sleep timer, in a 1950s valve-radio look | 1.00 | Not yet | [PKG, 8.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/longwave/IV0000-LWAV00001_00-LONGWAVEPS400000.pkg) |
+| [**Trophy Book**](trophybook/) | Every trophy on the console in a printed stock book: stamps with postmarks, a want list with your notes, the games you are nearly done with, and pages saved as pictures | 1.00 | Not yet | [PKG, 8.1 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/trophybook/IV0000-TRBK00001_00-TROPHYBOOK000000.pkg) |
 
 The same PKGs are on the [Releases](https://github.com/GeorgeAndreouGA/goldhen-garage/releases) page.
 
-emby_ps4 and Lumen have been installed and used on a real PS4, and they work. Pad Tester, Ambient Frame, Uplink, Handset, Tally and Longwave build and run in desktop test builds, but nobody has run them on a console yet (and the Handset phone apps have not been run on a phone). If you try one, [an issue saying whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml) helps a lot.
+emby_ps4 and Lumen have been installed and used on a real PS4, and they work. Pad Tester, Ambient Frame, Uplink, Handset, Tally, Longwave and Trophy Book build and run in desktop test builds, but nobody has run them on a console yet (and the Handset phone apps have not been run on a phone). If you try one, [an issue saying whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml) helps a lot.
 
 ## emby_ps4
 
@@ -107,6 +108,18 @@ An **internet radio** that looks like a 1950s valve table radio: walnut and bras
 
 The screenshots come from the desktop test build, playing real stations, not from a console capture.
 
+## Trophy Book
+
+Every trophy on the console, in a **stock book** like a stamp collector's: each trophy is a perforated stamp in a clear strip, earned ones postmarked with the day you got them, missing ones an empty printed space with a ghost of the picture, secret ones a space with a question mark. It adds up your four metals, lists every game, and lets you **flag the trophies you are after**, write yourself a note on how to get each one, and see which games are **nearly done**. A small code on every trophy opens a guide search on your phone. Any page can be saved as a picture and sent to a phone.
+
+The console holds no guides, only Sony's one-line description, so that is what the book shows; the README says so plainly. Rarity percentages are shown only if the console's cached `trophy_net.db` turns out to hold them, which is a guess that has not been checked on a console.
+
+<img src="trophybook/screenshots/game.jpg" alt="Trophy Book: a game's trophies as stamps in clear strips, with the selected trophy, a note and a guide code on the left page" width="720">
+
+<img src="trophybook/screenshots/want-list.jpg" alt="Trophy Book's want list with notes, and the games nearly done" width="720">
+
+The screenshots come from the desktop test build with a made-up console, not from a console capture.
+
 ## Install
 
 1. Download the PKG from the table above.
@@ -128,6 +141,7 @@ Lumen needs firmware 9.00 to 14.00 (Garlic LLM's tested range). The other apps o
 | Handset | `/data/handset/handset.log` |
 | Tally | `/data/tally/log.txt` |
 | Longwave | `/data/longwave/log.txt` |
+| Trophy Book | `/data/trophybook/log.txt` |
 
 You can pull them off the console with GoldHEN's FTP server.
 
@@ -135,7 +149,7 @@ You can pull them off the console with GoldHEN's FTP server.
 
 Each app's README has a **Build** section. In short:
 
-- **Pad Tester, Ambient Frame, Uplink, Handset, Tally and Longwave:** [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2. Set `OO_PS4_TOOLCHAIN`, then run `make` inside the app's `source/` folder. Uplink and Longwave need `./deps/build-deps.sh` once first, to build mbedTLS (Longwave also `./deps/build-fdk.sh ps4`). On newer Linux distros PkgTool also needs `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and OpenSSL 1.1 on `LD_LIBRARY_PATH`.
+- **Pad Tester, Ambient Frame, Uplink, Handset, Tally, Longwave and Trophy Book:** [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2. Set `OO_PS4_TOOLCHAIN`, then run `make` inside the app's `source/` folder. Uplink and Longwave need `./deps/build-deps.sh` once first, to build mbedTLS (Longwave also `./deps/build-fdk.sh ps4`). On newer Linux distros PkgTool also needs `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and OpenSSL 1.1 on `LD_LIBRARY_PATH`.
 - **emby_ps4:** `emberly/source/scripts/build-ps4.sh`, which builds inside Docker with the `xfangfang/pacbrew` image.
 - **Lumen:** `lumen/source/build_chat.py`, which needs the OpenOrbis toolchain, clang with the amdgcn target, and Python with NumPy and Pillow.
 
@@ -153,7 +167,7 @@ Releases are published by a workflow; see [`.github/RELEASING.md`](.github/RELEA
 
 - **emby_ps4** (folder `emberly/`, its working name) is GPL-3.0-or-later, the same as [Playfin](https://github.com/LowganDev/PlayfinPS4) by LowganDev, which it is forked from. Its full source is in [`emberly/source/`](emberly/source/), with the [licence](emberly/LICENSE) and third-party notices.
 - **Lumen** is GPL-3.0, the same as [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm) by Leonardo Alegría, which it is forked from. The models and voices keep their own licences: see [`lumen/source/CREDITS.md`](lumen/source/CREDITS.md).
-- **Pad Tester, Ambient Frame, Uplink, Handset, Tally and Longwave** are original code. Each README lists the third-party libraries and fonts it uses and their licences (MIT, public domain, CC0, the SIL Open Font License and, for Longwave's AAC decoder, Fraunhofer's FDK licence, which grants no patent rights).
+- **Pad Tester, Ambient Frame, Uplink, Handset, Tally, Longwave and Trophy Book** are original code. Each README lists the third-party libraries and fonts it uses and their licences (MIT, public domain, CC0, the SIL Open Font License and, for Longwave's AAC decoder, Fraunhofer's FDK licence, which grants no patent rights).
 - `sce_module/` and `sce_sys/about/right.sprx` in each app come from the OpenOrbis toolchain samples.
 
 PlayStation and PS4 are trademarks of Sony Interactive Entertainment. Emby is a trademark of its owners. This project is not affiliated with or endorsed by Sony or Emby.
