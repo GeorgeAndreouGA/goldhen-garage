@@ -7,7 +7,7 @@
 var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var $ = function (id) { return document.getElementById(id); };
-var pg = $('pg'), tabs = $('tabs'), pick = $('pick'), sig = $('sig'), slip = $('slip');
+var pg = $('pg'), tabs = $('tabs'), pick = $('pick'), sig = $('sig'), slip = $('slip'), T = window.HandsetTitles;
 
 function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
 function two(n) { return (n < 10 ? '0' : '') + n; }
@@ -67,10 +67,10 @@ function picPump() {
 }
 
 // ---------------------------------------------------------------- talking to the console
-var appVersion = '1.03', KEY = '', offline = false, authFail = '', state = {rev: 0, events: [], transfers: [], phones: 0, launching: '', games: 0, notes: 0};
+var appVersion = '1.04', KEY = '', typedKey = false, offline = false, authFail = '', state = {rev: 0, events: [], transfers: [], phones: 0, launching: '', games: 0, notes: 0};
 function loadKey() {
   var m = /^#?(\d{6})$/.exec(location.hash || '');
-  if (m) { KEY = m[1]; try { localStorage.setItem('hs.k', KEY); } catch (e) {} history.replaceState(null, '', location.pathname); }
+  if (m) { KEY = m[1]; typedKey = true; try { localStorage.setItem('hs.k', KEY); } catch (e) {} history.replaceState(null, '', location.pathname); }
   else { try { KEY = localStorage.getItem('hs.k') || ''; } catch (e) {} }
 }
 function urlFor(path, params) {
@@ -86,7 +86,8 @@ function api(path, params, body) {
   return fetch(urlFor(path, params), o).then(function (r) {
     return r.json().catch(function () { return {ok: false, err: 'bad answer (' + r.status + ')'}; }).then(function (j) {
       setOffline(false);
-      if (r.status === 401) { signedOut('That code is wrong.'); throw new Error('wrong code'); }
+      if (r.status === 401) { signedOut(typedKey ? 'That code is wrong.' : 'Handset was restarted, so there is a new code. Type the one on the TV.'); throw new Error('wrong code'); }
+      typedKey = false;   // the code has been accepted: if it stops working later, the PS4 was restarted
       if (!j.ok) throw new Error(j.err || ('error ' + r.status));
       return j;
     });
@@ -186,7 +187,7 @@ function frontPage() {
 // ---------------------------------------------------------------- 200 games
 var games = null, gamesErr = '', gFilter = '', gSel = '', gLaunch = null;
 function loadGames() {
-  api('/api/games').then(function (j) { games = j.games.slice().sort(function (a, b) { return a.name.toLowerCase().localeCompare(b.name.toLowerCase()); }); gamesErr = ''; if (page === 200) renderGames(); },
+  api('/api/games').then(function (j) { games = j.games.slice().sort(function (a, b) { return T.compare(a.name, b.name); }); gamesErr = ''; if (page === 200) renderGames(); },
                           function (e) { gamesErr = e.message; if (page === 200) renderGames(); });
 }
 function gamesPage() {
@@ -195,7 +196,7 @@ function gamesPage() {
 function renderGames() {
   var hd = $('gHead'), list = $('gList');
   if (!hd) return;
-  var q = gFilter.toLowerCase(), shown = (games || []).filter(function (g) { return !q || g.name.toLowerCase().indexOf(q) >= 0 || g.id.toLowerCase().indexOf(q) >= 0; });
+  var q = gFilter.trim(), shown = (games || []).filter(function (g) { return T.matches(g, q); });
   hd.innerHTML = head('B', games ? (q ? shown.length + ' of ' + games.length : plural(games.length, 'title')) : '', 'Games', 'Tap one to start it.');
   var h = copyBanner();
   if (gLaunch) {
@@ -207,8 +208,7 @@ function renderGames() {
   if (games && !shown.length) h += '<p class="empty">' + (games.length ? 'Nothing matches that.' : 'No games found. Is anything installed?') + '</p>';
   var last = '', letters = games && games.length > 8;
   shown.forEach(function (g) {
-    var L = (g.name.replace(/^[^A-Za-z0-9]+/, '')[0] || '#').toUpperCase();
-    if (!/[A-Z]/.test(L)) L = '#';
+    var L = T.letter(g.name);
     if (letters && L !== last) { h += '<div class="letter">' + L + '</div>'; last = L; }
     var sel = gSel === g.id;
     h += '<button class="game' + (sel ? ' sel' : '') + '" data-go="pick:' + esc(g.id) + '"><span class="ic"><canvas data-game="' + esc(g.id) + '" data-pitch="3.1"></canvas></span><span><span class="nm" style="display:block">' + esc(g.name) + '</span><span class="id" style="display:block">' + esc(g.id) + '</span></span><span class="chev"></span></button>';
@@ -290,7 +290,7 @@ function sendOne(u) {
     if (off >= u.size && u.size > 0) return Promise.resolve();
     var end = Math.min(u.size, off + CHUNK);
     return xhrChunk(u, off, end).then(function (r) {
-      if (r.status === 200) { off = end; u.sent = off; fails = 0; if (u.size === 0) return; return step(); }
+      if (r.status === 200) { off = end; u.sent = off; fails = 0; if (r.j && r.j.path) u.path = r.j.path; if (u.size === 0) return; return step(); }
       var msg = (r.j && r.j.err) || ('error ' + r.status);
       if (r.status === 409 || r.status >= 500 && r.status !== 507) return resync(msg);
       throw new Error(msg);
@@ -302,7 +302,7 @@ function sendOne(u) {
       off = Math.min(st.have, u.size); if (off > (u.sent || 0) + CHUNK) off = u.sent || 0; u.sent = off; return step();
     }, function () { return resync(msg); });
   }
-  return step().then(function () { u.state = 'done'; u.sent = u.size; u.path = u.dest.replace(/\/$/, '') + '/' + u.name; }, function (e) { u.state = 'fail'; u.err = e.message; });
+  return step().then(function () { u.state = 'done'; u.sent = u.size; if (!u.path) u.path = u.dest.replace(/\/$/, '') + '/' + u.name; }, function (e) { u.state = 'fail'; u.err = e.message; });
 }
 function pump() {
   if (upRunning) return;
@@ -346,12 +346,12 @@ function renderCaps() {
 }
 
 // ---------------------------------------------------------------- 330 browse
-var browsePath = '', browseSel = '', browseDel = '', browseItems = null, browseErr = '';
+var browsePath = '', browseSel = '', browseDel = '', browseItems = null, browseMore = 0, browseErr = '';
 function loadDir(p) {
-  browsePath = p; browseSel = ''; browseDel = ''; browseItems = null; browseErr = '';
+  browsePath = p; browseSel = ''; browseDel = ''; browseItems = null; browseMore = 0; browseErr = '';
   renderBrowse();
   if (!p) { loadRoots(); return; }
-  api('/api/ls', {d: p}).then(function (j) { browseItems = j.items; if (page === 330) renderBrowse(); }, function (e) { browseErr = e.message; if (page === 330) renderBrowse(); });
+  api('/api/ls', {d: p}).then(function (j) { browseItems = j.items; browseMore = j.more || 0; if (page === 330) renderBrowse(); }, function (e) { browseErr = e.message; if (page === 330) renderBrowse(); });
 }
 function browsePage() { return '<div id="bBody"></div>'; }
 function deletable(p) { return p.indexOf('/data/handset/inbox/') === 0 || p.indexOf('/data/pkg/') === 0; }
@@ -372,6 +372,7 @@ function renderBrowse() {
     if (!browseItems && !browseErr) h += '<p class="empty dots">Reading the folder</p>';
     if (browseErr) h += '<p class="empty err">' + esc(browseErr) + '</p>';
     if (browseItems && !browseItems.length) h += '<p class="empty">Empty.</p>';
+    if (browseItems && browseMore) h += '<p class="note" style="margin:6px 0">Showing the first ' + browseItems.length + ' items. ' + browseMore + ' more are not listed.</p>';
     (browseItems || []).forEach(function (it) {
       var full = browsePath.replace(/\/$/, '') + '/' + it.n, sel = browseSel === full;
       if (it.d) { h += '<button class="ent dir" data-go="dir:' + esc(full) + '"><span class="nm">' + esc(it.n) + '</span></button>'; return; }
@@ -444,7 +445,7 @@ function renderConsole() {
   h += copySection();
   h += '<h2 class="sub" style="color:var(--ink)">Access</h2><div class="btns"><button class="btn ink" data-go="newkey">New code</button><button class="btn alt" data-go="signout">Sign out</button></div>';
   h += '<p class="note" style="margin-top:10px">A new code appears on the TV and locks every other phone out, in case someone else joined.</p>';
-  h += '<p class="colophon">Handset ' + esc(appVersion) + '. Set in League Gothic and Newsreader. Teletext on the TV, newsprint in your hand.</p>';
+  h += '<p class="colophon">Handset ' + esc(appVersion) + '. Set in League Gothic and Newsreader. The same printed guide on the TV and in your hand.</p>';
   el.innerHTML = h;
 }
 
@@ -545,7 +546,7 @@ function render() {
 function act(a) {
   var i = a.indexOf(':'), verb = i < 0 ? a : a.slice(0, i), arg = i < 0 ? '' : a.slice(i + 1);
   switch (verb) {
-    case 'signin': { var v = ($('code').value || '').replace(/\D/g, ''); if (v.length !== 6) { authFail = 'The code is six figures.'; render(); return; } KEY = v; authFail = ''; api('/api/hello', {tz: -new Date().getTimezoneOffset()}).then(function (j) { appVersion = j.version || appVersion; try { localStorage.setItem('hs.k', KEY); } catch (e) {} go(100); poll(); autoCopy(); }, function () { if (KEY) signedOut(offline ? 'Can not reach the PS4. Same Wi-Fi?' : 'That code is wrong.'); }); return; }
+    case 'signin': { var v = ($('code').value || '').replace(/\D/g, ''); if (v.length !== 6) { authFail = 'The code is six figures.'; render(); return; } KEY = v; typedKey = true; authFail = ''; api('/api/hello', {tz: -new Date().getTimezoneOffset()}).then(function (j) { appVersion = j.version || appVersion; try { localStorage.setItem('hs.k', KEY); } catch (e) {} go(100); poll(); autoCopy(); }, function (e) { if (KEY) signedOut(offline ? 'Can not reach the PS4. Same Wi-Fi?' : e && /too many/.test(e.message) ? 'Too many wrong codes. Wait a minute, then try again.' : 'That code is wrong.'); }); return; }
     case 'pick': gSel = gSel === arg ? '' : arg; gLaunch = null; renderGames(); keepInView('.ask'); return;
     case 'unpick': gSel = ''; renderGames(); return;
     case 'launch': {

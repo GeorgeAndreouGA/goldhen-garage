@@ -53,13 +53,13 @@ const site = http.createServer((q, s) => {
   await ctx.exposeFunction('__nodeCall', async (method, args) => {
     log.push(method);
     switch (method) {
-      case 'app.info': return { platform: 'android', version: '1.03' };
+      case 'app.info': return { platform: 'android', version: '1.04' };
       case 'store.get': return store.has(args.name) ? store.get(args.name) : null;
       case 'store.put': case 'store.putBin': store.set(args.name, method === 'store.put' ? args.text : args.b64); return true;
       case 'store.getBin': return store.has(args.name) ? store.get(args.name) : null;
       case 'console.get': return cons;
       case 'console.set': cons = { ip: args.ip, port: args.port }; return true;
-      case 'console.probe': return probe(args.ip, args.port);
+      case 'console.probe': if (args.ip === '10.9.9.9') { await sleep(1500); return null; } return probe(args.ip, args.port);   // 10.9.9.9 is a PS4 that never answers, slowly
       case 'console.find': { const r = await probe('127.0.0.1', PORT); return r ? [{ ip: '127.0.0.1', port: PORT, version: r.version }] : []; }
       case 'nav.shelf': setTimeout(() => page.goto('http://127.0.0.1:8099/shelf.html#stay'), 50); return true;
       case 'nav.console': setTimeout(() => page.goto(`http://127.0.0.1:${cons.port}/`), 50); return true;
@@ -113,6 +113,9 @@ const site = http.createServer((q, s) => {
   await page.fill('#gFind', 'night');
   await sleep(300);
   ok((await page.$$('.game')).length === 1, 'search narrows the list (' + (await page.$$('.game')).length + ')');
+  await page.fill('#gFind', 'cafe');
+  await sleep(300);
+  ok((await page.$$('.game')).length === 1 && (await page.textContent('.game')).includes('Café'), 'typing "cafe" finds "Café Cosmos"');
   await page.fill('#gFind', '');
 
   await stopHost();
@@ -156,6 +159,74 @@ const site = http.createServer((q, s) => {
   await page.waitForSelector('.game.gone');
   await sleep(600);
   await shot('app-8-shelf-gone');
+
+  // 6. the console is changed while a check of the old one is still out: the new one still gets looked at
+  cons = { ip: '10.9.9.9', port: 7410 };
+  await page.goto('about:blank');
+  await page.goto('http://127.0.0.1:8099/shelf.html#stay');
+  await page.waitForSelector('.game');
+  await page.click('[data-go="setup"]');
+  await page.fill('#ip', '127.0.0.1:99999');
+  await page.click('[data-go="typed"]');
+  ok(/port/.test(await page.textContent('#slip')) && page.url().startsWith('http://127.0.0.1:8099/'), 'a port that is not one is refused');
+  await page.fill('#ip', '127.0.0.1');
+  await page.click('[data-go="typed"]');
+  await page.waitForURL(`http://127.0.0.1:${PORT}/**`, { timeout: 6000 }).then(() => ok(true, 'changing the console during a check still checks the new one'), () => ok(false, 'changing the console during a check still checks the new one'));
+
+  // 7. a folder with more than 500 things says so, and the titles are filed by their base letter
+  const inbox = path.join(fake, 'data/handset/inbox');
+  for (let i = 0; i < 520; i++) fs.writeFileSync(path.join(inbox, 'f' + String(i).padStart(3, '0') + '.txt'), '');
+  fs.writeFileSync(path.join(inbox, 'half.bin.part'), '');
+  await page.waitForSelector('[data-go="300"]');
+  await page.click('[data-go="300"]');
+  await page.click('[data-go="330"]');
+  await page.click('[data-go="dir:/data/handset/inbox"]');
+  await page.waitForSelector('text=more are not listed', { timeout: 6000 }).then(() => ok(true, 'a folder with more than 500 things says so'), () => ok(false, 'a folder with more than 500 things says so'));
+  ok((await page.$$eval('#bBody .ent .nm', (e) => e.map((x) => x.textContent))).every((n) => !/\.part$/.test(n)), 'half-sent files are not listed');
+  const T = await page.evaluate(() => {
+    const t = window.HandsetTitles;
+    return { letters: ['Ünravel', 'Écran', "'Ember'", '10 Pins', 'ハンドセット', 'Zelda'].map((n) => t.letter(n)).join(''),
+             order: ['Game 10', 'Game 2', 'Ünravel', 'Tetris', 'Vampyr', 'Écran', 'Eagle'].sort((a, b) => t.compare(a, b)).join(','),
+             pokemon: t.matches({ name: 'Pokémon', id: 'CUSA00001' }, 'pokemon') && t.matches({ name: 'x', id: 'CUSA00001' }, 'cusa0000') && !t.matches({ name: 'Pokémon', id: 'CUSA00001' }, 'zelda') };
+  });
+  ok(T.letters === 'UEE##Z', 'titles are filed under their base letter (' + T.letters + ')');
+  ok(T.order === 'Eagle,Écran,Game 2,Game 10,Tetris,Ünravel,Vampyr', 'titles sort with accents and numbers in order (' + T.order + ')');
+  ok(T.pokemon, 'a title is found without its accents, and by its number');
+
+  // 7b. the console side, called directly
+  const base = `http://127.0.0.1:${PORT}`;
+  const call = (pth, init) => fetch(`${base}${pth}${pth.includes('?') ? '&' : '?'}k=${key}`, init);
+  const headBytes = await new Promise((res) => { const q = http.request({ host: '127.0.0.1', port: PORT, method: 'HEAD', path: `/api/get?k=${key}&p=/data/handset/inbox/save-backup.zip` }, (r) => { let n = 0; r.on('data', (d) => (n += d.length)); r.on('end', () => res(n)); }); q.end(); });
+  ok(headBytes === 0, 'a HEAD request gets no body (' + headBytes + ' bytes)');
+  const ghost = await call('/api/put?d=/data/handset/inbox&n=ghost.bin&o=5&t=10', { method: 'POST', body: 'abcde' });
+  ok(ghost.status === 409 && !fs.existsSync(path.join(inbox, 'ghost.bin.part')), 'a later piece for a file that is not there leaves nothing behind');
+  const longName = 'a'.repeat(230) + '.pkg';
+  const put = await (await call('/api/put?d=/data/handset/inbox&n=' + longName + '&o=0&t=5', { method: 'POST', body: 'hello' })).json();
+  ok(put.done && put.path.endsWith('.pkg') && put.path.split('/').pop().length <= 200, 'a long file name keeps its .pkg ending and the answer says where it went');
+  const note = '日本語'.repeat(700);
+  await call('/api/note', { method: 'POST', body: JSON.stringify({ text: note }) });
+  const raw = Buffer.from(await (await call('/api/notes')).arrayBuffer());
+  let utf8ok = true; try { new TextDecoder('utf-8', { fatal: true }).decode(raw); } catch (e) { utf8ok = false; }
+  ok(utf8ok, 'a long note in Japanese is cut between characters');
+  const rev1 = (await (await call('/api/state')).json()).rev;
+  await call('/api/library'); await call('/api/library'); await call('/api/games?rescan=1');
+  const rev2 = (await (await call('/api/state')).json()).rev;
+  ok(rev1 === rev2, 'asking for the game list again is not a change (' + rev1 + ' then ' + rev2 + ')');
+
+  // 8. what the sign-in page says: a remembered code that stopped working is not a "wrong" code, and a lockout says so
+  await page.close();   // its polling is signed in from the same address, and every good request clears the count of wrong ones
+  const ctx2 = await browser.newContext({ ...devices['iPhone 13'] });
+  const p2 = await ctx2.newPage();
+  await p2.addInitScript(() => { try { localStorage.setItem('hs.k', '000000'); } catch (e) {} });
+  await p2.goto(`http://127.0.0.1:${PORT}/`);
+  await p2.waitForSelector('#code');
+  ok(/restarted/i.test(await p2.textContent('.note.err')), 'a code remembered from last time that no longer works says Handset was restarted');
+  await p2.fill('#code', '111111');
+  await p2.waitForFunction(() => /wrong/.test((document.querySelector('.note.err') || {}).textContent || ''), null, { timeout: 5000 });
+  ok(/That code is wrong/.test(await p2.textContent('.note.err')), 'a code just typed that is wrong says so');
+  for (let i = 0; i < 8; i++) { await p2.fill('#code', String(222222 + i)); await sleep(250); }
+  await p2.waitForFunction(() => /Too many/.test((document.querySelector('.note.err') || {}).textContent || ''), null, { timeout: 5000 }).then(() => ok(true, 'after eight wrong codes the page says to wait'), async () => ok(false, 'after eight wrong codes the page says to wait (the page says: ' + await p2.textContent('.note.err').catch(() => 'nothing') + ')'));
+  await ctx2.close();
 
   ok(errors.length === 0, 'no script errors' + (errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''));
   await browser.close(); site.close(); await stopHost();

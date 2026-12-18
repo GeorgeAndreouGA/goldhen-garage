@@ -49,7 +49,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKScriptMess
 
     private func loadConsole() {
         guard !consoleIP.isEmpty, let url = URL(string: "http://\(consoleIP):\(consolePort)/") else { return }
-        web.load(URLRequest(url: url))
+        // without a limit a PS4 that went off a second ago leaves a blank page for a minute; failing sends the app back to the shelf
+        web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10))
     }
 
     // MARK: - which pages may open here

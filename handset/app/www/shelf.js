@@ -6,7 +6,7 @@
 var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var $ = function (id) { return document.getElementById(id); };
-var pg = $('pg'), slip = $('slip'), NAT = window.HandsetNative;
+var pg = $('pg'), slip = $('slip'), NAT = window.HandsetNative, T = window.HandsetTitles;
 function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
 function two(n) { return (n < 10 ? '0' : '') + n; }
 function size(n) { var u = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return i === 0 ? n + ' B' : (n >= 100 ? n.toFixed(0) : n.toFixed(1)) + ' ' + u[i]; }
@@ -71,9 +71,8 @@ function drawTop() { var el = $('top'); if (el) el.innerHTML = stamp(); }
 
 // ---------------------------------------------------------------- the shelf
 function shown() {
-  var q = filter.toLowerCase();
-  return ((lib && lib.games) || []).filter(function (g) { return !q || g.name.toLowerCase().indexOf(q) >= 0 || g.id.toLowerCase().indexOf(q) >= 0; })
-    .sort(function (a, b) { return a.name.toLowerCase().localeCompare(b.name.toLowerCase()); });
+  return ((lib && lib.games) || []).filter(function (g) { return T.matches(g, filter); })
+    .sort(function (a, b) { return T.compare(a.name, b.name); });
 }
 function addons(g) { return (g.dlc || []).length; }
 function rowLine(g) {
@@ -112,12 +111,11 @@ function drawList() {
     h += '<p class="empty">No copy yet. Open Handset while the PS4 is on and it copies your games here by itself.</p>';
     if (cons) h += '<div class="btns"><button class="btn ink" data-go="open">Open Handset</button></div>';
   } else {
-    h += head('B', filter ? list.length + ' of ' + games.length : plural(live, 'title'), 'Games', 'Copied from the PS4 on ' + when(lib.copied) + '.');
+    h += head('B', filter ? list.length + ' of ' + games.length : plural(live, 'title') + (games.length > live ? ', ' + (games.length - live) + ' gone' : ''), 'Games', 'Copied from the PS4 on ' + when(lib.copied) + '.');
     if (!list.length) h += '<p class="empty">Nothing matches that.</p>';
     var last = '', letters = games.length > 8;
     list.forEach(function (g) {
-      var L = (g.name.replace(/^[^A-Za-z0-9]+/, '')[0] || '#').toUpperCase();
-      if (!/[A-Z]/.test(L)) L = '#';
+      var L = T.letter(g.name);
       if (letters && L !== last) { h += '<div class="letter">' + L + '</div>'; last = L; }
       h += '<button class="game' + (selId === g.id ? ' sel' : '') + (g.gone ? ' gone' : '') + '" data-go="pick:' + esc(g.id) + '"><span class="ic"><canvas data-game="' + esc(g.id) + '"></canvas></span><span><span class="nm" style="display:block">' + esc(g.name) + '</span><span class="id' + (g.gone ? ' warn' : '') + '" style="display:block">' + esc(g.gone ? 'No longer on the PS4' : rowLine(g)) + '</span></span><span class="chev"></span></button>';
       if (selId === g.id) h += detail(g);
@@ -150,26 +148,36 @@ function setupHtml() {
 }
 function useConsole(ip, port) {
   nat('console.set', {ip: ip, port: port}).then(function () {
-    cons = {ip: ip, port: port}; setup = false; up = null; probed = false; stay = false; bootT = Date.now();
+    cons = {ip: ip, port: port}; setup = false; up = null; probed = false; stay = false; bootT = Date.now(); probeGen++;
     drawTop(); drawList(); probe();
   }, function (e) { flash(e.message, true); });
 }
 
 // ---------------------------------------------------------------- is the PS4 there?
-var probeTimer = null;
+var probeTimer = null, probeGen = 0;
 function probe() {
   clearTimeout(probeTimer);
   if (!cons || probing) return;
   probing = true;
-  nat('console.probe', cons).then(function (r) { return r && r.app === 'Handset' ? r : null; }, function () { return null; }).then(function (r) {
-    probing = false; probed = true;
+  var gen = probeGen, asked = cons;
+  nat('console.probe', asked).then(function (r) { return r && r.app === 'Handset' ? r : null; }, function () { return null; }).then(function (r) {
+    probing = false;
+    if (gen !== probeGen) { probe(); return; }   // the console was changed while this was out: ask again, for the new one
+    probed = true;
     var was = !!up;
     up = r;
-    if (r && !stay && !setup && Date.now() - bootT < 3500) { nat('nav.console').then(null, function () {}); return; }   // right at launch: straight into Handset
+    if (r && !stay && !setup && Date.now() - bootT < 3500) {   // right at launch: straight into Handset
+      nat('nav.console').then(null, function (e) { flash(e.message, true); drawTop(); next(); });
+      return;
+    }
     drawTop();
     if (!!up !== was && !setup) drawList();   // the card's "Open Handset" button comes and goes with it
-    probeTimer = setTimeout(function () { if (!document.hidden) probe(); else probeTimer = setTimeout(probe, 4000); }, up ? 10000 : 5000);
+    next();
   });
+  function next() {
+    // nothing is asked while the app is in the background; coming back to the front asks again (see visibilitychange)
+    probeTimer = setTimeout(function () { if (!document.hidden) probe(); }, up ? 10000 : 5000);
+  }
 }
 
 // ---------------------------------------------------------------- actions
@@ -180,7 +188,7 @@ function act(a) {
     case 'open': nat('nav.console').then(null, function (e) { flash(e.message, true); }); return;
     case 'again': up = null; probed = false; drawTop(); probe(); return;
     case 'setup': setup = true; finds = null; drawList(); window.scrollTo(0, 0); return;
-    case 'back': setup = false; drawList(); return;
+    case 'back': setup = false; drawList(); probe(); return;
     case 'find':
       if (scanning) return;
       scanning = true; finds = null; drawList();
@@ -190,6 +198,7 @@ function act(a) {
     case 'typed': {
       var v = ($('ip').value || '').trim(), m = /^(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?$/.exec(v);
       if (!m || m[1].split('.').some(function (x) { return +x > 255; })) { flash('That is not an address. It looks like 192.168.1.24', true); return; }
+      if (m[2] && (+m[2] < 1 || +m[2] > 65535)) { flash('That port can not be right. Handset uses 7410, or the next number up if that one was busy.', true); return; }
       useConsole(m[1], m[2] ? +m[2] : 7410); return;
     }
   }
@@ -201,7 +210,7 @@ document.addEventListener('click', function (e) {
 document.addEventListener('input', function (e) {
   if (e.target.id === 'gFind') { filter = e.target.value; drawList(); }
 });
-document.addEventListener('visibilitychange', function () { if (!document.hidden && cons && !setup) { clearTimeout(probeTimer); probe(); } });
+document.addEventListener('visibilitychange', function () { if (!document.hidden && cons) { clearTimeout(probeTimer); probe(); } });
 
 // ---------------------------------------------------------------- go
 (function () { var d = new Date(); $('date').textContent = DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()]; })();

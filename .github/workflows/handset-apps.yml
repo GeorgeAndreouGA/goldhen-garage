@@ -4,7 +4,7 @@ name: Handset apps
 #   android: builds the APK from a clean machine (the one in the release is built the same way).
 #   ios:     builds the app for the simulator and takes a screenshot of the shelf, then builds the unsigned IPA.
 # Runs on every push that touches the apps. To put the IPA on a release, run it by hand from the Actions tab and
-# give the release's tag (for example handset-v1.03); the IPA is attached to that release.
+# give the release's tag (for example handset-v1.04); the IPA is attached to that release.
 on:
   push:
     paths:
