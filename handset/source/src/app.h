@@ -101,7 +101,8 @@ void touch_rev();
 void games_scan(bool force = false);
 bool game_find(const std::string& id, Game& out);
 // Every launchable title with its versions, patch and add-ons. Reads a few folders per title, so call it on request only.
-std::vector<LibEntry> library_scan();
+// The answer is kept for 8 seconds so several pages asking together share one pass; `fresh` skips that.
+std::vector<LibEntry> library_scan(bool fresh = false);
 // Loads the icons (shrunk, for the TV to print as halftone) in the background.
 void games_load_icons_async();
 bool app_launch(const std::string& id, const std::string& who, std::string& err);

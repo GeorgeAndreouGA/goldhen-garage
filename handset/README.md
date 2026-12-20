@@ -1,6 +1,6 @@
 # Handset
 
-A homebrew app for a jailbroken PS4 (GoldHEN) that turns your **phone into a remote**. Open Handset on the console, scan the QR code on the TV, and your phone gets a page where you can start an installed game, send files to the PS4 (or pull screenshots and clips off it), install a PKG you just sent, and pass notes to the TV. An **Android and iPhone app** (new in 1.03, fixed up in 1.04) does the same and also keeps a copy of your game library on the phone, with versions and DLC, so you can see your games with the PS4 off.
+A homebrew app for a jailbroken PS4 (GoldHEN) that turns your **phone into a remote**. Open Handset on the console, scan the QR code on the TV, and your phone gets a page where you can start an installed game, send files to the PS4 (or pull screenshots and clips off it), install a PKG you just sent, and pass notes to the TV. An **Android and iPhone app** (new in 1.03, fixed up in 1.04 and 1.05) does the same and also keeps a copy of your game library on the phone, with versions and DLC, so you can see your games with the PS4 off.
 
 Both screens are drawn as one **printed programme guide**, the kind that used to come with the TV listings: newsprint with a bit of grain, double rules, League Gothic headlines, Newsreader text, one ink per section the way listings magazines colour their channels (games red, files blue, notes green), a yellow highlighter for what you have chosen, dotted leaders and hatched progress bars. Game icons and screenshots are printed as halftone dots. The phone page is sized for a thumb (tabs along the bottom, a contents list on the front page, a drop cap, tick-boxes, a ruled notepad); the TV page is the same paper at sofa distance (big type, a tab bar for L1 and R1, and keycaps that show which button does what).
 
@@ -27,8 +27,8 @@ Handset 1.03 brought an **app for your phone**. It is the same phone page you al
 
 | Phone | File | How |
 | --- | --- | --- |
-| Android 8 or newer | `Handset-1.04.apk` | Download it from the [release](https://github.com/GeorgeAndreouGA/goldhen-garage/releases/tag/handset-v1.04), open it, and allow your browser or Files app to install unknown apps when Android asks. A newer APK installs over an older one. |
-| iPhone / iPad, iOS 15 or newer | `Handset-1.04.ipa` | The IPA is **not signed**: Apple only runs signed apps, and this one is not on the App Store or TestFlight. Install it with a sideloading tool that signs it with your own Apple ID: [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io). With a free Apple ID the app stops opening after 7 days until it is signed again (AltStore and SideStore do that for you while they can reach your computer or a VPN); a paid developer account makes it last a year. |
+| Android 8 or newer | `Handset-1.05.apk` | Download it from the [release](https://github.com/GeorgeAndreouGA/goldhen-garage/releases/tag/handset-v1.05), open it, and allow your browser or Files app to install unknown apps when Android asks. A newer APK installs over an older one. |
+| iPhone / iPad, iOS 15 or newer | `Handset-1.05.ipa` | The IPA is **not signed**: Apple only runs signed apps, and this one is not on the App Store or TestFlight. Install it with a sideloading tool that signs it with your own Apple ID: [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io). With a free Apple ID the app stops opening after 7 days until it is signed again (AltStore and SideStore do that for you while they can reach your computer or a VPN); a paid developer account makes it last a year. |
 
 iPhone: the first time the app looks for the PS4 it asks to **find devices on your local network**. Say yes, or it can not see the console. Android: the APK is signed with a key whose password is in this repository ([`app/android/app/build.gradle`](app/android/app/build.gradle)). That key only makes updates install over each other; it protects nothing, so only install an APK you downloaded from this repository's releases.
 
@@ -44,6 +44,19 @@ iPhone: the first time the app looks for the PS4 it asks to **find devices on yo
 The phone pages were driven in a desktop browser against the desktop test build of Handset, with a stand-in for the app: first-run setup, the Wi-Fi search, the jump into the live page, the first copy, the shelf with the PS4 on and off (the pictures are printed from the copy), and a game removed and a DLC added on the console and then refreshed (`app/tests/e2e.js`). The Android app builds from a clean machine in CI, and its address check, Wi-Fi scan and file store have unit tests. The iPhone app builds on a GitHub Mac runner and starts in the iOS simulator, where CI takes a screenshot.
 
 **Not tested: on a real phone or in an emulator.** The bridge between the page and the phone (saving the copy, the Wi-Fi search, picking files to send, saving a picture), the Android and iOS web views, and sideloading itself have never run on a device. If something fails, please say which phone and what you saw.
+
+## What changed in 1.05
+
+A crash fix. The first run of Handset on a real console (1.04) closed the app when a phone browsed **Pictures and clips** and when the **Android app** signed in. The log showed only the restarts, so the exact instruction that failed is **not known**, and nothing could be made to fail on a desktop. This release removes everything that is known to behave differently on the console and adds notes so the next log says what happened.
+
+- **The web server no longer makes a thread for every request.** The phone page asks every 1.5 seconds and a picture list asks sixty times, so the console was creating and throwing away hundreds of threads a minute, with nothing limiting how many ran at once. Twelve workers are made at start and reused; a connection that sends nothing for 8 seconds, or goes quiet in the middle of a transfer for 60, is cut.
+- **Socket settings were silently refused.** The toolchain's headers use Linux numbers for `SO_REUSEADDR`, `SO_RCVTIMEO` and `SO_SNDTIMEO`; the console's kernel is FreeBSD, where those numbers mean something else. So the port could not be reused after a restart (your log shows Handset moving from port 7410 to 7411 after a restart), and a phone that went quiet kept a connection for ever. Handset now uses FreeBSD's own numbers and writes the answer to the log. Sends also ask the kernel not to raise `SIGPIPE`, which ends a PS4 app, when a phone drops a download half way (Chrome does that when it plays or resumes a clip).
+- **Pictures are decoded one at a time**, a picture bigger than about 9 million pixels or 16 MB is skipped instead of decoded, and the decoder no longer uses the SSE code that needs a 16-byte aligned stack. Game icons are not decoded a second time: the phone gets the one the TV already made. The first sign-in of the Android app asks for every game's icon, which used to start several decoders together.
+- **Folders are walked with a limit.** A console with thousands of captures could keep one request walking for a long time; it now stops after 30,000 entries. The game library (versions, DLC) is scanned once every 8 seconds however many pages ask.
+- **A failed request cannot end the app.** An out-of-memory or other C++ error in a request now answers "the console hit an error" and is logged, and one bad screen frame is skipped instead of stopping Handset.
+- **Crash notes.** `/data/handset/handset.log` now has a line for every request except the once-a-second poll (`web 3 (192.168.1.40): GET /api/pic?p=...`, the code is not written), and a line when one takes more than four seconds or fails. If Handset dies from a signal or an uncaught error, the log gets lines starting `!!!!` with the signal and what each worker was doing at that moment. If it still closes, send that file.
+
+Checked on a desktop: a stress test of 12 phone-like clients (picture lists and icons in parallel, downloads dropped half way, spare and half-sent connections, odd requests) under a memory checker and a thread checker, with nothing found, and the phone-page test (`app/tests/e2e.js`) gained six checks for the same things (a burst of picture requests, an oversized picture, idle connections, dropped downloads, the log). **Not checked: on a console.** If 1.05 still closes, the `!!!!` lines are the thing to send.
 
 ## What changed in 1.04
 
@@ -139,7 +152,7 @@ Someone who has the code can read and write these places, and only these: the Ha
 | --- | --- |
 | `/data/handset/inbox/` | Where uploads land by default. Not cleaned automatically |
 | `/data/handset/notes.json` | Notes (both directions) |
-| `/data/handset/handset.log` | Log. Attach it to a bug report. Lines starting `layout:` show what the PS4 keeps in the patch and DLC folders |
+| `/data/handset/handset.log` | Log. Attach it to a bug report. Lines starting `layout:` show what the PS4 keeps in the patch and DLC folders; lines starting `web` list what the phone asked for; lines starting `!!!!` are written if Handset dies |
 
 When the console stops answering, a black strip across the top of the phone page says **No signal** until it is back.
 

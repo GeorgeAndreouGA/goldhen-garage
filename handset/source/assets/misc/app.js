@@ -67,7 +67,7 @@ function picPump() {
 }
 
 // ---------------------------------------------------------------- talking to the console
-var appVersion = '1.04', KEY = '', typedKey = false, offline = false, authFail = '', state = {rev: 0, events: [], transfers: [], phones: 0, launching: '', games: 0, notes: 0};
+var appVersion = '1.05', KEY = '', typedKey = false, offline = false, authFail = '', state = {rev: 0, events: [], transfers: [], phones: 0, launching: '', games: 0, notes: 0};
 function loadKey() {
   var m = /^#?(\d{6})$/.exec(location.hash || '');
   if (m) { KEY = m[1]; typedKey = true; try { localStorage.setItem('hs.k', KEY); } catch (e) {} history.replaceState(null, '', location.pathname); }
@@ -472,7 +472,7 @@ function copyLibrary() {
   copy.busy = true; copy.err = ''; copy.n = 0; copy.of = 0; copyUi();
   var lib = null;
   return readCopy().then(function (prev) {
-    return api('/api/library').then(function (j) {
+    return api('/api/library', {fresh: 1}).then(function (j) {
       lib = j;
       var old = {}, todo = [], now = Date.now();
       ((prev && prev.games) || []).forEach(function (g) { old[g.id] = g; });
@@ -493,7 +493,7 @@ function copyLibrary() {
         return apiBin('/api/pic', {game: x.id}).then(function (buf) { return nat('store.putBin', {name: 'ic-' + x.id, b64: b64(buf)}).then(function () { x.ic = true; }); }, function () {})
           .then(function () { copy.n++; if (copy.n % 4 === 0) copyUi(); return worker(); });
       }
-      return Promise.all([worker(), worker(), worker()]).then(function () { return games; });
+      return Promise.all([worker(), worker()]).then(function () { return games; });
     });
   }).then(function (games) {
     var out = {copied: Date.now(), rev: lib.rev, console: lib.console, games: games};

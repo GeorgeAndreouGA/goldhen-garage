@@ -9,8 +9,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.04"
-    CURRENT_PROJECT_VERSION: "104"
+    MARKETING_VERSION: "1.05"
+    CURRENT_PROJECT_VERSION: "105"
 targets:
   Handset:
     type: application

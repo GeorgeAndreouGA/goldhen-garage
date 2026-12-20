@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <exception>
 
 static void load_assets(const std::string& dir)
 {
@@ -55,6 +56,8 @@ int main()
 
     bool ok = platform_init(err);
     log_init(path_join(platform_data_dir(), "handset.log"));
+    crash_init();
+    crumb_set(0, "screen and start-up");
     if (!assets_ok) logf("The phone page is missing from the package (looked in %s)", assets.c_str());
     if (!paper_ok) logf("%s", pr_err.c_str());
 
@@ -95,8 +98,16 @@ int main()
 #endif
 
     double last_net = now_s();
+    int frame_errors = 0;
     while (!tv_wants_quit()) {
-        tv_frame();
+        try {
+            tv_frame();
+        } catch (const std::exception& e) {   // one bad frame must not end the app
+            if (frame_errors++ < 5) logf("screen: a frame failed with an exception: %s", e.what());
+        } catch (...) {
+            if (frame_errors++ < 5) logf("screen: a frame failed with an unknown exception");
+        }
+        server_reap();
         if (now_s() - last_net > 4.0) {   // the console's address can change (Wi-Fi came up, a cable was plugged in)
             last_net = now_s();
             NetInfo n2;

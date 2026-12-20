@@ -1,15 +1,14 @@
 Use your **phone as a remote** for the PS4: scan the QR code on the TV, then start installed games, send files and PKGs to the console, pull screenshots and clips off it, and pass notes to the TV.
 
-## Fixed in 1.04
+## Fixed in 1.05
 
-A round of bug fixes, found by reading the code and running the console side under a memory checker with a deliberately broken game list:
+A crash fix. 1.04 closed on a real console when a phone browsed Pictures and clips and when the Android app signed in. The log showed only the restarts, so the exact cause is not known and could not be reproduced on a desktop; this release changes everything that is known to behave differently on the console:
 
-- The TV and phone pages no longer redraw whenever the game list is asked for (it counted as a change every time).
-- Sign-in says "Handset was restarted, type the new code" when the remembered code is out of date, and "wait a minute" after too many wrong tries, instead of "That code is wrong" both times.
-- Games starting with an accent are filed under the right letter, "Game 2" sorts before "Game 10", and "pokemon" finds "Pokémon". Same on the shelf.
-- A long file name keeps its `.pkg` ending (so Install still shows); a folder with more than 500 items says so; half-sent uploads are not listed; a long note in non-Latin text is no longer cut in the middle of a character.
-- A `HEAD` request no longer sends the whole file, and the console no longer accepts an empty code in the instant before the real one is made.
-- In the apps: changing the console address while a check is running now checks the new one, a port that is not one is refused, Android no longer opens a blank page after the system drops the app, and iPhone gives up on a PS4 that went off after 10 seconds.
+- The web server uses 12 reusable workers instead of making a thread for every request, and cuts connections that go quiet.
+- Socket settings use the console's own (FreeBSD) numbers. The ones in the toolchain's headers were silently refused: the port could not be reused after a restart (Handset moved from 7410 to 7411) and a silent phone held a connection for ever. A phone dropping a download half way can no longer raise `SIGPIPE`.
+- Pictures are decoded one at a time, very large ones are skipped, game icons are not decoded twice, and folder walks and library scans are limited.
+- A failed request or one bad screen frame no longer ends the app.
+- `/data/handset/handset.log` now says what the phone asked for, and if Handset dies it writes the signal and what each worker was doing (lines starting `!!!!`). If it still closes, attach that file.
 
 ## The phone apps for Android and iPhone (new in 1.03)
 
@@ -21,8 +20,8 @@ A round of bug fixes, found by reading the code and running the console side und
 ## Install
 
 - **PS4:** copy `IV0000-HNDS00001_00-HANDSETPS4000000.pkg` to a USB stick (exFAT or FAT32), or send it to `/data/pkg/` with GoldHEN's FTP server (port 2121). With GoldHEN running, open **Settings > Debug Settings > Game > Package Installer** and install it. Title ID `HNDS00001`.
-- **Android 8 or newer:** open `Handset-1.04.apk` on the phone and allow installing unknown apps when asked.
-- **iPhone / iPad, iOS 15 or newer:** `Handset-1.04.ipa` is **not signed** (Apple only runs signed apps), so install it with AltStore, SideStore or Sideloadly using your own Apple ID. With a free Apple ID it has to be signed again every 7 days. Allow "local network" when it asks, or it can't see the console.
+- **Android 8 or newer:** open `Handset-1.05.apk` on the phone and allow installing unknown apps when asked.
+- **iPhone / iPad, iOS 15 or newer:** `Handset-1.05.ipa` is **not signed** (Apple only runs signed apps), so install it with AltStore, SideStore or Sideloadly using your own Apple ID. With a free Apple ID it has to be signed again every 7 days. Allow "local network" when it asks, or it can't see the console.
 
 ## Limits
 
@@ -30,6 +29,6 @@ A round of bug fixes, found by reading the code and running the console side und
 - Versions and DLC are read from where the PS4 is believed to keep them; that has not been checked on a console. If the shelf says "not reported" or "none" for something you have, attach `/data/handset/handset.log` (lines starting `layout:`) to an issue.
 - Handset can't type into other apps and games, and it only works while it is the app on screen.
 
-_Not yet tested on a console, and the apps have not been run on a real phone or an emulator. The Android app builds and passes its unit tests, the iPhone app builds in CI (and starts in the iOS simulator), and the phone pages were driven end to end in a desktop browser against the console code._
+_1.05 has not been run on a console yet, and the apps have not been run on a real phone or an emulator. The Android app builds and passes its unit tests, the iPhone app builds in CI (and starts in the iOS simulator), and the phone pages were driven end to end in a desktop browser against the console code._
 
 Controls, settings and what's still untested: [handset/README.md](https://github.com/GeorgeAndreouGA/goldhen-garage/blob/main/handset/README.md). Source: [handset/source](https://github.com/GeorgeAndreouGA/goldhen-garage/tree/main/handset/source) (PKG) and [handset/app](https://github.com/GeorgeAndreouGA/goldhen-garage/tree/main/handset/app) (phone apps).

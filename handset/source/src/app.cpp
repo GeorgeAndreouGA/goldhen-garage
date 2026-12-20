@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <algorithm>
 #include <atomic>
+#include <exception>
 #include <map>
 
 #include "../third_party/cJSON.h"
@@ -17,6 +18,7 @@
 #define STBI_NO_STDIO
 #define STBI_NO_HDR
 #define STBI_NO_LINEAR
+#define STBI_NO_SIMD    // pictures are shrunk to thumbnails: the plain decoder is fast enough and needs no 16-byte aligned stack
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
 #include "../third_party/stb_image.h"
@@ -231,7 +233,22 @@ static void dump_layout_once(const char* what, const std::string& dir)
     logf("layout: %s %s: %s", what, dir.c_str(), s.c_str());
 }
 
-std::vector<LibEntry> library_scan()
+static std::vector<LibEntry> library_scan_now();
+
+std::vector<LibEntry> library_scan(bool fresh)
+{
+    // Two phones (or one phone page and the app's copy) asking together share one pass over the console's folders.
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static std::vector<LibEntry> cache;
+    static double when = -100;
+    Lock l(mu);
+    if (!fresh && now_s() - when < 8.0) return cache;
+    cache = library_scan_now();
+    when = now_s();
+    return cache;
+}
+
+static std::vector<LibEntry> library_scan_now()
 {
     games_scan(true);
     std::vector<Game> list;
@@ -564,14 +581,17 @@ static bool is_capture(const std::string& n, bool& video)
     return false;
 }
 
-static void walk_captures(const std::string& real, const std::string& console, int depth, std::vector<Capture>& out)
+// A console that has taken thousands of captures must not make one request walk for ever: stop after a fixed number of entries.
+static void walk_captures(const std::string& real, const std::string& console, int depth, std::vector<Capture>& out, int& budget)
 {
+    if (budget <= 0) return;
     std::vector<LocalEntry> ents;
     if (!local_list(real, ents)) return;
     for (auto& e : ents) {
+        if (--budget <= 0) return;
         std::string rp = path_join(real, e.name), cp = path_join(console, e.name);
         if (e.dir) {
-            if (depth < 4) walk_captures(rp, cp, depth + 1, out);
+            if (depth < 4) walk_captures(rp, cp, depth + 1, out, budget);
             continue;
         }
         bool video = false;
@@ -587,29 +607,26 @@ static void walk_captures(const std::string& real, const std::string& console, i
 std::vector<Capture> captures_list(int max)
 {
     std::vector<Capture> out;
-    walk_captures(platform_path("/user/av_contents/photo"), "/user/av_contents/photo", 0, out);
-    walk_captures(platform_path("/user/av_contents/video"), "/user/av_contents/video", 0, out);
+    int budget = 30000;
+    walk_captures(platform_path("/user/av_contents/photo"), "/user/av_contents/photo", 0, out, budget);
+    walk_captures(platform_path("/user/av_contents/video"), "/user/av_contents/video", 0, out, budget);
     std::sort(out.begin(), out.end(), [](const Capture& a, const Capture& b) { return a.mtime > b.mtime; });
     if ((int)out.size() > max) out.resize((size_t)max);
     return out;
 }
 
-bool thumb_rgb(const std::string& real, int maxw, int maxh, std::string& out)
+// Pictures are decoded one at a time, whatever the number of phones and requests: a full-size screenshot is 8 MB (33 MB at 4K)
+// once decoded, and a list of sixty of them used to start several decoders together on a console with little spare memory.
+static bool thumb_decode(const std::string& real, int maxw, int maxh, std::string& out)
 {
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-    static std::map<std::string, std::string> cache;
     struct stat st;
     if (stat(real.c_str(), &st) != 0) return false;
-    std::string key = strf("%s|%lld|%d|%d", real.c_str(), (long long)st.st_mtime, maxw, maxh);
-    {
-        Lock l(mu);
-        auto it = cache.find(key);
-        if (it != cache.end()) { out = it->second; return true; }
-    }
-    if (st.st_size > 40 * 1024 * 1024) return false;
+    if (st.st_size <= 0 || st.st_size > 16 * 1024 * 1024) return false;
     std::string d;
     if (!read_text_file(real, d) || d.empty()) return false;
     int w = 0, h = 0, n = 0;
+    if (!stbi_info_from_memory((const unsigned char*)d.data(), (int)d.size(), &w, &h, &n)) return false;
+    if (w <= 0 || h <= 0 || (int64_t)w * h > 9000000) return false;   // 4K is 8.3 million pixels
     unsigned char* px = stbi_load_from_memory((const unsigned char*)d.data(), (int)d.size(), &w, &h, &n, 4);
     if (!px) return false;
     d.clear(); d.shrink_to_fit();
@@ -636,6 +653,34 @@ bool thumb_rgb(const std::string& real, int maxw, int maxh, std::string& out)
     out[0] = (char)(dw & 255); out[1] = (char)(dw >> 8); out[2] = (char)(dh & 255); out[3] = (char)(dh >> 8);
     for (size_t i = 0; i < (size_t)dw * dh; i++)
         for (int c = 0; c < 3; c++) out[4 + i * 3 + c] = (char)(cnt[i] ? acc[i * 3 + c] / cnt[i] : 255);
+    return true;
+}
+
+bool thumb_rgb(const std::string& real, int maxw, int maxh, std::string& out)
+{
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;        // the cache
+    static pthread_mutex_t decode_mu = PTHREAD_MUTEX_INITIALIZER; // one decoder at a time
+    static std::map<std::string, std::string> cache;
+    struct stat st;
+    if (stat(real.c_str(), &st) != 0) return false;
+    std::string key = strf("%s|%lld|%d|%d", real.c_str(), (long long)st.st_mtime, maxw, maxh);
+    {
+        Lock l(mu);
+        auto it = cache.find(key);
+        if (it != cache.end()) { out = it->second; return true; }
+    }
+    Lock dec(decode_mu);
+    {
+        Lock l(mu);   // another request may have made it while this one waited
+        auto it = cache.find(key);
+        if (it != cache.end()) { out = it->second; return true; }
+    }
+    try {
+        if (!thumb_decode(real, maxw, maxh, out)) return false;
+    } catch (const std::exception& e) {   // out of memory: no picture for this one, and the app carries on
+        logf("picture %s: %s", real.c_str(), e.what());
+        return false;
+    }
     Lock l(mu);
     if (cache.size() > 80) cache.clear();
     cache[key] = out;
@@ -647,7 +692,16 @@ bool game_icon_rgb(const std::string& id, std::string& out)
     std::string dir;
     {
         Lock l(g.m);
-        for (auto& x : g.games) if (x.id == id) { dir = x.dir; break; }
+        for (auto& x : g.games) {
+            if (x.id != id) continue;
+            if (x.icon_ready) {   // the screen already made it: no second decode
+                if (!x.icon) return false;
+                out = *x.icon;
+                return true;
+            }
+            dir = x.dir;
+            break;
+        }
     }
     if (dir.empty()) return false;
     return thumb_rgb(path_join(dir, "icon0.png"), 128, 128, out);
