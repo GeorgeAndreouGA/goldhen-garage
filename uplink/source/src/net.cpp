@@ -1,4 +1,5 @@
 #include "net.h"
+#include "dns.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,6 +8,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <netinet/in.h>
@@ -21,6 +23,13 @@
 #include <mbedtls/error.h>
 
 namespace {
+
+// The OpenOrbis headers carry the Linux numbers for the socket options, the kernel is FreeBSD (0xffff = SOL_SOCKET).
+#ifdef __PS4__
+const int kSolSocket = 0xffff, kSoError = 0x1007, kSoNoSigPipe = 0x800;
+#else
+const int kSolSocket = SOL_SOCKET, kSoError = SO_ERROR, kSoNoSigPipe = 0;
+#endif
 
 // mbedTLS's socket module is not built on the console, so the I/O error codes are our own.
 const int kBioSendFailed = -0x0046, kBioRecvFailed = -0x004C, kBioConnReset = -0x0050;
@@ -67,7 +76,7 @@ struct Conn {
     mbedtls_ssl_context ssl;
     uint64_t last_used_ms = 0;
     int timeout_ms = 30000;
-    bool* cancel_flag = nullptr;
+    const std::function<bool()>* cancel = nullptr;
 
     Conn() { mbedtls_ssl_init(&ssl); }
     ~Conn() { close_all(); }
@@ -88,71 +97,96 @@ uint64_t now_ms()
     return (uint64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 
+// Waits until the socket is ready. 1 = ready, 0 = timed out, -1 = cancelled. Polls in slices so a cancel is noticed.
+// (No errno and no SO_RCVTIMEO anywhere on this path: the console ignores the timeouts, and a worker thread's errno is not
+// trustworthy there.)
+int wait_fd(Conn* c, short ev)
+{
+    int left = c->timeout_ms;
+    for (;;) {
+        if (c->cancel && (*c->cancel)()) return -1;
+        int slice = left < 200 ? left : 200;
+        struct pollfd p = {c->fd, ev, 0};
+        int r = poll(&p, 1, slice);
+        if (r > 0) return 1;
+        left -= slice;
+        if (left <= 0) return 0;
+    }
+}
+
 int bio_send(void* ctx, const unsigned char* buf, size_t len)
 {
     Conn* c = (Conn*)ctx;
-    for (;;) {
+    for (int tries = 0; tries < 3; tries++) {
+        int w = wait_fd(c, POLLOUT);
+        if (w == 0) return MBEDTLS_ERR_SSL_TIMEOUT;
+        if (w < 0) return kBioSendFailed;
         ssize_t n = ::send(c->fd, buf, len, 0);
         if (n >= 0) return (int)n;
-        if (errno == EINTR) continue;
-        if (errno == EAGAIN || errno == EWOULDBLOCK) return MBEDTLS_ERR_SSL_TIMEOUT;
-        return kBioSendFailed;
     }
+    return kBioSendFailed;
 }
 
 int bio_recv(void* ctx, unsigned char* buf, size_t len)
 {
     Conn* c = (Conn*)ctx;
-    for (;;) {
+    for (int tries = 0; tries < 3; tries++) {
+        int w = wait_fd(c, POLLIN);
+        if (w == 0) return MBEDTLS_ERR_SSL_TIMEOUT;
+        if (w < 0) return kBioRecvFailed;
         ssize_t n = ::recv(c->fd, buf, len, 0);
         if (n > 0) return (int)n;
         if (n == 0) return 0;   // EOF -> mbedTLS reports it
-        if (errno == EINTR) continue;
-        if (errno == EAGAIN || errno == EWOULDBLOCK) return MBEDTLS_ERR_SSL_TIMEOUT;
-        return kBioRecvFailed;
     }
+    return kBioRecvFailed;
 }
 
-bool tcp_open(const std::string& host, int port, int timeout_ms, int& fd_out, std::string& err)
+// Name lookup (our own resolver, see dns.h), then a non-blocking connect that is waited for with poll().
+bool tcp_open(const std::string& host, int port, int timeout_ms, int& fd_out, std::string& err, const std::function<bool()>* cancel)
 {
-    struct addrinfo hints;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;       // the console's network is IPv4; skipping AAAA saves seconds on some routers
-    hints.ai_socktype = SOCK_STREAM;
-    struct addrinfo* res = nullptr;
-    int rc = getaddrinfo(host.c_str(), strf("%d", port).c_str(), &hints, &res);
-    if (rc != 0 || !res) {
-        err = strf("DNS lookup of %s failed (%s)", host.c_str(), rc ? gai_strerror(rc) : "no address");
-        return false;
-    }
+    std::vector<uint32_t> addrs;
+    uint64_t t0 = now_ms();
+    if (!dns_resolve(host, addrs, err, cancel)) return false;
     int fd = -1;
     std::string last = "no address";
-    for (struct addrinfo* a = res; a; a = a->ai_next) {
-        fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
-        if (fd < 0) { last = strf("socket: %s", sys_err(errno)); continue; }
+    for (uint32_t addr : addrs) {
+        fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0) { last = "socket() failed"; continue; }
         int fl = fcntl(fd, F_GETFL, 0);
         fcntl(fd, F_SETFL, fl | O_NONBLOCK);
-        int r = ::connect(fd, a->ai_addr, a->ai_addrlen);
-        if (r != 0 && errno != EINPROGRESS) { last = strf("connect: %s", sys_err(errno)); ::close(fd); fd = -1; continue; }
+        int one = 1;
+        if (kSoNoSigPipe) setsockopt(fd, kSolSocket, kSoNoSigPipe, &one, sizeof(one));
+        struct sockaddr_in sa;
+        memset(&sa, 0, sizeof(sa));
+#ifdef __PS4__
+        sa.sin_len = sizeof(sa);
+#endif
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons((uint16_t)port);
+        sa.sin_addr.s_addr = addr;
+        int r = ::connect(fd, (struct sockaddr*)&sa, sizeof(sa));
         if (r != 0) {
-            struct pollfd p = {fd, POLLOUT, 0};
-            r = poll(&p, 1, timeout_ms);
-            if (r <= 0) { last = "connect timed out"; ::close(fd); fd = -1; continue; }
+            // In progress, or failed at once: either way poll() tells (writable, or an error condition).
+            Conn probe;
+            probe.fd = fd;
+            probe.timeout_ms = timeout_ms;
+            probe.cancel = cancel;
+            int w = wait_fd(&probe, POLLOUT);
+            probe.fd = -1;
+            if (w < 0) { last = "cancelled"; ::close(fd); fd = -1; break; }
+            if (w == 0) { last = strf("connect to %s timed out", dns_addr_text(addr).c_str()); ::close(fd); fd = -1; continue; }
             int soerr = 0;
             socklen_t l = sizeof(soerr);
-            getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &l);
-            if (soerr) { last = strf("connect: %s", sys_err(soerr)); ::close(fd); fd = -1; continue; }
+            getsockopt(fd, kSolSocket, kSoError, &soerr, &l);
+            if (soerr) { last = strf("connect to %s: %s", dns_addr_text(addr).c_str(), sys_err(soerr)); ::close(fd); fd = -1; continue; }
         }
-        fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+        // stays non-blocking: every read and write waits in poll() first
+        logf("net: connected to %s (%s):%d in %llu ms", host.c_str(), dns_addr_text(addr).c_str(), port, (unsigned long long)(now_ms() - t0));
         break;
     }
-    freeaddrinfo(res);
     if (fd < 0) { err = strf("%s:%d - %s", host.c_str(), port, last.c_str()); return false; }
     int one = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-    struct timeval tv = {timeout_ms / 1000, (timeout_ms % 1000) * 1000};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     fd_out = fd;
     return true;
 }
@@ -190,6 +224,7 @@ bool parse_url(const std::string& u, Url& out)
 int conn_write(Conn* c, const uint8_t* d, size_t n, std::string& err)
 {
     size_t done = 0;
+    int bad = 0;
     while (done < n) {
         int r;
         if (c->tls) {
@@ -197,9 +232,11 @@ int conn_write(Conn* c, const uint8_t* d, size_t n, std::string& err)
             if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
             if (r < 0) { err = "send: " + tls_err(r); return -1; }
         } else {
+            int w = wait_fd(c, POLLOUT);
+            if (w < 0) { err = "cancelled"; return -1; }
+            if (w == 0) { err = "timed out sending to the server"; return -1; }
             r = (int)::send(c->fd, d + done, n - done, 0);
-            if (r < 0 && errno == EINTR) continue;
-            if (r < 0) { err = strf("send: %s", sys_err(errno)); return -1; }
+            if (r < 0) { if (++bad > 3) { err = "send failed"; return -1; } continue; }
         }
         done += (size_t)r;
     }
@@ -209,6 +246,7 @@ int conn_write(Conn* c, const uint8_t* d, size_t n, std::string& err)
 // Returns bytes read, 0 on clean EOF, -1 on error (err set).
 int conn_read(Conn* c, uint8_t* d, size_t n, std::string& err)
 {
+    int bad = 0;
     for (;;) {
         int r;
         if (c->tls) {
@@ -217,20 +255,23 @@ int conn_read(Conn* c, uint8_t* d, size_t n, std::string& err)
             // a server that just hangs up (no close_notify) is an ordinary end of stream
             if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || r == MBEDTLS_ERR_SSL_CONN_EOF || r == kBioConnReset) return 0;
             if (r == MBEDTLS_ERR_SSL_TIMEOUT) { err = "timed out waiting for the server"; return -1; }
+            if (r == kBioRecvFailed && c->cancel && (*c->cancel)()) { err = "cancelled"; return -1; }
             if (r < 0) { err = "receive: " + tls_err(r); return -1; }
             return r;
         }
+        int w = wait_fd(c, POLLIN);
+        if (w < 0) { err = "cancelled"; return -1; }
+        if (w == 0) { err = "timed out waiting for the server"; return -1; }
         r = (int)::recv(c->fd, d, n, 0);
-        if (r < 0 && errno == EINTR) continue;
-        if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) { err = "timed out waiting for the server"; return -1; }
-        if (r < 0) { err = strf("receive: %s", sys_err(errno)); return -1; }
+        if (r < 0) { if (++bad > 3) { err = "receive failed"; return -1; } continue; }
         return r;
     }
 }
 
-bool conn_open(Conn* c, const Url& u, int timeout_ms, std::string& err)
+bool conn_open(Conn* c, const Url& u, int timeout_ms, const std::function<bool()>* cancel, std::string& err)
 {
-    if (!tcp_open(u.host, u.port, timeout_ms, c->fd, err)) return false;
+    c->cancel = cancel;
+    if (!tcp_open(u.host, u.port, timeout_ms, c->fd, err, cancel)) return false;
     c->host = u.host;
     c->port = u.port;
     c->tls = u.tls;
@@ -243,9 +284,11 @@ bool conn_open(Conn* c, const Url& u, int timeout_ms, std::string& err)
     c->ssl_ready = true;
     mbedtls_ssl_set_hostname(&c->ssl, u.host.c_str());
     mbedtls_ssl_set_bio(&c->ssl, c, bio_send, bio_recv, nullptr);
+    uint64_t t_tls = now_ms();
     for (;;) {
         rc = mbedtls_ssl_handshake(&c->ssl);
-        if (rc == 0) break;
+        if (rc == 0) { logf("net: TLS to %s ready in %llu ms (%s, %s)", u.host.c_str(), (unsigned long long)(now_ms() - t_tls),
+                            mbedtls_ssl_get_version(&c->ssl), mbedtls_ssl_get_ciphersuite(&c->ssl)); break; }
         if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
         if (rc == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
             uint32_t fl = mbedtls_ssl_get_verify_result(&c->ssl);
@@ -454,6 +497,7 @@ bool net_load_ca(const std::string& pem, std::string& err)
 {
     Guard g(g_pool_lock);
     if (g_tls_ready) return true;
+    signal(SIGPIPE, SIG_IGN);   // a write to a connection the server has closed must be an error, not the end of the app
     mbedtls_ssl_config_init(&g_conf);
     mbedtls_x509_crt_init(&g_ca);
     mbedtls_entropy_init(&g_entropy);
@@ -494,10 +538,19 @@ bool net_random(uint8_t* out, size_t n)
     return rng_cb(nullptr, out, n) == 0;
 }
 
+// "POST g.api.mega.co.nz/cs" - what the log may say about a request (never the query string: it can hold a session id).
+static std::string log_target(const Url& u, const HttpRequest& req)
+{
+    std::string path = u.target.substr(0, u.target.find('?'));
+    if (path.size() > 60) path = path.substr(0, 60) + "...";
+    return req.method + " " + u.host + path;
+}
+
 static bool http_once(HttpRequest& req, HttpResponse& resp, std::string& err)
 {
     Url u;
     if (!parse_url(req.url, u)) { err = "bad URL: " + req.url; return false; }
+    const std::function<bool()>* cancel = req.cancel ? &req.cancel : nullptr;
     for (int attempt = 0; attempt < 2; attempt++) {
         resp = HttpResponse();
         err.clear();
@@ -506,20 +559,25 @@ static bool http_once(HttpRequest& req, HttpResponse& resp, std::string& err)
         if (!c) {
             reused = false;
             c = new Conn();
-            if (!conn_open(c, u, req.timeout_ms > 15000 ? 15000 : req.timeout_ms, err)) { delete c; return false; }
+            if (!conn_open(c, u, req.timeout_ms > 15000 ? 15000 : req.timeout_ms, cancel, err)) {
+                delete c;
+                if (err != "cancelled") logf("net: %s failed: %s", log_target(u, req).c_str(), err.c_str());
+                return false;
+            }
         }
-        // per-request timeouts on a reused socket
-        struct timeval tv = {req.timeout_ms / 1000, (req.timeout_ms % 1000) * 1000};
-        setsockopt(c->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        setsockopt(c->fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        // per-request timeouts (also on a reused socket)
+        c->timeout_ms = req.timeout_ms;
+        c->cancel = cancel;
         bool keep = true;
         RunResult r = run_on(c, u, req, resp, keep, err);
+        c->cancel = nullptr;
         if (r == RUN_OK) {
             if (keep) pool_put(c); else delete c;
             return true;
         }
         delete c;
         if (r == RUN_STALE && reused) continue;   // idle connection had been dropped by the server: retry once on a fresh one
+        if (err != "cancelled") logf("net: %s failed: %s", log_target(u, req).c_str(), err.c_str());
         return false;
     }
     return false;

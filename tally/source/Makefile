@@ -2,11 +2,11 @@
 #   make            PS4 package (IV0000-TALY00001_00-TALLYPS400000000.pkg)
 #   make host       Linux test build (bin/tally-host) with a software screen
 #   make plugin     the opt-in hour counter, assets/tally_tracker.prx (needs the GoldHEN plugin SDK, see plugin/Makefile)
-#   make tests      host tests: the database reader, the ledger and the counter plugin's logic
+#   make tests      host tests: the database reader, the game list, the ledger and the counter plugin's logic
 # Tally has no third-party libraries besides the ones in third_party/ (stb, libjbc).
 
 TITLE       := Tally
-VERSION     := 1.01
+VERSION     := 1.02
 TITLE_ID    := TALY00001
 CONTENT_ID  := IV0000-TALY00001_00-TALLYPS400000000
 
@@ -90,12 +90,17 @@ bin/plugin_test: tests/plugin_test.c plugin/source/main.c
 	@mkdir -p bin
 	cc -O1 -g -Wall -DTALLY_DATA_DIR='"/tmp/tally-plugin-test"' -DTALLY_START_DELAY_S=10 -Itests/plugin_shim -o $@ tests/plugin_test.c -lpthread
 
+bin/library_dump: tests/library_dump.cpp src/library.cpp src/appdb.cpp src/common.cpp src/timeutil.cpp src/platform.cpp src/*.h
+	@mkdir -p bin
+	clang++ $(HOSTFLAGS) -o $@ tests/library_dump.cpp src/common.cpp src/timeutil.cpp src/library.cpp src/appdb.cpp src/platform.cpp -lpthread
+
 bin/capsule_test: tests/capsule_test.cpp src/capsule.cpp $(SRCS) src/*.h
 	@mkdir -p bin
 	clang++ $(HOSTFLAGS) -o $@ tests/capsule_test.cpp src/capsule.cpp src/common.cpp src/timeutil.cpp src/ledger.cpp src/library.cpp src/appdb.cpp src/platform.cpp -lpthread
 
-tests: bin/appdb_dump bin/logic_test bin/plugin_test bin/capsule_test
+tests: bin/appdb_dump bin/library_dump bin/logic_test bin/plugin_test bin/capsule_test
 	python3 tests/appdb_test.py bin/appdb_dump
+	python3 tests/library_test.py bin/library_dump
 	bin/logic_test
 	bin/plugin_test
 	rm -rf /tmp/tally-capsule-test && python3 tools/gen_fake_console.py /tmp/tally-capsule-test > /dev/null && bin/capsule_test /tmp/tally-capsule-test

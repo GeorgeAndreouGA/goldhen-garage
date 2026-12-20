@@ -263,9 +263,11 @@ int Mega::api(const std::string& command_json, cJSON** out, std::string& err, bo
         if (!http_do(rq, rs, err)) {
             // transport trouble: a couple of quick retries before giving up
             if (attempt < 2 && !(cancel && cancel())) { usleep(500000); continue; }
+            if (err != "cancelled") err = "Could not reach MEGA: " + err;
             return kMegaLocalError;
         }
         if (getenv("MEGA_DEBUG")) fprintf(stderr, "MEGA http %d (sent hashcash: %s) %s\n", rs.status, hashcash_header.empty() ? "no" : "yes", body.substr(0, 60).c_str());
+        if (rs.status != 200) logf("MEGA: the API answered HTTP %d", rs.status);
         if (rs.status == 402) {
             if (!solve_pow) { err = "MEGA asked for a sign-in challenge"; return kMegaLocalError; }
             if (!solve_hashcash(rs, hashcash_header, err)) return kMegaLocalError;
@@ -288,6 +290,7 @@ int Mega::api(const std::string& command_json, cJSON** out, std::string& err, bo
             int code = (int)first->valuedouble;
             cJSON_Delete(first);
             last_api_code_ = code;
+            logf("MEGA: the API answered error %d (%s)", code, error_text(code).c_str());
             if (code == -3 || code == -4 || code == -18) {   // EAGAIN / rate limit / temporarily unavailable
                 if (++busy_tries > 6) { err = error_text(code); return code; }
                 usleep(300000u << busy_tries);

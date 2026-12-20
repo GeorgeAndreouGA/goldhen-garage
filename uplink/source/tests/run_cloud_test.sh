@@ -6,8 +6,8 @@ cd "$(dirname "$0")/.."
 CA="${1:?cacert.pem}"; PFX="${2:-deps/host}"
 PORT=18765; W=/tmp/uplink-cloudtest; rm -rf "$W" /tmp/uplink-mock-out; mkdir -p "$W"
 clang -c -O2 -o "$W/cJSON.o" third_party/cJSON.c
-clang++ -O2 -std=c++17 -Wall -Wno-unused-function -Isrc -I"$PFX/include" -o "$W/cloud_test" src/common.cpp src/net.cpp src/hashcash.cpp \
-  src/mega.cpp src/cloud.cpp src/store.cpp tests/cloud_test.cpp "$W/cJSON.o" -L"$PFX/lib" -lmbedtls -lmbedx509 -lmbedcrypto -pthread
+clang++ -O2 -std=c++17 -Wall -Wno-unused-function -Isrc -I"$PFX/include" -o "$W/cloud_test" src/common.cpp src/dns.cpp src/net.cpp src/hashcash.cpp \
+  src/mega.cpp src/cloud.cpp src/store.cpp src/platform.cpp tests/cloud_test.cpp "$W/cJSON.o" -L"$PFX/lib" -lmbedtls -lmbedx509 -lmbedcrypto -pthread
 # what the mock serves for Receive: the same tree for every service
 LIB="$W/lib"
 for pr in gdrive onedrive dropbox; do

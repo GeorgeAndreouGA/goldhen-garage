@@ -20,6 +20,7 @@
 #include "art.h"
 #include "music.h"
 #include "net.h"
+#include "dns.h"
 #include "store.h"
 #include "cloud.h"
 #include "upload.h"
@@ -640,7 +641,11 @@ static bool sign_in_password(Provider* p)
             if (!ui_text_input("MEGA two-factor code (6 digits)", mfa, false, true)) return false;
             continue;
         }
-        message("Sign in", err.empty() ? "Sign-in failed." : err, false, C_RED);
+        std::string shown = err.empty() ? "Sign-in failed." : err;
+        if (shown.compare(0, 22, "Could not reach MEGA: ") == 0) {   // a short heading, the detail (which can be long) underneath
+            shown = "Could not reach MEGA\n" + shown.substr(22) + "\n\nWhat Uplink tried is written to " + platform_data_dir() + "/log.txt";
+        }
+        message("Sign in", shown, false, C_RED);
         return false;
     }
     return false;
@@ -1437,6 +1442,8 @@ int main()
     }
 #endif
     platform_net_info(g_net);
+    logf("net: %s; console address %s mask %s", platform_net_status().c_str(), g_net.ok ? g_net.ip_str.c_str() : "none", g_net.ok ? g_net.mask_str.c_str() : "none");
+    dns_log_servers();
 
     // Background music: on unless the user switched it off (the choice is remembered).
     music_set_enabled(store_get("settings.music", "1") != "0");

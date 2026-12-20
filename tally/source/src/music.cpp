@@ -414,11 +414,11 @@ static void* music_thread(void*)
     _mm_setcsr(_mm_getcsr() | 0x8040);   // flush denormals to zero
 #endif
     sceAudioOutInit();
-    // Which user owns the sound is not important to the console, but it has to be one it knows: try the controller's user
-    // first, then the system user, then everybody the console lists.
+    // The main audio port belongs to the system user (0xFF): that is the one that opens on a real console, and the one Longwave
+    // and Lumen use. The controller's user (which a console refuses with 0x809b0001) and everybody the console lists come after.
     std::vector<int> ids;
-    ids.push_back(platform_initial_user());
     ids.push_back(0xFF);
+    ids.push_back(platform_initial_user());
     std::vector<LocalEntry> ents;
     local_list("/user/home", ents);
     for (auto& e : ents) {

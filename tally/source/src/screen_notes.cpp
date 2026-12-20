@@ -64,6 +64,7 @@ void draw_notes(NotesState& n)
     std::vector<std::string> ln;
     ConsoleFacts& f = A.facts;
     ln.push_back(f.db_ok ? strf("game list    read, %d games", f.games) : "game list    NOT READ: " + f.db_err);
+    if (f.db_ok && !f.source.empty()) ln.push_back("             from " + f.source);
     if (f.db_ok) ln.push_back(strf("app.db       %s%s", human_size(f.db_bytes).c_str(), f.wal ? ", log replayed" : ""));
     ln.push_back(f.console_playtime ? "hours        kept by the console" : "hours        not kept by this console");
     if (f.console_playtime) ln.push_back("             " + f.console_playtime_col);

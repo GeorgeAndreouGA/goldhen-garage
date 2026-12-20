@@ -1,4 +1,5 @@
 #include "net.h"
+#include "dns.h"
 #include "platform.h"
 
 #include <stdio.h>
@@ -129,26 +130,26 @@ int bio_recv(void* ctx, unsigned char* buf, size_t len)
 
 bool tcp_open(const std::string& host, int port, int timeout_ms, int& fd_out, std::string& err, const std::function<bool()>* cancel)
 {
-    struct addrinfo hints;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;       // the console's network is IPv4; skipping AAAA saves seconds on some routers
-    hints.ai_socktype = SOCK_STREAM;
-    struct addrinfo* res = nullptr;
-    int rc = getaddrinfo(host.c_str(), strf("%d", port).c_str(), &hints, &res);
-    if (rc != 0 || !res) {
-        err = strf("DNS lookup of %s failed (%s)", host.c_str(), rc ? gai_strerror(rc) : "no address");
-        return false;
-    }
+    std::vector<uint32_t> addrs;   // IPv4 only: the console's network is IPv4
+    if (!dns_lookup(host, addrs, err, cancel)) return false;
     int fd = -1;
     std::string last = "no address";
-    for (struct addrinfo* a = res; a; a = a->ai_next) {
-        fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+    for (uint32_t addr : addrs) {
+        struct sockaddr_in sa;
+        memset(&sa, 0, sizeof(sa));
+#ifdef __PS4__
+        sa.sin_len = sizeof(sa);
+#endif
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons((uint16_t)port);
+        sa.sin_addr.s_addr = addr;
+        fd = socket(AF_INET, SOCK_STREAM, 0);
         if (fd < 0) { last = "socket() failed"; continue; }
         int fl = fcntl(fd, F_GETFL, 0);
         fcntl(fd, F_SETFL, fl | O_NONBLOCK);
         int one = 1;
         if (kSoNoSigPipe) setsockopt(fd, kSolSocket, kSoNoSigPipe, &one, sizeof(one));
-        int r = ::connect(fd, a->ai_addr, a->ai_addrlen);
+        int r = ::connect(fd, (struct sockaddr*)&sa, sizeof(sa));
         if (r != 0) {
             // In progress, or failed at once: either way poll() tells (writable, or an error condition).
             Conn probe;
@@ -167,7 +168,6 @@ bool tcp_open(const std::string& host, int port, int timeout_ms, int& fd_out, st
         // stays non-blocking: every read and write waits in poll() first
         break;
     }
-    freeaddrinfo(res);
     if (fd < 0) { err = strf("%s:%d - %s", host.c_str(), port, last.c_str()); return false; }
     int one = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));

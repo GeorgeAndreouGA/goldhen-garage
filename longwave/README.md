@@ -4,7 +4,7 @@ An internet radio for a jailbroken PS4 (GoldHEN). It plays live stations from [r
 
 Longwave looks like a 1950s valve table radio: a walnut cabinet with brass trim, a glass dial lit from behind with a red needle, a magic-eye tuning indicator, piano-key presets and two knobs. Everything is painted by code, down to the screws and the dust on the glass.
 
-**Tested on a PS4: not yet.** It builds, links and runs in a desktop test build, where every screen was clicked through and real stations were played (MP3 and AAC over HTTP and HTTPS, with song titles). The decoded sound was compared with ffmpeg's. Nobody has run it on a console yet. The sound output is opened the way Lumen opens it, which is known to work on a PS4, and the network code follows Emberly's. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
+**Tested on a PS4: partly.** Version 1.00 was started on a console (the screen drew at 60 frames a second), but it could not look up any host name, so it never reached the station directory. The C library on the console opens its DNS socket with flags the PlayStation kernel refuses; 1.01 does the lookup itself (see [Host names](#host-names)). 1.01 is not tested on a console yet. It builds, links and runs in a desktop test build, where every screen was clicked through and real stations were played (MP3 and AAC over HTTP and HTTPS, with song titles). The decoded sound was compared with ffmpeg's. The sound output is opened the way Lumen opens it, which is known to work on a PS4. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
 
 ![on air](screenshots/on-air.jpg)
 *(Desktop test build playing a real station, not a console capture.)*
@@ -71,8 +71,21 @@ A dropped connection is retried up to six times, with static on the speaker, bef
 ## Privacy and the network
 
 - Longwave asks radio-browser.info's servers for station lists and search results, and tells the directory when you start a station (it asks apps to, so its vote and click counts mean something). Nothing else about you is sent. The requests are the ones a browser would make.
+- Host names are looked up with the DNS servers the console is set up with. Only if those stay silent does Longwave ask the router, and then the public servers 1.1.1.1 and 8.8.8.8, which then see the names of the radio hosts it connects to.
 - Radio streams are audio only and no password ever goes to them. Many small stations have expired or mismatched certificates, so if a secure connection can't be verified Longwave connects anyway, for the audio and for the directory's public lists. It never does that for anything with a login, and there is none.
 - Your presets and settings are in `/data/longwave/settings.json`.
+
+## Host names
+
+The console's C library cannot look up a host name: its resolver opens a socket with the Linux values of `SOCK_CLOEXEC` and `SOCK_NONBLOCK`, the PlayStation kernel (FreeBSD) refuses the call, and the lookup ends in "System error". That is what stopped Longwave 1.00 from finding `nl1.api.radio-browser.info`. Longwave 1.01 does it in `src/dns.cpp`, in steps that do not depend on each other:
+
+1. a dotted address needs no lookup, and a name looked up in the last ten minutes comes from memory;
+2. its own DNS question (UDP, port 53) to the DNS servers the console is set up with (`sceNetGetDnsInfo` and the network settings);
+3. libSceNet's resolver, the one the system's own apps use;
+4. the C library's `getaddrinfo()`, which works now that `src/socketfix.cpp` strips the Linux flags from every `socket()` call (the program is linked with `--wrap=socket`, as Emberly does);
+5. only if the console's own DNS servers stay silent: the same question to the router, then to the public servers 1.1.1.1 and 8.8.8.8.
+
+Each lookup and each failed step is written to the log (`dns: nl1.api.radio-browser.info = 1.2.3.4 (dns 192.168.1.1, 23 ms)`), so a bug report shows which step broke.
 
 ## Files on the console
 
@@ -109,6 +122,7 @@ LONGWAVE_ROOT=/tmp/lw LONGWAVE_ASSETS=assets LONGWAVE_SCRIPT="!wait-dial W X W12
 Tests, in `tests/`:
 
 - `mock_radio.py` is a small station server: MP3, AAC, HE-AAC, ICY metadata, redirects, playlists, HLS, errors and a flaky station.
+- `mock_dns.py` is a small DNS server, and the driver of the host name test: `clang++ -std=c++17 -Isrc tests/dns_test.cpp src/dns.cpp src/common.cpp src/platform.cpp -lpthread -o bin/dns_test`, then `python3 tests/mock_dns.py bin/dns_test` (one and several addresses, a CNAME in front, wrong and garbage answers, no such name, a lost question, a silent server, the cache). `bin/dns_test --fuzz` throws every truncation and some 300,000 damaged answers at the parser. With `LONGWAVE_DNS=127.0.0.1:5353` the whole app resolves through that server, so `stream_test http://radio.test:8099/mp3` plays the mock station by name.
 - `stream_test.cpp` plays a URL through the stream engine and prints what it reports once a second: `LONGWAVE_WAV=out.wav` also saves the sound, which was compared with ffmpeg's decode (MP3 matches to within rounding, about 52 dB; AAC-LC and HE-AAC closely, the two decoders differing a little in their output stage).
 
 ## How the picture is made
