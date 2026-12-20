@@ -6,7 +6,7 @@
 # Set OO_PS4_TOOLCHAIN first. Loupe has no network code and needs no libraries besides the toolchain's own.
 
 TITLE       := Loupe
-VERSION     := 1.01
+VERSION     := 1.02
 TITLE_ID    := LOUP00001
 CONTENT_ID  := IV0000-LOUP00001_00-LOUPEPS400000000
 

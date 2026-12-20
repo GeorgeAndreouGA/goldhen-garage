@@ -4,7 +4,13 @@
 Games, icons and packages are all made up: real-format PS4 packages (header, entries, digests, a PFS image of random bytes) of a
 few megabytes each, so a whole library can be proofed in seconds. Some are damaged on purpose; see the table in main().
 
-  usage: make_fake_console.py <folder> [--clean]   (--clean: nothing damaged, nothing missing)
+  usage: make_fake_console.py <folder> [--clean] [--db=LAYOUT]   (--clean: nothing damaged, nothing missing)
+
+  --db=peruser  (default) what a real console has: a browse table PER USER (tbl_appbrowse_<10 digits>, two users, the games split
+                between them with some on both) plus tbl_appinfo
+  --db=plain    one table called tbl_appbrowse (what Loupe 1.00 assumed; older notes and tools use it)
+  --db=appinfo  no browse table at all, only tbl_appinfo (titleId, key, val)
+  --db=empty    a database with no list of games in it
 """
 import hashlib, io, os, random, shutil, sqlite3, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -106,6 +112,8 @@ def main():
     if not args: sys.exit(__doc__)
     root = args[0]
     clean = '--clean' in sys.argv
+    layout = next((a.split('=')[1] for a in sys.argv if a.startswith('--db=')), 'peruser')
+    if layout not in ('peruser', 'plain', 'appinfo', 'empty'): sys.exit(__doc__)
     if os.path.exists(root): shutil.rmtree(root)
     for d in ('system_data/priv/mms', 'user/app', 'user/patch', 'user/addcont', 'user/appmeta', 'data/loupe', 'mnt/usb0', 'data/pkg'):
         os.makedirs(f'{root}/{d}', exist_ok=True)
@@ -125,9 +133,29 @@ def main():
             INSTALLED[gid] = (f'01.{rnd.randint(0, 9):02d}', 1, 0, 0)
     now = datetime(2026, 12, 18, 20, 30, tzinfo=timezone.utc)
     db = sqlite3.connect(f'{root}/system_data/priv/mms/app.db')
-    db.execute("""create table tbl_appbrowse (titleId TEXT, contentId TEXT, titleName TEXT, metaDataPath TEXT, lastAccessTime TEXT, contentStatus INTEGER,
+    columns = """(titleId TEXT, contentId TEXT, titleName TEXT, metaDataPath TEXT, lastAccessTime TEXT, contentStatus INTEGER,
         onDisc INTEGER, parentalLevel INTEGER, visible INTEGER, sortPriority INTEGER, pathInfo INTEGER, lastAccessIndex INTEGER, dispLocation INTEGER,
-        canRemove INTEGER, category TEXT, contentType INTEGER, contentSize INTEGER, installDate TEXT, uiCategory TEXT, PRIMARY KEY (titleId))""")
+        canRemove INTEGER, category TEXT, contentType INTEGER, contentSize INTEGER, installDate TEXT, uiCategory TEXT, PRIMARY KEY (titleId))"""
+    # the tables a game goes into: user ids as the console writes them (ten decimal digits)
+    browse = {'peruser': ['tbl_appbrowse_0279637799', 'tbl_appbrowse_0123456789'], 'plain': ['tbl_appbrowse']}.get(layout, [])
+    for tname in browse: db.execute(f'create table {tname} {columns}')
+    db.execute('create table tbl_appinfo (titleId TEXT, key TEXT, val TEXT)')
+    if layout == 'empty': db.execute('create table tbl_misc (a TEXT)')
+
+    def list_game(k, gid, cid, name, cat, last, order, size, installed):
+        """Puts one game into the database the way `layout` keeps it. `k` picks which user's table(s) get it."""
+        if layout == 'empty': return
+        if len(browse) == 1: targets = browse
+        elif browse:
+            # user 1 has the even games, user 2 the odd ones, every third one is on both (the same title once per user)
+            targets = [browse[k % 2]] + ([browse[1 - k % 2]] if k % 3 == 0 else [])
+        else: targets = []
+        for tn in targets:
+            db.execute(f"insert into {tn} values (?,?,?,?,?,0,0,5,1,100,0,?,5,1,?,0,?,?,'game')", (gid, cid, name, f'/user/appmeta/{gid}', last, order, cat, size, installed))
+        if layout in ('peruser', 'appinfo'):
+            for key, val in (('TITLE', name), ('CATEGORY', cat), ('APP_VER', '01.00')):
+                db.execute('insert into tbl_appinfo values (?,?,?)', (gid, key, val))
+
     for i, (gid, name, pal, motif, gb, w, idle) in enumerate(fake_art.GAMES):
         ver, base_mb, upd_mb, addons = INSTALLED[gid]
         dmg = None if clean else DAMAGE.get(gid)
@@ -136,8 +164,7 @@ def main():
         cid = f'IV0000-{gid}_00-FAKEGAME{i:08d}'
         in_db = dmg != 'stray'
         if in_db:
-            db.execute("insert into tbl_appbrowse values (?,?,?,?,?,0,0,5,1,100,0,?,5,1,'gd',0,?,?,'game')", (gid, cid, name, f'/user/appmeta/{gid}',
-                       (now - timedelta(days=idle % 60)).strftime('%Y-%m-%d %H:%M:%S.000'), 200 - i, (base_mb + upd_mb) * 1024 * 1024, '2026-01-05'))
+            list_game(i, gid, cid, name, 'gd', (now - timedelta(days=idle % 60)).strftime('%Y-%m-%d %H:%M:%S.000'), 200 - i, (base_mb + upd_mb) * 1024 * 1024, '2026-01-05')
         meta = f'{root}/user/appmeta/{gid}'
         os.makedirs(meta, exist_ok=True)
         if dmg != 'nometa':
@@ -166,8 +193,8 @@ def main():
             os.makedirs(f'{root}/user/appmeta/addcont/{gid}/{label}', exist_ok=True)
             open(f'{root}/user/appmeta/addcont/{gid}/{label}/param.sfo', 'wb').write(sfo([('CATEGORY', 'ac'), ('TITLE', f'{name}: Extra {a + 1}')]))
     # homebrew and a system app the console lists
-    db.execute("insert into tbl_appbrowse values ('NPXS20001','IV0000-NPXS20001_00-X','Internet Browser','/x','2026-12-01 10:00:00.000',0,0,5,1,100,0,1,5,1,'gda',0,0,'2025-01-01','game')")
-    db.execute("insert into tbl_appbrowse values ('EMBR00001','IV0001-EMBR00001_00-X','emby_ps4','/user/appmeta/EMBR00001','2026-12-10 10:00:00.000',0,0,5,1,100,0,1,5,1,'gd',0,0,'2025-01-01','game')")
+    list_game(0, 'NPXS20001', 'IV0000-NPXS20001_00-X', 'Internet Browser', 'gda', '2026-12-01 10:00:00.000', 1, 0, '2025-01-01')
+    list_game(1, 'EMBR00001', 'IV0001-EMBR00001_00-X', 'emby_ps4', 'gd', '2026-12-10 10:00:00.000', 1, 0, '2025-01-01')
     os.makedirs(f'{root}/user/appmeta/EMBR00001', exist_ok=True)
     open(f'{root}/user/appmeta/EMBR00001/param.sfo', 'wb').write(sfo([('APP_VER', '02.04'), ('CATEGORY', 'gd'), ('TITLE', 'emby_ps4'), ('TITLE_ID', 'EMBR00001')]))
     make_pkg(f'{root}/user/app/EMBR00001/app.pkg', 'IV0001-EMBR00001_00-X', 'emby_ps4', 'EMBR00001', 'gd', '02.04', 0, png_bytes(fake_art.icon('road', fake_art.GAMES[2][2], 3)), 2, 99)
