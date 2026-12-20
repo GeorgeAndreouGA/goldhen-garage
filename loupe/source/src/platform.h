@@ -3,7 +3,7 @@
 
 #include "common.h"
 
-// Escapes the app sandbox (GoldHEN kexec), loads the system modules we use and starts the network. Returns false and sets err on failure.
+// Escapes the app sandbox (GoldHEN kexec) and looks up the console user. Loupe never opens a network connection. Returns false and sets err on failure.
 bool platform_init(std::string& err);
 void platform_shutdown();
 

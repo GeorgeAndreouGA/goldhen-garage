@@ -28,8 +28,6 @@ int g_batch_done = 0, g_batch_total = 0;
 uint64_t g_bytes_done = 0, g_bytes_total = 0;
 double g_batch_t0 = 0;
 bool g_batch_proving = false;
-int g_edition_fails = 0;
-std::string g_note;
 
 void* worker_main(void*)
 {
@@ -55,35 +53,17 @@ void* worker_main(void*)
 
         JobResult r;
         r.item = it;
-        if (it.kind == JOB_EDITION) {
-            Edition ed;
-            bool ok = updates_fetch(it.key, ed, [] { Guard g(g_lock); return g_cancel; });
-            r.ed = ed;
-            r.ok = ok;
-            Guard g(g_lock);
-            if (ok) g_edition_fails = 0;
-            else if (++g_edition_fails >= 3) {
-                // three in a row: the server cannot be reached; asking about the other hundred titles would only take minutes of waiting
-                g_note = "Sony's update server could not be reached (" + ed.err + "). The lookups were stopped.";
-                for (auto& q : g_queue) if (q.kind == JOB_EDITION) { g_batch_done++; }
-                std::deque<JobItem> keep;
-                for (auto& q : g_queue) if (q.kind != JOB_EDITION) keep.push_back(q);
-                g_queue.swap(keep);
-                g_edition_fails = 0;
-            }
-        } else {
-            ProofCtl ctl;
-            ctl.progress = [](uint64_t done, uint64_t total) { Guard g(g_lock); g_file_done = done; g_file_total = total; };
-            ctl.cancel = [] { Guard g(g_lock); return g_cancel; };
-            proof_file(it.path, it.depth, ctl, r.proof, it.want_icon);
-            r.ok = !r.proof.cancelled;
-        }
+        ProofCtl ctl;
+        ctl.progress = [](uint64_t done, uint64_t total) { Guard g(g_lock); g_file_done = done; g_file_total = total; };
+        ctl.cancel = [] { Guard g(g_lock); return g_cancel; };
+        proof_file(it.path, it.depth, ctl, r.proof, it.want_icon);
+        r.ok = !r.proof.cancelled;
         {
             Guard g(g_lock);
             g_running = false;
-            if (r.ok || it.kind == JOB_EDITION) g_results.push_back(r);
+            if (r.ok) g_results.push_back(r);
             g_batch_done++;
-            if (it.kind != JOB_EDITION) g_bytes_done += it.bytes;
+            g_bytes_done += it.bytes;
             if (g_queue.empty()) { /* batch done: counters reset when the next item arrives */ }
         }
     }
@@ -107,15 +87,14 @@ void jobs_add(const JobItem& item, bool front)
         g_batch_done = 0; g_batch_total = 0; g_bytes_done = 0; g_bytes_total = 0;
         g_batch_t0 = now_s();
         g_batch_proving = false;
-        g_note.clear();
     }
     // the same file twice is the same work
     for (auto& q : g_queue) if (q.kind == item.kind && q.path == item.path && q.key == item.key && q.depth >= item.depth) return;
     if (g_running && g_current.kind == item.kind && g_current.path == item.path && g_current.key == item.key && g_current.depth >= item.depth) return;
     if (front) g_queue.push_front(item); else g_queue.push_back(item);
     g_batch_total++;
-    if (item.kind != JOB_EDITION) g_bytes_total += item.bytes;
-    if (item.depth == D_PROOF && item.kind != JOB_EDITION) g_batch_proving = true;
+    g_bytes_total += item.bytes;
+    if (item.depth == D_PROOF) g_batch_proving = true;
 }
 
 void jobs_cancel()
@@ -137,11 +116,10 @@ JobsView jobs_view()
     v.bytes_total = g_bytes_total;
     v.file_done = g_file_done;
     v.file_total = g_file_total;
-    v.bytes_done = g_bytes_done + (g_running && g_current.kind != JOB_EDITION ? g_file_done : 0);
+    v.bytes_done = g_bytes_done + (g_running ? g_file_done : 0);
     if (v.bytes_done > v.bytes_total) v.bytes_done = v.bytes_total;
     v.current = g_current;
     v.proving = g_batch_proving;
-    v.note = g_note;
     if (v.busy) {
         v.elapsed = now_s() - g_batch_t0;
         if (v.elapsed > 2.0 && v.bytes_done > 0) {

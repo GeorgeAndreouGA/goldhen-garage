@@ -1,4 +1,4 @@
-// Loupe - main loop: four pages (Table, Editions, Loose prints, Notes) switched with L1 / R1, and the darkroom while a proof runs.
+// Loupe - main loop: three pages (Table, Loose prints, Notes) switched with L1 / R1, and the darkroom while a proof runs.
 #include "app.h"
 #include "platform.h"
 #include "sfo.h"
@@ -12,7 +12,6 @@ namespace {
 struct Pages {
     int tab = TAB_TABLE;
     TableState table;
-    EditionsState editions;
     LooseState loose;
     NotesState notes;
 };
@@ -27,7 +26,6 @@ void draw_current(Pages& p)
     }
     switch (p.tab) {
     case TAB_TABLE: draw_table(p.table); break;
-    case TAB_EDITIONS: draw_editions(p.editions); break;
     case TAB_LOOSE: draw_loose(p.loose); break;
     default: draw_notes(p.notes); break;
     }
@@ -47,7 +45,7 @@ uint64_t total_proof_bytes()
 // The "More" menu. Returns true to leave the app.
 bool options_menu(Pages& p)
 {
-    std::vector<std::string> items = {"Proof everything", "Quick look at everything", "Ask Sony about every update", "Save a report", "Look the console over again", "Leave Loupe"};
+    std::vector<std::string> items = {"Proof everything", "Quick look at everything", "Save a report", "Look the console over again", "Leave Loupe"};
     int c = menu_dialog("MORE", items, [&] { draw_current(p); });
     switch (c) {
     case 0: {
@@ -61,17 +59,16 @@ bool options_menu(Pages& p)
         break;
     }
     case 1: queue_all(D_LOOK); g_app.toast_say("Looking at everything"); break;
-    case 2: queue_editions(nullptr); g_app.toast_say("Asking Sony"); break;
-    case 3: {
+    case 2: {
         std::string w = save_report();
         g_app.toast_say(w.empty() ? "Could not write the report" : "Report saved: " + w);
         break;
     }
-    case 4:
+    case 3:
         if (g_jv.busy) g_app.toast_say("Wait for the current work to finish");
         else { g_app.reload(); g_app.toast_say(strf("%d games found", (int)g_app.lib.titles.size())); }
         break;
-    case 5: return true;
+    case 4: return true;
     default: break;
     }
     return false;
@@ -120,10 +117,11 @@ int main()
     settings_load();
     history_load();
     g_app.reload();
-    editions_load(g_app.lib);
-    for (const Title& t : g_app.lib.titles) g_app.last_asked = std::max(g_app.last_asked, t.ed.when);
     jobs_start();
     queue_start();
+
+    local_remove(path_join(platform_data_dir(), "updates.tsv"));   // left by Loupe 1.00, which asked a server about updates
+    ui_flush_input();     // buttons pressed while the console was being read were not meant for the first page
 
     Pages pages;
     if (const char* t = getenv("LOUPE_TAB")) pages.tab = atoi(t);
@@ -155,7 +153,6 @@ int main()
         } else {
             switch (pages.tab) {
             case TAB_TABLE: used = table_input(pages.table, b); break;
-            case TAB_EDITIONS: used = editions_input(pages.editions, b); break;
             case TAB_LOOSE: used = loose_input(pages.loose, b); break;
             default: used = notes_input(pages.notes, b); break;
             }
@@ -173,6 +170,7 @@ int main()
         if (g_jv.busy && t - last_paint > 0.10) dirty = true;      // the working frame pulses and the timer counts
         if (!g_app.toast.empty() && t < g_app.toast_until + 0.1) dirty = true;
         if (t - last_paint > 1.0) dirty = true;
+        if (dirty && ui_input_pending()) continue;      // more presses are waiting: answer them all first and paint once
         if (dirty) {
             ui_begin_frame();
             draw_current(pages);
@@ -185,7 +183,6 @@ int main()
     }
     jobs_cancel();
     history_save();
-    editions_save(g_app.lib);
     ui_shutdown();
     platform_shutdown();
     return 0;

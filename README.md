@@ -15,7 +15,7 @@ Homebrew apps for a jailbroken PS4 running [GoldHEN](https://github.com/GoldHEN/
 | [**Tally**](tally/) | Hours per game, a calendar of the days you played, streaks, a year-end recap and a monthly time capsule with your trophies and screenshots | 1.02 | Not yet | [PKG, 6.9 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/tally/IV0000-TALY00001_00-TALLYPS400000000.pkg) |
 | [**Longwave**](longwave/) | Internet radio: thousands of live stations by country and genre, presets and a sleep timer, in a 1950s valve-radio look | 1.01 | Partly: 1.00 started but could not look up host names; 1.01 fixes that, not yet tested | [PKG, 8.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/longwave/IV0000-LWAV00001_00-LONGWAVEPS400000.pkg) |
 | [**Trophy Book**](trophybook/) | Every trophy on the console in a printed stock book: stamps with postmarks, a want list with your notes, the games you are nearly done with, and pages saved as pictures | 1.00 | Not yet | [PKG, 8.1 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/trophybook/IV0000-TRBK00001_00-TROPHYBOOK000000.pkg) |
-| [**Loupe**](loupe/) | Checks your installed games and packages for damage and missing files, and tells you which games have a newer update out, laid out as a photographer's light table with film strips | 1.00 | Not yet | [PKG, 8.2 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/loupe/IV0000-LOUP00001_00-LOUPEPS400000000.pkg) |
+| [**Loupe**](loupe/) | Checks your installed games and packages for damage and missing files, laid out as a photographer's light table with film strips. Never goes online | 1.01 | Not yet | [PKG, 6.9 MB](https://github.com/GeorgeAndreouGA/goldhen-garage/raw/main/loupe/IV0000-LOUP00001_00-LOUPEPS400000000.pkg) |
 
 The same PKGs are on the [Releases](https://github.com/GeorgeAndreouGA/goldhen-garage/releases) page.
 
@@ -127,13 +127,13 @@ The screenshots come from the desktop test build with a made-up console, not fro
 
 ## Loupe
 
-Checks every game on the console and every package on your drives for **damage and missing files**, and tells you which games have a **newer update** out. The look is a photographer's light table: each game is a frame on a strip of film, a game that checks out gets a chalk tick, a damaged or missing one gets a red grease-pencil cross, and the loupe page shows exactly which part is wrong and what to do about it.
+Checks every game on the console and every package on your drives for **damage and missing files**, and never touches the network. The look is a photographer's light table: each game is a frame on a strip of film, a game that checks out gets a chalk tick, a damaged or missing one gets a red grease-pencil cross, and the loupe page shows exactly which part is wrong and what to do about it.
 
-A **quick look** reads only the package header, its table of contents and the end of the file, so it takes seconds and catches a copy that stopped half way. A **proof** reads the whole package and checks its SHA-256 fingerprints against the ones stored inside it, which is slow (about as fast as the drive reads) but catches a flipped bit anywhere. It cannot check Sony's RSA signatures, and it says so on the page. The **Editions** page asks Sony's update server which patch is current for each title (only the title IDs are sent) and flags the games that are behind. Loose packages on USB and in `/data/pkg` get their own page.
+A **quick look** reads only the package header, its table of contents and the end of the file, so it takes seconds and catches a copy that stopped half way. A **proof** reads the whole package and checks its SHA-256 fingerprints against the ones stored inside it, which is slow (about as fast as the drive reads) but catches a flipped bit anywhere. It does not check a package's digital signature, and it says so on the page. Loupe 1.00 also asked Sony's update server which games were behind; 1.01 dropped that along with all network code. Loose packages on USB and in `/data/pkg` get their own page.
 
-The real folder layout of installed games on a console, and the update server's answer, have not been checked on a real PS4; the app writes what it finds to its log and the Notes page, and the README lists what is unverified.
+The real folder layout of installed games on a console, and how quick the buttons feel there (1.00 needed several presses; 1.01 reads the pad on its own thread), have not been checked on a real PS4; the app writes what it finds to its log and the Notes page, and the README lists what is unverified.
 
-<img src="loupe/screenshots/table.jpg" alt="Loupe: installed games as developed frames on strips of film, with ticks, a red cross on a damaged game and update tags" width="720">
+<img src="loupe/screenshots/table.jpg" alt="Loupe: installed games as developed frames on strips of film, with ticks and a red cross on a damaged game" width="720">
 
 <img src="loupe/screenshots/loupe.jpg" alt="Loupe's magnifier page for a damaged game: the stamp, the proof sheet and the advice" width="720">
 
@@ -169,7 +169,7 @@ You can pull them off the console with GoldHEN's FTP server.
 
 Each app's README has a **Build** section. In short:
 
-- **Pad Tester, Ambient Frame, Uplink, Handset, Tally, Longwave, Trophy Book and Loupe:** [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2. Set `OO_PS4_TOOLCHAIN`, then run `make` inside the app's `source/` folder. Uplink, Longwave and Loupe need `./deps/build-deps.sh` once first, to build mbedTLS (Longwave also `./deps/build-fdk.sh ps4`). On newer Linux distros PkgTool also needs `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and OpenSSL 1.1 on `LD_LIBRARY_PATH`.
+- **Pad Tester, Ambient Frame, Uplink, Handset, Tally, Longwave, Trophy Book and Loupe:** [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.2. Set `OO_PS4_TOOLCHAIN`, then run `make` inside the app's `source/` folder. Uplink and Longwave need `./deps/build-deps.sh` once first, to build mbedTLS (Longwave also `./deps/build-fdk.sh ps4`). On newer Linux distros PkgTool also needs `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and OpenSSL 1.1 on `LD_LIBRARY_PATH`.
 - **emby_ps4:** `emberly/source/scripts/build-ps4.sh`, which builds inside Docker with the `xfangfang/pacbrew` image.
 - **Lumen:** `lumen/source/build_chat.py`, which needs the OpenOrbis toolchain, clang with the amdgcn target, and Python with NumPy and Pillow.
 

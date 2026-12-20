@@ -16,7 +16,8 @@ const int kStripPitch = 254;
 const int kBandX = 108, kBandW = 1704;
 const int kFirstStripY = TABLE_Y + 46;
 
-const char* kFilters[4] = {"ALL", "ATTENTION", "BEHIND", "NOT CHECKED"};
+const char* kFilters[3] = {"ALL", "ATTENTION", "NOT CHECKED"};
+const int kFilterCount = 3;
 }
 
 // ---------------------------------------------------------------- film
@@ -64,12 +65,12 @@ void draw_verdict_marks(Verdict v, bool full, bool gone, int x, int y, int size,
     }
 }
 
-void draw_frame(const Title& t, int x, int y, int size, bool selected, uint32_t seed)
+void draw_frame(const Title& t, int x, int y, int size, bool selected, uint32_t seed, bool live)
 {
     Verdict v = t.verdict();
     bool gone = !t.parts.empty() && t.parts[0].kind == PK_GAME && !t.parts[0].missing.empty();
     bool full = t.full();
-    bool working = g_jv.busy && g_jv.current.kind != JOB_EDITION && g_jv.current.key == t.id;
+    bool working = live && g_jv.busy && g_jv.current.kind == JOB_PART && g_jv.current.key == t.id;
     if (gone) {
         // nothing was ever exposed here: the light of the table shows through the empty frame
         ui_fill(x, y, size, size, 0xFFE4EEEF);
@@ -83,7 +84,6 @@ void draw_frame(const Title& t, int x, int y, int size, bool selected, uint32_t 
         pic_draw(title_pic(t, size), x, y, dev);
     }
     draw_verdict_marks(v, full, gone, x, y, size, seed);
-    if (t.edition_state() == Edition::BEHIND) draw_update_flag((float)x + size - 58, (float)y + 24, t.ed.latest, 7.0f, seed + 9);
     if (working) {
         float pulse = 0.5f + 0.5f * sinf(ui_time() * 5.0f);
         ui_frame_rect(x, y, size, size, ((uint32_t)(120 + 120 * pulse) << 24) | (C_SAFE & 0xFFFFFF), 4);
@@ -112,8 +112,7 @@ std::vector<int> table_list(int filter)
         if (!g_app.is_shown(t)) continue;
         Verdict w = t.verdict();
         if (filter == 1 && !(w == V_FLAW || w == V_UNSURE)) continue;
-        if (filter == 2 && t.edition_state() != Edition::BEHIND) continue;
-        if (filter == 3 && t.looked()) continue;
+        if (filter == 2 && t.looked()) continue;
         v.push_back((int)i);
     }
     if (filter == 1) std::stable_sort(v.begin(), v.end(), [&](int a, int b) { return lib.titles[(size_t)a].verdict() > lib.titles[(size_t)b].verdict(); });
@@ -125,7 +124,6 @@ static int filter_count(int f)
     switch (f) {
     case 0: return (int)table_list(0).size();
     case 1: return attention_count() + unsure_count();
-    case 2: return behind_count();
     default: return unchecked_count();
     }
 }
@@ -148,7 +146,7 @@ static void draw_header_row(const TableState& s, int n)
 {
     int x = kBandX;
     int y = TABLE_Y + 12;
-    for (int f = 0; f < 4; f++) {
+    for (int f = 0; f < kFilterCount; f++) {
         std::string lab = strf("%s  %d", kFilters[f], filter_count(f));
         int w = ui_text_width(lab, 21, F_EDGE_M, 3) + 34;
         if (f == s.filter) {
@@ -185,7 +183,11 @@ static void draw_caption(const Title& t, int idx, int n)
     (void)idx; (void)n;
 }
 
-static void draw_strips(TableState& s, const std::vector<int>& list)
+static int frame_x(int c) { return kBandX + 42 + c * (kFrame + 12); }
+static uint32_t frame_seed(const Title& t) { return ui_hash((uint32_t)std::hash<std::string>()(t.id)); }
+
+// What stands still: the strips and the pictures on them.
+static void draw_strips_still(TableState& s, const std::vector<int>& list)
 {
     int n = (int)list.size();
     for (int r = 0; r < kStrips; r++) {
@@ -197,15 +199,42 @@ static void draw_strips(TableState& s, const std::vector<int>& list)
             int i = row * kPerStrip + c;
             if (i >= n) break;
             const Title& t = g_app.lib.titles[(size_t)list[(size_t)i]];
-            int fx = kBandX + 42 + c * (kFrame + 12), fy = by + 26;
-            draw_frame(t, fx, fy, kFrame, i == s.sel, ui_hash((uint32_t)std::hash<std::string>()(t.id)));
+            draw_frame(t, frame_x(c), by + 26, kFrame, false, frame_seed(t), false);
         }
-        // numbers and names on the lower edge, the way a roll of film carries them
+    }
+}
+
+// What moves: the frame that is selected and the one being worked on, and the numbers and names on the lower edge of the film.
+static void draw_strips_live(TableState& s, const std::vector<int>& list)
+{
+    int n = (int)list.size();
+    struct Live { const Title* t; int x, y; bool on; };
+    std::vector<Live> live;
+    for (int r = 0; r < kStrips; r++) {
+        int row = s.top + r;
+        if (row * kPerStrip >= n) break;
+        int by = kFirstStripY + r * kStripPitch;
         for (int c = 0; c < kPerStrip; c++) {
             int i = row * kPerStrip + c;
             if (i >= n) break;
             const Title& t = g_app.lib.titles[(size_t)list[(size_t)i]];
-            int fx = kBandX + 42 + c * (kFrame + 12), ey = by + 26 + kFrame + 5;
+            bool working = g_jv.busy && g_jv.current.kind == JOB_PART && g_jv.current.key == t.id;
+            if (i == s.sel || working) live.push_back({&t, frame_x(c), by + 26, i == s.sel});
+        }
+    }
+    // all the places first, so that a frame painted afterwards is not wiped by the next one's patch
+    for (const Live& l : live) ui_snapshot_patch(SNAP_PAGE, l.x - 16, l.y - 16, kFrame + 32, kFrame + 32);
+    for (const Live& l : live) draw_frame(*l.t, l.x, l.y, kFrame, l.on, frame_seed(*l.t), true);
+    // numbers and names on the lower edge, the way a roll of film carries them
+    for (int r = 0; r < kStrips; r++) {
+        int row = s.top + r;
+        if (row * kPerStrip >= n) break;
+        int by = kFirstStripY + r * kStripPitch;
+        for (int c = 0; c < kPerStrip; c++) {
+            int i = row * kPerStrip + c;
+            if (i >= n) break;
+            const Title& t = g_app.lib.titles[(size_t)list[(size_t)i]];
+            int fx = frame_x(c), ey = by + 26 + kFrame + 5;
             bool on = i == s.sel;
             uint32_t col = on ? C_YELLOW : C_EDGE;
             ui_text(fx, ey, strf("%d", i + 1), 17, col, F_EDGE_B, 0, 1);
@@ -269,9 +298,27 @@ static void check_box(float x, float y, Verdict v, uint32_t seed)
     else if (v == V_UNSURE) ui_text((int)x + 6, (int)y - 8, "?", 36, 0xFFB98A00, F_HAND);
 }
 
+static void draw_detail_still(TableState& s, const Title& t, int idx, int n);
+static void draw_detail_file(TableState& s, const Title& t);
+
 static void draw_detail(TableState& s, const Title& t, int idx, int n)
 {
-    draw_chrome(TAB_TABLE);
+    int ntabs = (int)t.parts.size() + (t.inventory.empty() ? 0 : 1);
+    if (s.part >= ntabs) s.part = ntabs - 1;
+    if (s.part < 0) s.part = 0;
+    // the sheet stands still until another game is picked; the file under it is painted on top each time
+    uint64_t key = SnapKey().add(0x7A).add(g_library_gen).add(std::hash<std::string>()(t.id)).add((uint64_t)idx).add((uint64_t)n).get();
+    if (!ui_snapshot_restore(SNAP_PAGE, key)) {
+        draw_detail_still(s, t, idx, n);
+        ui_snapshot_save(SNAP_PAGE, key);
+    }
+    draw_chrome_busy();
+    draw_detail_file(s, t);
+}
+
+static void draw_detail_still(TableState& s, const Title& t, int idx, int n)
+{
+    draw_chrome_static(TAB_TABLE);
     // name and facts above the lens
     ui_text(64, TABLE_Y + 22, ui_fit(upper(shown_name(t, F_EDGE_B)), 50, F_EDGE_B, 700, 2), 50, C_INK, F_EDGE_B, 0, 2);
     std::string sub = t.id;
@@ -291,6 +338,26 @@ static void draw_detail(TableState& s, const Title& t, int idx, int n)
     ui_text_right(fx + fw - 40, fy + 38, strf("FRAME %d OF %d", idx + 1, n), 22, C_FORM_BLUE, F_EDGE_M, 3);
     ui_line((float)fx + 40, (float)fy + 80, (float)fx + fw - 40, (float)fy + 80, 2.0f, 0xA0314F8A);
 
+    // what is installed, at the foot of the sheet (read from the game's own files, nothing is asked of anyone)
+    int ey = fy + fh - 128;
+    ui_dashed((float)fx + 40, (float)ey, (float)fx + fw - 40, (float)ey, 2.0f, 9, 7, 0xA0314F8A);
+    ui_text(fx + 40, ey + 16, "INSTALLED", 26, C_FORM_BLUE, F_EDGE_B, 0, 5);
+    std::string line = t.app_ver.empty() ? "Version unknown." : "Version " + t.app_ver + ".";
+    uint32_t lc = C_INK;
+    if (t.need_fw) {
+        line += " Asks for system software " + fw_text(t.need_fw) + " or newer.";
+        uint32_t have = platform_firmware();
+        if (have && t.need_fw > have) { line += " This console has " + fw_text(have) + "."; lc = 0xFF8A5B00; }
+    }
+    ui_paragraph(fx + 40, ey + 54, fw - 80, line, 23, lc, F_BODY, 30, 2);
+
+    draw_hints({{BTN_SQUARE, "Proof this game"}, {BTN_TRIANGLE, "Quick look"}, {BTN_LEFT, "Other file"}, {BTN_UP, "Other game"}, {BTN_CIRCLE, "Back"}});
+}
+
+// The part of the sheet that follows the file picked: tabs, what was found in it, and what to do about it.
+static void draw_detail_file(TableState& s, const Title& t)
+{
+    int fx = 800, fy = TABLE_Y + 16, fw = 1050;
     int ntabs = (int)t.parts.size() + (t.inventory.empty() ? 0 : 1);
     if (s.part >= ntabs) s.part = ntabs - 1;
     if (s.part < 0) s.part = 0;
@@ -362,32 +429,6 @@ static void draw_detail(TableState& s, const Title& t, int idx, int n)
             ui_marker_underline((float)fx + 40, (float)y + h + 2, 180, 4.0f, C_RED, seed + 5);
         }
     }
-
-    // updates, at the foot of the sheet
-    int ey = fy + fh - 128;
-    ui_dashed((float)fx + 40, (float)ey, (float)fx + fw - 40, (float)ey, 2.0f, 9, 7, 0xA0314F8A);
-    ui_text(fx + 40, ey + 16, "UPDATE", 26, C_FORM_BLUE, F_EDGE_B, 0, 5);
-    std::string line;
-    uint32_t lc = C_INK;
-    switch (t.edition_state()) {
-    case Edition::BEHIND: {
-        line = strf("You have %s. Sony's newest is %s", t.app_ver.empty() ? "?" : t.app_ver.c_str(), t.ed.latest.c_str());
-        if (t.ed.size) line += " (" + human_size(t.ed.size) + ")";
-        line += ".";
-        if (t.ed.sys_ver && t.ed.sys_ver > platform_firmware() && platform_firmware()) line += strf(" It needs firmware %s and this console has %s.", fw_text(t.ed.sys_ver).c_str(), fw_text(platform_firmware()).c_str());
-        lc = 0xFF8A5B00;
-        break;
-    }
-    case Edition::CURRENT: line = strf("Up to date. Sony's newest is %s.", t.ed.latest.c_str()); lc = 0xFF2E7A45; break;
-    case Edition::NOUPDATE: line = "Sony lists no update for this game."; break;
-    case Edition::FAILED: line = "Could not ask Sony: " + t.ed.err + ". Press R2 to try again."; lc = C_RED; break;
-    default: line = t.retail ? "Not asked yet. Press R2 to ask Sony whether there is an update." : "Not a store game, so Sony has no update list for it."; break;
-    }
-    ui_paragraph(fx + 40, ey + 54, fw - 80, line, 23, lc, F_BODY, 30, 2);
-    std::string foot = t.ed.looked ? "asked " + when_text(t.ed.when) : "";
-    if (!foot.empty()) ui_text_right(fx + fw - 40, ey + 20, foot, 18, 0xFF4B5A60, F_MONO);
-
-    draw_hints({{BTN_SQUARE, "Proof this game"}, {BTN_TRIANGLE, "Quick look"}, {BTN_R2, "Ask Sony"}, {BTN_LEFT, "Other file"}, {BTN_UP, "Other game"}, {BTN_CIRCLE, "Back"}});
 }
 
 void draw_table(TableState& s)
@@ -401,19 +442,29 @@ void draw_table(TableState& s)
         return;
     }
     s.detail = false;
-    draw_chrome(TAB_TABLE);
-    draw_header_row(s, n);
-    if (n == 0) {
-        const char* msg = !g_app.lib.db_ok && g_app.lib.titles.empty() ? "Loupe could not read the console's list of games."
-                          : s.filter == 0 ? "No games found." : s.filter == 1 ? "Nothing needs attention." : s.filter == 2 ? "Nothing is behind on updates." : "Everything has been looked at.";
-        ui_text_center(TABLE_X + TABLE_W / 2, TABLE_Y + 330, msg, 54, 0xFF3C4A50, F_HAND);
-        if (g_app.lib.titles.empty() && !g_app.lib.db_err.empty()) ui_text_center(TABLE_X + TABLE_W / 2, TABLE_Y + 420, ui_fit(g_app.lib.db_err, 22, F_MONO, 1400), 22, 0xFF5B6A70, F_MONO);
-    } else {
-        draw_strips(s, list);
+    // what stands still (the strips, their pictures, the page's frame) is painted once; moving the cursor only repaints the frames
+    // it leaves and enters, the numbers under them and the caption
+    uint64_t key = SnapKey().add(0x7B).add(g_library_gen).add((uint64_t)s.filter).add((uint64_t)s.top).add((uint64_t)n).get();
+    if (!ui_snapshot_restore(SNAP_PAGE, key)) {
+        draw_chrome_static(TAB_TABLE);
+        draw_header_row(s, n);
+        if (n == 0) {
+            const char* msg = !g_app.lib.db_ok && g_app.lib.titles.empty() ? "Loupe could not read the console's list of games."
+                              : s.filter == 0 ? "No games found." : s.filter == 1 ? "Nothing needs attention." : "Everything has been looked at.";
+            ui_text_center(TABLE_X + TABLE_W / 2, TABLE_Y + 330, msg, 54, 0xFF3C4A50, F_HAND);
+            if (g_app.lib.titles.empty() && !g_app.lib.db_err.empty()) ui_text_center(TABLE_X + TABLE_W / 2, TABLE_Y + 420, ui_fit(g_app.lib.db_err, 22, F_MONO, 1400), 22, 0xFF5B6A70, F_MONO);
+        } else {
+            draw_strips_still(s, list);
+        }
+        draw_hints({{BTN_CROSS, "Open under the loupe"}, {BTN_SQUARE, "Proof this game"}, {BTN_TRIANGLE, "Quick look"}, {BTN_OPTIONS, "More"}, {BTN_L1, "Page"}});
+        ui_snapshot_save(SNAP_PAGE, key);
+    }
+    draw_chrome_busy();
+    if (n > 0) {
+        draw_strips_live(s, list);
         draw_caption(g_app.lib.titles[(size_t)list[(size_t)s.sel]], s.sel, n);
     }
     draw_toast();
-    draw_hints({{BTN_CROSS, "Open under the loupe"}, {BTN_SQUARE, "Proof this game"}, {BTN_TRIANGLE, "Quick look"}, {BTN_OPTIONS, "More"}, {BTN_L1, "Page"}});
 }
 
 // ---------------------------------------------------------------- input
@@ -422,8 +473,8 @@ bool table_input(TableState& s, uint32_t b)
 {
     std::vector<int> list = table_list(s.filter);
     int n = (int)list.size();
-    if (b & BTN_L2) { s.filter = (s.filter + 3) % 4; s.sel = 0; s.top = 0; return true; }
-    if (b & BTN_R2 && !s.detail) { s.filter = (s.filter + 1) % 4; s.sel = 0; s.top = 0; return true; }
+    if (b & BTN_L2) { s.filter = (s.filter + kFilterCount - 1) % kFilterCount; s.sel = 0; s.top = 0; return true; }
+    if (b & BTN_R2 && !s.detail) { s.filter = (s.filter + 1) % kFilterCount; s.sel = 0; s.top = 0; return true; }
     if (n == 0) return (b & (BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT)) != 0;
     const Title& cur = g_app.lib.titles[(size_t)list[(size_t)std::min(s.sel, n - 1)]];
     if (s.detail) {
@@ -435,11 +486,6 @@ bool table_input(TableState& s, uint32_t b)
         if (b & BTN_DOWN && s.sel < n - 1) { s.sel++; s.part = 0; return true; }
         if (b & BTN_SQUARE) { queue_title(cur, D_PROOF, true); g_app.develop = true; ui_set_room(1); return true; }
         if (b & BTN_TRIANGLE) { queue_title(cur, D_LOOK, true); g_app.toast_say("Quick look queued"); return true; }
-        if (b & BTN_R2) {
-            if (cur.retail) { queue_editions(&cur); g_app.toast_say("Asking Sony about " + shown_name(cur, F_HAND)); }
-            else g_app.toast_say("Sony has no update list for this one");
-            return true;
-        }
         return (b & (BTN_ACCEPT | BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT)) != 0;
     }
     if (b & BTN_LEFT) { if (s.sel > 0) s.sel--; return true; }

@@ -10,6 +10,21 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 
+uint32_t g_library_gen = 1;
+
+// A store game's title id: CUSA00419, PCAS00001 and the other regional prefixes. Homebrew ids look different.
+bool is_store_title(const std::string& id)
+{
+    if (id.size() != 9) return false;
+    static const char* pre[] = {"CUSA", "PCAS", "PCJS", "PLAS", "PLJS", "PCKS", "PLKS", "PCAB", "PCAD", "PCED", "PCES", "PCEA", "PCEB", "PCEC", "PCEE", "PCEF", "PCEG", "PCJM", "PLJM"};
+    for (const char* p : pre)
+        if (id.compare(0, 4, p) == 0) {
+            for (int i = 4; i < 9; i++) if (id[i] < '0' || id[i] > '9') return false;
+            return true;
+        }
+    return false;
+}
+
 // ---------------------------------------------------------------- history (what was seen when a file was last proofed)
 
 namespace {
@@ -76,6 +91,7 @@ std::vector<std::string> split_tabs(const std::string& line)
 
 void history_load()
 {
+    g_library_gen++;
     g_hist.clear();
     std::string t;
     if (!read_text_file(hist_path(), t)) return;
@@ -187,17 +203,6 @@ const Part* Title::worst_part() const
     return w;
 }
 
-Edition::State Title::edition_state() const
-{
-    if (!retail) return Edition::UNKNOWN;
-    if (!ed.looked) return ed.err.empty() ? Edition::UNKNOWN : Edition::FAILED;
-    if (!ed.found) return Edition::NOUPDATE;
-    int c = updates_compare(app_ver, ed.latest);
-    if (c == -1) return Edition::BEHIND;
-    if (c == 2) return Edition::UNKNOWN;
-    return Edition::CURRENT;
-}
-
 // ---------------------------------------------------------------- scanning
 
 static bool looks_like_title_id(const std::string& s)
@@ -240,9 +245,9 @@ static void add_files(std::vector<Part>& parts, PartKind kind, const std::string
 
 void library_scan(Library& lib, const Library* old)
 {
+    g_library_gen++;
     Library fresh;
-    std::map<std::string, const Title*> before;
-    if (old) for (const Title& t : old->titles) before[t.id] = &t;
+    (void)old;
 
     // 1. what the console's own database lists
     struct DbRow { std::string name, cat; uint64_t bytes = 0; };
@@ -323,7 +328,7 @@ void library_scan(Library& lib, const Library* old)
         if (!t.cat.empty() && !wanted_category(t.cat)) continue;
         for (auto& ch : title_name) if (ch == '\n' || ch == '\r') ch = ' ';
         t.name = t.in_db && !it->second.name.empty() ? it->second.name : (!title_name.empty() ? title_name : id);
-        t.retail = updates_eligible(id);
+        t.retail = is_store_title(id);
 
         // the files
         if (t.has_folder) add_files(t.parts, PK_GAME, app_dir, "Game data", true);
@@ -382,9 +387,6 @@ void library_scan(Library& lib, const Library* old)
         else if (t.icon.empty()) t.inventory.push_back({V_UNSURE, "Title info", "icon0.png is missing: the title shows without its picture"});
         if (fresh.db_ok && !t.in_db && t.has_folder) t.inventory.push_back({V_UNSURE, "Database", "the folder exists but the console does not list this title (left over from an interrupted install or delete)"});
 
-        // what an earlier scan or session already knew
-        auto bt = before.find(id);
-        if (bt != before.end()) t.ed = bt->second->ed;
         fresh.titles.push_back(std::move(t));
     }
 
@@ -423,6 +425,7 @@ void library_scan(Library& lib, const Library* old)
 
 void library_accept(Library& lib, const std::string& id, int idx, const FileProof& p)
 {
+    g_library_gen++;
     if (p.cancelled || p.verdict == V_NONE) return;
     for (Title& t : lib.titles) {
         if (t.id != id) continue;
@@ -464,6 +467,7 @@ static std::string date_text(int64_t when)
 
 void library_recompute(Library& lib)
 {
+    g_library_gen++;
     // "every package disagrees with its header the same way" points at the console, not at damage
     int sound_pkgs = 0, pfs_only = 0;
     for (const Title& t : lib.titles)
@@ -494,24 +498,6 @@ void library_recompute(Library& lib)
             }
         }
     }
-}
-
-// ---------------------------------------------------------------- editions on disk
-
-void editions_load(Library& lib)
-{
-    std::vector<std::pair<std::string, Edition>> v;
-    updates_load(path_join(platform_data_dir(), "updates.tsv"), v);
-    for (auto& kv : v)
-        for (Title& t : lib.titles)
-            if (t.id == kv.first) t.ed = kv.second;
-}
-
-void editions_save(const Library& lib)
-{
-    std::vector<std::pair<std::string, Edition>> v;
-    for (const Title& t : lib.titles) if (t.ed.looked) v.push_back({t.id, t.ed});
-    updates_save(path_join(platform_data_dir(), "updates.tsv"), v);
 }
 
 // ---------------------------------------------------------------- loose packages
@@ -556,6 +542,7 @@ static void scan_dir(const std::string& dir, const std::string& where, int depth
 
 void loose_scan(std::vector<Loose>& out)
 {
+    g_library_gen++;
     std::vector<Loose> fresh;
     int u = 0;
     for (const std::string& root : platform_usb_roots(false)) {
@@ -573,6 +560,7 @@ void loose_scan(std::vector<Loose>& out)
 
 void loose_accept(std::vector<Loose>& v, const FileProof& p)
 {
+    g_library_gen++;
     if (p.cancelled || p.verdict == V_NONE) return;
     for (Loose& l : v) {
         if (l.path != p.path) continue;

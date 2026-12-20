@@ -1,5 +1,5 @@
 // Loupe - tests for the library model and the worker, against the made-up console tools/make_fake_console.py builds.
-//   LOUPE_ROOT=<fake console>  (made WITH damage)  LOUPE_UPDATE_BASE=http://127.0.0.1:<port>/plo/np  (tests/mock_updates.py)
+//   LOUPE_ROOT=<fake console>  (made WITH damage)
 #include "../src/jobs.h"
 #include "../src/library.h"
 #include "../src/platform.h"
@@ -18,7 +18,7 @@ static Title* find(Library& lib, const char* id)
     return nullptr;
 }
 
-static void drain(Library& lib, std::vector<Loose>& loose, int* editions_ok = nullptr, int* editions_bad = nullptr)
+static void drain(Library& lib, std::vector<Loose>& loose)
 {
     // wait for the worker, merging results the way the app does
     for (int spin = 0; spin < 4000; spin++) {
@@ -27,12 +27,8 @@ static void drain(Library& lib, std::vector<Loose>& loose, int* editions_ok = nu
             if (r.item.kind == JOB_PART) {
                 Title* t = find(lib, r.item.key.c_str());
                 if (t) for (size_t i = 0; i < t->parts.size(); i++) if (t->parts[i].path == r.item.path) library_accept(lib, t->id, (int)i, r.proof);
-            } else if (r.item.kind == JOB_LOOSE) {
-                loose_accept(loose, r.proof);
             } else {
-                Title* t = find(lib, r.item.key.c_str());
-                if (r.ok) { if (t) t->ed = r.ed; if (editions_ok) (*editions_ok)++; }
-                else if (editions_bad) (*editions_bad)++;
+                loose_accept(loose, r.proof);
             }
         }
         if (jobs_idle() && !jobs_view().busy) return;
@@ -67,7 +63,7 @@ int main()
 
     // ---- what the scan finds
     CHECK(lib.titles.size() == 15, "15 titles on the made-up console (14 store games and a homebrew app), got %d", (int)lib.titles.size());
-    CHECK(find(lib, "EMBR00001") && !find(lib, "EMBR00001")->retail, "homebrew is not asked about updates");
+    CHECK(find(lib, "EMBR00001") && !find(lib, "EMBR00001")->retail, "homebrew is not a store game");
     CHECK(find(lib, "NPXS20001") == nullptr, "system apps are not listed");
     Title* gone = find(lib, "CUSA90010");
     CHECK(gone && !gone->has_folder && !gone->parts.empty() && !gone->parts[0].missing.empty(), "a game whose folder is gone shows as a missing part");
@@ -155,37 +151,6 @@ int main()
         bool all_flaw = true;
         for (size_t i = 0; i < 3; i++) if (l.titles[i].parts[0].eff != V_FLAW) all_flaw = false;
         CHECK(all_flaw, "one sound package among them: they are real damage again");
-    }
-
-    // ---- editions through the worker
-    const char* base = getenv("LOUPE_UPDATE_BASE");
-    if (base) {
-        for (Title& t : again.titles) {
-            if (!t.retail) continue;
-            JobItem it; it.kind = JOB_EDITION; it.key = t.id; it.label = t.name;
-            jobs_add(it);
-        }
-        int ok_n = 0, bad_n = 0;
-        drain(again, none, &ok_n, &bad_n);
-        Title* a = find(again, "CUSA90001");
-        CHECK(a && a->ed.looked && a->ed.found && a->ed.latest == "01.12", "mock Sony says 01.12 for CUSA90001: %s", a ? a->ed.latest.c_str() : "?");
-        CHECK(a && a->edition_state() == Edition::BEHIND, "installed %s is behind 01.12", a ? a->app_ver.c_str() : "?");
-        Title* b = find(again, "CUSA90002");
-        CHECK(b && b->ed.sys_ver == 0x11020000u, "the firmware the update needs is read: %08x", b ? b->ed.sys_ver : 0);
-        CHECK(ok_n >= 9, "answers came in: %d (failures %d)", ok_n, bad_n);
-    }
-
-    // ---- three failed lookups in a row stop the rest
-    {
-        setenv("LOUPE_UPDATE_BASE", "http://127.0.0.1:1/plo/np", 1);
-        for (int i = 0; i < 8; i++) {
-            JobItem it; it.kind = JOB_EDITION; it.key = strf("CUSA9100%d", i); it.label = it.key;
-            jobs_add(it);
-        }
-        int ok_n = 0, bad_n = 0;
-        drain(again, none, &ok_n, &bad_n);
-        CHECK(ok_n == 0 && bad_n == 3, "the worker stops after three failures: %d answered, %d failed", ok_n, bad_n);
-        CHECK(!jobs_view().note.empty() || bad_n == 3, "and says why");
     }
 
     // ---- cancel

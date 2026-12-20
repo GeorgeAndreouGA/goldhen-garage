@@ -55,7 +55,9 @@ void ui_shutdown();
 void ui_begin_frame();        // paints the paper
 void ui_end_frame();          // present and wait for the next frame
 void ui_idle();               // nothing changed: wait for the next frame without repainting
-uint32_t ui_buttons();        // buttons pressed this frame (d-pad auto-repeats while held)
+uint32_t ui_buttons();        // the next press that was made (every press is kept, however slow the frames are; the d-pad auto-repeats while held)
+bool ui_input_pending();      // more presses are waiting: the caller can skip painting and answer them first
+void ui_flush_input();        // forget presses made while nothing was listening (start-up)
 void ui_set_confirm_cross(bool cross_confirms);
 
 // ---- blending. Multiply is how inks behave: yellow over pink gives orange, and a second layer of the same ink does not darken twice.
@@ -122,6 +124,21 @@ void ui_button_icon(int x, int y, int size, uint32_t btn, uint32_t color);
 bool ui_screenshot(const std::string& path);             // PPM
 bool ui_save_png(const std::string& path);               // PNG of the whole frame
 bool ui_save_jpg(const std::string& path, int quality);  // JPEG of the whole frame
+// ---- snapshots. Painting a whole page takes tens of milliseconds on the console, moving a cursor should not. A page paints its
+// parts that do not change into the frame once and saves them; later frames start from that copy and only paint what moved.
+//   if (!ui_snapshot_restore(SNAP_PAGE, key)) { paint the still parts; ui_snapshot_save(SNAP_PAGE, key); }
+//   paint the moving parts (after ui_snapshot_patch() of the places they cover, when they sit on top of something still)
+// `key` says what the still parts show: when it differs from the saved one the page is painted again. 0 is never a key.
+enum { SNAP_PAGE = 0, SNAP_DIALOG = 1, SNAP_SLOTS = 2 };
+bool ui_snapshot_restore(int slot, uint64_t key);
+void ui_snapshot_save(int slot, uint64_t key);
+// Puts the saved picture back inside a rectangle (to repaint something there from clean).
+void ui_snapshot_patch(int slot, int x, int y, int w, int h);
+struct SnapKey {
+    uint64_t h = 0xcbf29ce484222325ull;
+    SnapKey& add(uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); h *= 0x100000001b3ull; return *this; }
+    uint64_t get() const { return h ? h : 1; }
+};
 // Host builds: queue fake button presses for screenshots and tests.
 void ui_inject_buttons(uint32_t b);
 
