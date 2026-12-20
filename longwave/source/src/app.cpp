@@ -1272,6 +1272,7 @@ int main()
     if (g_dial_startup) { Query q; q.kind = Q_VOTES; q.limit = 120; start_job(SERIAL_STARTUP, J_STATIONS, q, false); }
 
     double t_prev = now_s();
+    g_perf_t0 = t_prev;   // (it started at 0, so the first "frames:" line in the log showed the console's uptime / 600)
     g_last_input = t_prev;
     bool splash_hidden = false;
     bool hold = false;
