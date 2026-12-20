@@ -21,6 +21,8 @@ bool platform_init(std::string& err);
 void platform_shutdown();
 
 bool platform_net_info(NetInfo& out);
+// One line for the log: did the console's network libraries load and initialise.
+std::string platform_net_status();
 
 // All users that have a home folder on this console.
 std::vector<PsUser> platform_users();

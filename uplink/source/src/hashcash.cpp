@@ -148,11 +148,15 @@ bool hashcash_solve(const std::vector<uint8_t>& token, int easiness, int threads
     std::vector<pthread_t> th((size_t)threads);
     std::vector<Arg> args((size_t)threads);
     int started = 0;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 1024 * 1024);   // the console's default thread stack is small
     for (int i = 0; i < threads; i++) {
         args[(size_t)i] = {sh, (uint32_t)i};
-        if (pthread_create(&th[(size_t)i], nullptr, worker, &args[(size_t)i]) != 0) break;
+        if (pthread_create(&th[(size_t)i], &at, worker, &args[(size_t)i]) != 0) break;
         started++;
     }
+    pthread_attr_destroy(&at);
     if (started == 0) { worker(&args[0]); started = 0; }
     for (int i = 0; i < started; i++) pthread_join(th[(size_t)i], nullptr);
 
