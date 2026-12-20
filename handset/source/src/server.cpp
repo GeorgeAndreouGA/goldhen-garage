@@ -19,12 +19,60 @@
 #include <atomic>
 #include <map>
 #include <algorithm>
+#include <exception>
 
 #include "../third_party/cJSON.h"
 
 struct Asset { std::string mime, data; };
 static std::map<std::string, Asset> g_assets;
-static std::atomic<int> g_open{0};
+
+// Socket options. OpenOrbis' <sys/socket.h> carries Linux numbers for most SO_* options (SO_REUSEADDR 2, SO_RCVTIMEO 20,
+// SO_SNDTIMEO 21), but the console's kernel is FreeBSD, where those numbers mean something else or nothing: the options were
+// silently refused, so the port could not be reused after a restart and a phone that went quiet kept a connection for ever.
+// These are FreeBSD's own values.
+#ifdef __PS4__
+#define HS_SO_REUSEADDR 0x0004
+#define HS_SO_SNDTIMEO  0x1005
+#define HS_SO_RCVTIMEO  0x1006
+#define HS_SO_NOSIGPIPE 0x0800
+#define HS_MSG_NOSIGNAL 0x20000
+#else
+#define HS_SO_REUSEADDR SO_REUSEADDR
+#define HS_SO_SNDTIMEO  SO_SNDTIMEO
+#define HS_SO_RCVTIMEO  SO_RCVTIMEO
+#define HS_MSG_NOSIGNAL MSG_NOSIGNAL
+#endif
+
+static int set_opt(int fd, int level, int name, const void* v, socklen_t n)
+{
+    return setsockopt(fd, level, name, v, n);
+}
+
+// What each web worker is doing, so a connection that went quiet can be cut even if the socket's own timeouts don't work.
+static const int N_WORKERS = 12;
+struct Slot { std::atomic<int> fd{-1}; std::atomic<int> state{0}; std::atomic<double> t_start{0}, t_io{0}; std::atomic<int> reaped{0}; };   // state: 0 idle, 1 reading the request, 2 answering
+static Slot g_slot[N_WORKERS + 1];
+
+static void io_touch(int fd)
+{
+    double t = now_s();
+    for (int i = 1; i <= N_WORKERS; i++) if (g_slot[i].fd == fd) { g_slot[i].t_io = t; return; }
+}
+
+void server_reap()
+{
+    double t = now_s();
+    for (int i = 1; i <= N_WORKERS; i++) {
+        Slot& s = g_slot[i];
+        int fd = s.fd, st = s.state;
+        if (fd < 0 || st == 0 || s.reaped) continue;
+        if ((st == 1 && t - s.t_start > 10.0) || t - s.t_io > 60.0) {
+            s.reaped = 1;
+            logf("web %d: cutting a connection that went quiet (%s)", i, st == 1 ? "no request came" : "no data moved for 60 s");
+            shutdown(fd, SHUT_RDWR);
+        }
+    }
+}
 
 void server_add_asset(const std::string& path, const std::string& mime, const std::string& data) { g_assets[path] = Asset{mime, data}; }
 
@@ -36,6 +84,7 @@ struct Req {
     std::map<std::string, std::string> h;       // lower-case header names
     std::map<std::string, std::string> q;       // query parameters, decoded
     uint64_t clen = 0;
+    int status = 0;                             // what was answered, for the log
     std::string body_prefix;                    // body bytes that arrived together with the headers
     std::string body;                           // small bodies, read in full
 };
@@ -71,9 +120,10 @@ static bool send_all(int fd, const void* d, size_t n)
 {
     const char* p = (const char*)d;
     while (n > 0) {
-        ssize_t w = send(fd, p, n, 0);
+        ssize_t w = send(fd, p, n, HS_MSG_NOSIGNAL);   // a phone that hangs up mid-send must never raise SIGPIPE
         if (w < 0) { if (errno == EINTR) continue; return false; }
         if (w == 0) return false;
+        io_touch(fd);
         p += w; n -= (size_t)w;
     }
     return true;
@@ -92,6 +142,7 @@ static const char* status_text(int s)
 
 static void respond(Req& r, int status, const std::string& mime, const std::string& body, const std::string& extra = "")
 {
+    r.status = status;
     std::string h = strf("HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n%s\r\n",
                          status, status_text(status), mime.c_str(), body.size(), extra.c_str());
     if (!send_all(r.fd, h.data(), h.size())) return;
@@ -180,6 +231,7 @@ static bool read_request(Req& r)
     while (hend == std::string::npos) {
         ssize_t n = recv(r.fd, tmp, sizeof(tmp), 0);
         if (n <= 0) return false;
+        io_touch(r.fd);
         buf.append(tmp, (size_t)n);
         hend = buf.find("\r\n\r\n");
         if (buf.size() > 16384 && hend == std::string::npos) return false;
@@ -230,6 +282,7 @@ static bool read_body(Req& r, uint64_t n, Sink sink)
     while (left > 0) {
         ssize_t k = recv(r.fd, buf.data(), (size_t)std::min<uint64_t>(left, buf.size()), 0);
         if (k <= 0) return false;
+        io_touch(r.fd);
         if (!sink(buf.data(), (size_t)k)) return false;
         left -= (uint64_t)k;
     }
@@ -349,7 +402,7 @@ static void h_games(Req& r)
 // Everything the phone app keeps as its copy: titles with versions, patch and add-ons. "rev" changes whenever any of it does.
 static void h_library(Req& r)
 {
-    std::vector<LibEntry> lib = library_scan();
+    std::vector<LibEntry> lib = library_scan(r.q.count("fresh") > 0);
     uint32_t h = 2166136261u;
     auto mix = [&](const std::string& s) { for (unsigned char c : s) { h ^= c; h *= 16777619u; } h ^= 0xff; h *= 16777619u; };
     cJSON* j = ok_json();
@@ -493,6 +546,7 @@ static void h_pic(Req& r)
         if (!path_allowed(p, false)) return respond_err(r, 403, "not available");
         if (!thumb_rgb(platform_path(p), 192, 108, out)) return respond_err(r, 404, "no picture");
     }
+    r.status = 200;
     std::string h = strf("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %zu\r\nConnection: close\r\n"
                          "Cache-Control: private, max-age=3600\r\nX-Content-Type-Options: nosniff\r\n\r\n", out.size());
     if (send_all(r.fd, h.data(), h.size()) && r.method != "HEAD") send_all(r.fd, out.data(), out.size());
@@ -522,6 +576,7 @@ static void h_get(Req& r)
     }
     int fd = open(real.c_str(), O_RDONLY);
     if (fd < 0) return respond_err(r, 404, "can't open it");
+    r.status = status;
     uint64_t len = size ? to - from + 1 : 0;
     std::string name = path_basename(p);
     std::string disp = r.q.count("dl") ? "attachment" : "inline";
@@ -751,6 +806,8 @@ static void h_newkey(Req& r)
 
 // ---------------------------------------------------------------- routing
 
+static int g_listen_fd = -1;
+
 static void route(Req& r)
 {
     if (r.method != "GET" && r.method != "POST" && r.method != "HEAD") return respond_err(r, 400, "method not supported");
@@ -763,6 +820,7 @@ static void route(Req& r)
             return respond(r, 404, "text/plain", "Not found");
         }
         bool font = it->second.mime.compare(0, 4, "font") == 0 || it->second.mime == "image/png";   // fonts and pictures never change within a version
+        r.status = 200;
         std::string h = strf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nCache-Control: %s\r\n\r\n",
                              it->second.mime.c_str(), it->second.data.size(), font ? "max-age=86400" : "no-cache");
         if (send_all(r.fd, h.data(), h.size()) && r.method != "HEAD") send_all(r.fd, it->second.data.data(), it->second.data.size());
@@ -793,52 +851,77 @@ static void route(Req& r)
     respond_err(r, 404, "no such call");
 }
 
-static void* conn_thread(void* arg)
+// One web worker. The workers are made once, at start, and each one waits in accept() on the same listening socket: a
+// thread made and thrown away for every request (the phone page asks every 1.5 s, a picture list asks sixty times) is
+// exactly the kind of churn a console runtime handles badly, and it let a burst of requests pile up without limit.
+static void handle_connection(int fd, int slot)
 {
-    int fd = (int)(intptr_t)arg;
     Req r;
     r.fd = fd;
+    Slot& sl_ = g_slot[slot];
+    sl_.reaped = 0; sl_.t_start = sl_.t_io = now_s(); sl_.state = 1; sl_.fd = fd;
     struct sockaddr_in sa;
     socklen_t sl = sizeof(sa);
-    if (getpeername(fd, (struct sockaddr*)&sa, &sl) == 0) r.ip = inet_ntoa(sa.sin_addr);
-    struct timeval tv = {25, 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    if (getpeername(fd, (struct sockaddr*)&sa, &sl) == 0) {
+        const unsigned char* q = (const unsigned char*)&sa.sin_addr;   // by hand: inet_ntoa() uses one shared buffer, and the workers run together
+        r.ip = strf("%u.%u.%u.%u", q[0], q[1], q[2], q[3]);
+    }
+    struct timeval tv = {8, 0};   // a request line and its headers come at once; a longer wait means a phone that only opened a spare connection
     int one = 1;
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    int a = set_opt(fd, SOL_SOCKET, HS_SO_RCVTIMEO, &tv, sizeof(tv));
+    tv.tv_sec = 25;
+    int b = set_opt(fd, SOL_SOCKET, HS_SO_SNDTIMEO, &tv, sizeof(tv));
+    int c = set_opt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    int d = 0;
 #ifdef __PS4__
-    setsockopt(fd, SOL_SOCKET, 0x0800 /* SO_NOSIGPIPE, FreeBSD value */, &one, sizeof(one));   // a phone that drops off must not kill the app
+    d = set_opt(fd, SOL_SOCKET, HS_SO_NOSIGPIPE, &one, sizeof(one));   // a phone that drops off must not kill the app
 #endif
-    if (read_request(r)) route(r);
+    static std::atomic<int> told{0};
+    if (told.fetch_add(1) == 0) logf("first connection: receive timeout %d, send timeout %d, no-delay %d, no-sigpipe %d (0 = accepted)", a, b, c, d);
+    double t0 = now_s();
+    std::string tag;
+    try {
+        if (read_request(r)) {
+            std::string shown = r.query;
+            size_t kp = shown.find("k=");   // the code is not written to the log
+            if (kp != std::string::npos && (kp == 0 || shown[kp - 1] == '&')) {
+                size_t e = shown.find('&', kp);
+                shown.erase(kp, e == std::string::npos ? std::string::npos : e - kp + 1);
+                while (!shown.empty() && shown.back() == '&') shown.pop_back();
+            }
+            tag = r.method + " " + r.path + (shown.empty() ? "" : "?" + shown);
+            crumb_set(slot, tag);
+            sl_.state = 2;
+            { struct timeval t2 = {25, 0}; set_opt(fd, SOL_SOCKET, HS_SO_RCVTIMEO, &t2, sizeof(t2)); }   // now the body may take longer
+            // the phone's once-a-second poll and the page's own files would fill the log
+            bool quiet = r.path == "/api/state" || r.path == "/ping" || r.path.compare(0, 5, "/api/") != 0;
+            if (!quiet) logf("web %d (%s): %s", slot, r.ip.c_str(), tag.c_str());
+            route(r);
+        }
+    } catch (const std::exception& e) {
+        logf("web %d: %s failed with an exception: %s", slot, tag.c_str(), e.what());
+        if (r.status == 0) respond_err(r, 500, "the console hit an error");
+    } catch (...) {
+        logf("web %d: %s failed with an unknown exception", slot, tag.c_str());
+        if (r.status == 0) respond_err(r, 500, "the console hit an error");
+    }
+    double dt = now_s() - t0;
+    if (!tag.empty() && (r.status >= 500 || (dt > 4.0 && r.status != 200 && r.status != 206) || (r.status == 0))) logf("web %d: %s -> %d after %.1f s", slot, tag.c_str(), r.status, dt);
+    crumb_set(slot, "");
+    sl_.state = 0;
+    sl_.fd = -1;
     shutdown(fd, SHUT_RDWR);
     close(fd);
-    g_open--;
-    return nullptr;
 }
 
-static void* accept_thread(void* arg)
+static void* worker_thread(void* arg)
 {
-    int lfd = (int)(intptr_t)arg;
+    int slot = (int)(intptr_t)arg;
+    int lfd = g_listen_fd;
     for (;;) {
         int fd = accept(lfd, nullptr, nullptr);
         if (fd < 0) { if (errno == EINTR) continue; usleep(100000); continue; }
-#ifdef __PS4__
-        { int one = 1; setsockopt(fd, SOL_SOCKET, 0x0800 /* SO_NOSIGPIPE, FreeBSD value */, &one, sizeof(one)); }
-#endif
-        if (g_open >= 24) {
-            const char* busy = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            send(fd, busy, strlen(busy), 0);
-            close(fd);
-            continue;
-        }
-        g_open++;
-        pthread_t th;
-        pthread_attr_t at;
-        pthread_attr_init(&at);
-        pthread_attr_setstacksize(&at, 512 * 1024);
-        pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
-        if (pthread_create(&th, &at, conn_thread, (void*)(intptr_t)fd) != 0) { g_open--; close(fd); }
-        pthread_attr_destroy(&at);
+        handle_connection(fd, slot);
     }
     return nullptr;
 }
@@ -849,7 +932,7 @@ int server_start(int port, std::string& err)
     int lfd = socket(AF_INET, SOCK_STREAM, 0);
     if (lfd < 0) { err = std::string("socket: ") + sys_err(errno); return 0; }
     int one = 1;
-    setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    int ra = set_opt(lfd, SOL_SOCKET, HS_SO_REUSEADDR, &one, sizeof(one));
     int bound = 0;
     for (int p = port; p < port + 10; p++) {
         struct sockaddr_in sa;
@@ -860,13 +943,19 @@ int server_start(int port, std::string& err)
         if (bind(lfd, (struct sockaddr*)&sa, sizeof(sa)) == 0) { bound = p; break; }
     }
     if (!bound) { err = std::string("can't open a port: ") + sys_err(errno); close(lfd); return 0; }
-    if (listen(lfd, 16) != 0) { err = std::string("listen: ") + sys_err(errno); close(lfd); return 0; }
-    pthread_t th;
-    pthread_attr_t at;
-    pthread_attr_init(&at);
-    pthread_attr_setstacksize(&at, 256 * 1024);
-    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
-    if (pthread_create(&th, &at, accept_thread, (void*)(intptr_t)lfd) != 0) { err = "can't start the server thread"; close(lfd); return 0; }
-    logf("web server on port %d", bound);
+    if (listen(lfd, 32) != 0) { err = std::string("listen: ") + sys_err(errno); close(lfd); return 0; }
+    g_listen_fd = lfd;
+    int made = 0;
+    for (int i = 1; i <= N_WORKERS; i++) {
+        pthread_t th;
+        pthread_attr_t at;
+        pthread_attr_init(&at);
+        pthread_attr_setstacksize(&at, 1024 * 1024);
+        pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&th, &at, worker_thread, (void*)(intptr_t)i) == 0) made++;
+        pthread_attr_destroy(&at);
+    }
+    if (made == 0) { err = "can't start the server threads"; close(lfd); return 0; }
+    logf("web server on port %d, %d workers (reuse-address %d)", bound, made, ra);
     return bound;
 }

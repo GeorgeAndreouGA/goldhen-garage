@@ -10,6 +10,9 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <pthread.h>
+#include <signal.h>
+#include <exception>
+#include <typeinfo>
 
 // strerror() that understands the PS4's errno numbers (FreeBSD, see deps/ps4_errno.h).
 // OpenOrbis's libc is musl, whose strerror table uses Linux numbers, so ask it only for 1-34 (identical in both).
@@ -70,11 +73,132 @@ void logf(const char* fmt, ...)
     va_end(ap);
     pthread_mutex_lock(&g_log_lock);
     printf("[handset] %s\n", buf);
-    if (g_log) {
-        fprintf(g_log, "%s %s\n", timestamp_now().c_str(), buf);
+    static size_t written = 0;   // a long session must not fill the console's disk: stop at 3 MB
+    if (g_log && written < 3u * 1024 * 1024) {
+        std::string line = timestamp_now() + " " + buf + "\n";
+        fwrite(line.data(), 1, line.size(), g_log);
         fflush(g_log);
+        written += line.size();
+        if (written >= 3u * 1024 * 1024) { fputs("(the log is full, nothing more is written until Handset starts again)\n", g_log); fflush(g_log); }
     }
     pthread_mutex_unlock(&g_log_lock);
+}
+
+// ---------------------------------------------------------------- crash notes
+
+static const int NCRUMB = 16;
+static char g_crumb[NCRUMB][176];
+static volatile int g_crumb_on[NCRUMB];
+
+void crumb_set(int slot, const std::string& what)
+{
+    if (slot < 0 || slot >= NCRUMB) return;
+    g_crumb_on[slot] = 0;
+    size_t n = what.size() < sizeof(g_crumb[0]) - 1 ? what.size() : sizeof(g_crumb[0]) - 1;
+    memcpy(g_crumb[slot], what.data(), n);
+    g_crumb[slot][n] = 0;
+    g_crumb_on[slot] = n > 0;
+}
+
+// What follows runs while the process is dying: plain write() calls and hand-made number text, nothing that takes a lock.
+static void raw_out(const char* s)
+{
+    if (!g_log) return;
+    int fd = fileno(g_log);
+    if (fd < 0) return;
+    size_t n = strlen(s);
+    while (n > 0) {
+        ssize_t w = write(fd, s, n);
+        if (w <= 0) return;
+        s += w; n -= (size_t)w;
+    }
+}
+
+static void raw_num(unsigned long long v, int base)
+{
+    char b[24];
+    int i = 23;
+    b[i] = 0;
+    do { b[--i] = "0123456789abcdef"[v % (unsigned)base]; v /= (unsigned)base; } while (v && i > 0);
+    raw_out(b + i);
+}
+
+static void crash_report(const char* what, int sig, const char* extra)
+{
+    static volatile int once = 0;
+    if (once) return;
+    once = 1;
+    raw_out("!!!! Handset is dying: ");
+    raw_out(what);
+    if (sig) { raw_out(" "); raw_num((unsigned)sig, 10); }
+    if (extra && extra[0]) { raw_out(" ("); raw_out(extra); raw_out(")"); }
+    raw_out("\n");
+    for (int i = 0; i < NCRUMB; i++) {
+        if (!g_crumb_on[i]) continue;
+        raw_out("!!!!   thread "); raw_num((unsigned)i, 10); raw_out(" was in: "); raw_out(g_crumb[i]); raw_out("\n");
+    }
+}
+
+static void on_terminate()
+{
+    char msg[256] = "unknown exception";
+    try {
+        std::exception_ptr e = std::current_exception();
+        if (e) std::rethrow_exception(e);
+    } catch (const std::exception& ex) {
+        snprintf(msg, sizeof(msg), "%s: %s", typeid(ex).name(), ex.what());
+    } catch (...) {
+    }
+    crash_report("uncaught C++ exception", 0, msg);
+    abort();
+}
+
+#ifdef __PS4__
+extern "C" {
+typedef void (*KernelExceptionHandler)(int sig, void* ctx);
+int sceKernelInstallExceptionHandler(int signum, KernelExceptionHandler handler);
+int sceKernelRemoveExceptionHandler(int signum);
+}
+
+static void on_exception(int sig, void* ctx)
+{
+    crash_report("signal", sig, "");
+    // The system's context starts with the signal mask (16 bytes), then FreeBSD's mcontext: fault address at +152, rip at +176, rsp at +200.
+    if (ctx) {
+        const unsigned long long* c = (const unsigned long long*)ctx;
+        raw_out("!!!!   fault address 0x"); raw_num(c[19], 16);
+        raw_out(", rip 0x"); raw_num(c[22], 16);
+        raw_out(", rsp 0x"); raw_num(c[25], 16);
+        raw_out(", crash_init is at 0x"); raw_num((unsigned long long)(uintptr_t)&crash_init, 16);
+        raw_out("\n");
+    }
+    sceKernelRemoveExceptionHandler(sig);   // returning repeats the fault, and the system then ends the app as it always did
+}
+#else
+static void on_signal(int sig)
+{
+    crash_report("signal", sig, "");
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+#endif
+
+void crash_init()
+{
+    std::set_terminate(on_terminate);
+#ifdef __PS4__
+    const int sigs[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+    for (int s : sigs) {
+        int rc = sceKernelInstallExceptionHandler(s, on_exception);
+        if (rc != 0) logf("crash notes: could not watch signal %d (0x%08x)", s, (unsigned)rc);
+    }
+#else
+    signal(SIGSEGV, on_signal);
+    signal(SIGBUS, on_signal);
+    signal(SIGILL, on_signal);
+    signal(SIGFPE, on_signal);
+    signal(SIGABRT, on_signal);
+#endif
 }
 
 std::string strf(const char* fmt, ...)

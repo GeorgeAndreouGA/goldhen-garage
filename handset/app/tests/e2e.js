@@ -3,7 +3,7 @@
 // the real scan of the Wi-Fi. Those are native code, see app/android and app/ios.
 // Usage: node e2e.js <repo-root> <fake-console-root> <shots-dir>
 const { chromium, devices } = require('playwright');
-const http = require('http'), fs = require('fs'), path = require('path'), cp = require('child_process');
+const http = require('http'), net = require('net'), fs = require('fs'), path = require('path'), cp = require('child_process');
 
 const [repo, fake, shots] = process.argv.slice(2);
 fs.mkdirSync(shots, { recursive: true });
@@ -53,7 +53,7 @@ const site = http.createServer((q, s) => {
   await ctx.exposeFunction('__nodeCall', async (method, args) => {
     log.push(method);
     switch (method) {
-      case 'app.info': return { platform: 'android', version: '1.04' };
+      case 'app.info': return { platform: 'android', version: '1.05' };
       case 'store.get': return store.has(args.name) ? store.get(args.name) : null;
       case 'store.put': case 'store.putBin': store.set(args.name, method === 'store.put' ? args.text : args.b64); return true;
       case 'store.getBin': return store.has(args.name) ? store.get(args.name) : null;
@@ -212,6 +212,32 @@ const site = http.createServer((q, s) => {
   await call('/api/library'); await call('/api/library'); await call('/api/games?rescan=1');
   const rev2 = (await (await call('/api/state')).json()).rev;
   ok(rev1 === rev2, 'asking for the game list again is not a change (' + rev1 + ' then ' + rev2 + ')');
+
+  // 7c. the console under the kind of load a phone really makes: a burst of picture requests, a picture too big to decode,
+  // spare connections that never send a request, downloads that the phone drops half way, and a log that never holds the code
+  const photos = path.join(fake, 'user/av_contents/photo/CUSA10001');
+  cp.execFileSync('python3', ['-I', '-c', 'from PIL import Image; Image.effect_noise((4200, 3000), 60).convert("RGB").save("' + photos + '/huge.jpg", quality=80)']);
+  fs.writeFileSync(path.join(fake, 'user/av_contents/video/CUSA10001/long.mp4'), Buffer.alloc(24 * 1024 * 1024, 7));
+  const caps = (await (await call('/api/captures?kind=photo')).json()).items;
+  const burst = await Promise.all(Array.from({ length: 40 }, (_, i) => call('/api/pic?p=' + encodeURIComponent(caps[i % caps.length].p)).then(async (r) => ({ s: r.status, n: (await r.arrayBuffer()).byteLength }))));
+  ok(burst.length === 40 && burst.every((b) => b.s === 200 || b.s === 404), 'forty pictures asked for at once all get an answer (' + burst.filter((b) => b.s === 200).length + ' pictures, ' + burst.filter((b) => b.s === 404).length + ' none)');
+  const huge = await call('/api/pic?p=' + encodeURIComponent('/user/av_contents/photo/CUSA10001/huge.jpg'));
+  ok(huge.status === 404, 'a 12 million pixel picture is not decoded (' + huge.status + ')');
+  const idle = Array.from({ length: 6 }, () => net.connect(PORT, '127.0.0.1'));
+  await sleep(300);
+  const t0 = Date.now();
+  const st = await call('/api/state');
+  ok(st.status === 200 && Date.now() - t0 < 2000, 'six idle connections do not stop the page being served (' + (Date.now() - t0) + ' ms)');
+  idle.forEach((c) => c.destroy());
+  for (let i = 0; i < 20; i++) {
+    await new Promise((res) => { const c = net.connect(PORT, '127.0.0.1', () => { c.write(`GET /api/get?k=${key}&p=/user/av_contents/video/CUSA10001/long.mp4 HTTP/1.1\r\nHost: x\r\nRange: bytes=0-\r\n\r\n`); }); c.once('data', () => { c.resetAndDestroy ? c.resetAndDestroy() : c.destroy(); res(); }); c.on('error', () => res()); });
+  }
+  const after = await call('/api/state');
+  ok(after.status === 200, 'twenty downloads dropped half way leave the console running');
+  const logText = fs.readFileSync(path.join(fake, 'data/handset/handset.log'), 'utf8');
+  ok(/web \d+ \([\d.]+\): GET \/api\/pic\?/.test(logText) && !logText.split('\n').filter((l) => /\] web |web \d+ \(/.test(l)).some((l) => l.includes(key)), 'the log says what was asked, and never the code');
+  ok(/first connection: receive timeout 0, send timeout 0/.test(logText), 'the socket options are accepted');
+  fs.unlinkSync(path.join(photos, 'huge.jpg')); fs.unlinkSync(path.join(fake, 'user/av_contents/video/CUSA10001/long.mp4'));
 
   // 8. what the sign-in page says: a remembered code that stopped working is not a "wrong" code, and a lockout says so
   await page.close();   // its polling is signed in from the same address, and every good request clears the count of wrong ones

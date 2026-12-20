@@ -7,13 +7,18 @@
 #include <vector>
 
 #define APP_NAME    "Handset"
-#define APP_VERSION "1.04"
+#define APP_VERSION "1.05"
 
 // Logging: goes to stdout (GoldHEN klog on console) and to the log file.
 void log_init(const std::string& path);
 void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 
 std::string strf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+
+// Crash notes. A console gives no crash report, so the app keeps a short note of what each thread is doing ("crumbs") and,
+// if the process dies from a signal or an uncaught C++ exception, writes the signal and those notes to the log first.
+void crash_init();
+void crumb_set(int slot, const std::string& what);   // slot 0 = screen thread, 1.. = web workers; "" = idle
 
 // Path helpers (always '/' separated)
 std::string path_join(const std::string& a, const std::string& b);
