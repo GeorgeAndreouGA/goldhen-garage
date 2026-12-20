@@ -47,7 +47,8 @@ struct Title {
 
 struct Library {
     std::vector<Title> titles;
-    bool db_ok = false;
+    bool db_ok = false;       // app.db opened
+    bool db_listed = false;   // ...and a list of games was found in it (only then can a folder be "not listed")
     std::string db_err;
     int db_games = 0;
     std::vector<std::string> notes;  // layout facts for the log and the Notes page

@@ -243,6 +243,72 @@ static void add_files(std::vector<Part>& parts, PartKind kind, const std::string
     }
 }
 
+// What the console's database says about one title.
+struct DbRow { std::string name, cat; uint64_t bytes = 0; };
+
+// The console keeps one browse table PER USER: tbl_appbrowse_0279637799 (the user's id as ten decimal digits). Some notes and
+// tools call it plain tbl_appbrowse, so both count.
+static bool is_browse_table(const std::string& name) { return lower(name).compare(0, 13, "tbl_appbrowse") == 0; }
+
+static bool hidden_db_id(const std::string& id) { return id.size() < 4 || id.compare(0, 4, "NPXS") == 0; }
+
+// The same title is listed once per user: keep the first name, the biggest size.
+static void merge_db_row(std::map<std::string, DbRow>& db, const std::string& id, const DbRow& row)
+{
+    auto it = db.find(id);
+    if (it == db.end()) { db[id] = row; return; }
+    DbRow& o = it->second;
+    if (o.name.empty()) o.name = row.name;
+    if (o.cat.empty()) o.cat = row.cat;
+    if (row.bytes > o.bytes) o.bytes = row.bytes;
+}
+
+// Adds the games of one browse table. False if the table has no titleId column.
+static bool read_game_table(const SqliteFile& f, const DbTable& t, std::map<std::string, DbRow>& db)
+{
+    int cId = t.col("titleId"), cName = t.col("titleName"), cSize = t.col("contentSize"), cCat = t.col("category"), cVis = t.col("visible");
+    if (cId < 0) return false;
+    f.scan(t, [&](const std::vector<DbValue>& r) {
+        std::string id = trim(r[cId].text());
+        if (hidden_db_id(id)) return true;
+        std::string cat = cCat >= 0 ? r[cCat].text() : "";
+        if (cCat >= 0 && !wanted_category(cat)) return true;
+        if (cVis >= 0 && !r[cVis].is_null() && r[cVis].integer() == 0) return true;
+        DbRow row;
+        row.name = cName >= 0 ? trim(r[cName].text()) : "";
+        row.cat = cat;
+        if (cSize >= 0 && r[cSize].integer() > 0) row.bytes = (uint64_t)r[cSize].integer();
+        merge_db_row(db, id, row);
+        return true;
+    });
+    return true;
+}
+
+// tbl_appinfo is a key/value list per title (titleId, key, val): TITLE, CATEGORY, ... Used when no browse table is there.
+static bool read_appinfo(const SqliteFile& f, std::map<std::string, DbRow>& db)
+{
+    const DbTable* t = f.table("tbl_appinfo");
+    if (!t) return false;
+    int cId = t->col("titleId"), cKey = t->col("key"), cVal = t->col("val");
+    if (cId < 0 || cKey < 0 || cVal < 0) return false;
+    std::map<std::string, DbRow> rows;
+    f.scan(*t, [&](const std::vector<DbValue>& r) {
+        std::string key = r[cKey].text();
+        if (key != "TITLE" && key != "CATEGORY") return true;
+        DbRow& row = rows[trim(r[cId].text())];
+        (key == "TITLE" ? row.name : row.cat) = trim(r[cVal].text());
+        return true;
+    });
+    bool any = false;
+    for (auto& kv : rows) {
+        if (hidden_db_id(kv.first)) continue;
+        if (!kv.second.cat.empty() && !wanted_category(kv.second.cat)) continue;
+        merge_db_row(db, kv.first, kv.second);
+        any = true;
+    }
+    return any;
+}
+
 void library_scan(Library& lib, const Library* old)
 {
     g_library_gen++;
@@ -250,34 +316,27 @@ void library_scan(Library& lib, const Library* old)
     (void)old;
 
     // 1. what the console's own database lists
-    struct DbRow { std::string name, cat; uint64_t bytes = 0; };
     std::map<std::string, DbRow> db;
+    int db_tables = 0;
     {
         SqliteFile f;
         std::string err;
         if (f.open(platform_path("/system_data/priv/mms/app.db"), err)) {
-            const DbTable* t = f.table("tbl_appbrowse");
-            if (!t) t = f.table("tbl_contentinfo");
-            if (t) {
-                int cId = t->col("titleId"), cName = t->col("titleName"), cSize = t->col("contentSize"), cCat = t->col("category"), cVis = t->col("visible");
-                if (cId >= 0) {
-                    f.scan(*t, [&](const std::vector<DbValue>& r) {
-                        std::string id = trim(r[cId].text());
-                        if (id.size() < 4 || id.compare(0, 4, "NPXS") == 0) return true;
-                        std::string cat = cCat >= 0 ? r[cCat].text() : "";
-                        if (cCat >= 0 && !wanted_category(cat)) return true;
-                        if (cVis >= 0 && !r[cVis].is_null() && r[cVis].integer() == 0) return true;
-                        DbRow row;
-                        row.name = cName >= 0 ? trim(r[cName].text()) : "";
-                        row.cat = cat;
-                        if (cSize >= 0 && r[cSize].integer() > 0) row.bytes = (uint64_t)r[cSize].integer();
-                        db[id] = row;
-                        return true;
-                    });
-                }
-            }
             fresh.db_ok = true;
+            // one browse table per user (tbl_appbrowse_0279637799), every user's list counts
+            for (const DbTable& t : f.tables())
+                if (is_browse_table(t.name) && read_game_table(f, t, db)) db_tables++;
+            if (!db_tables)
+                if (const DbTable* ci = f.table("tbl_contentinfo")) { if (read_game_table(f, *ci, db)) db_tables++; }
+            if (!db_tables && read_appinfo(f, db)) db_tables++;   // the title list: TITLE + CATEGORY per titleId
+            fresh.db_listed = db_tables > 0;
             fresh.db_games = (int)db.size();
+            if (!fresh.db_listed) {
+                // say what the file holds, so a report from a console shows what to adapt to
+                std::string names;
+                for (const DbTable& t : f.tables()) names += (names.empty() ? "" : ", ") + t.name;
+                fresh.notes.push_back("database tables: " + (names.empty() ? std::string("none") : names));
+            }
         } else {
             fresh.db_err = err;
         }
@@ -295,7 +354,9 @@ void library_scan(Library& lib, const Library* old)
     fresh.notes.push_back(strf("/user/app: %s", local_is_dir(app_root) ? "found" : "not found"));
     fresh.notes.push_back(strf("/user/patch: %s", local_is_dir(patch_root) ? "found" : "not found"));
     fresh.notes.push_back(strf("/user/addcont: %s", local_is_dir(add_root) ? "found" : "not found"));
-    fresh.notes.push_back(strf("database: %s", fresh.db_ok ? strf("%d titles", fresh.db_games).c_str() : (fresh.db_err.empty() ? "unreadable" : fresh.db_err.c_str())));
+    fresh.notes.push_back(strf("database: %s", !fresh.db_ok ? (fresh.db_err.empty() ? "unreadable" : fresh.db_err.c_str())
+                               : fresh.db_listed ? strf("%d titles in %d list%s", fresh.db_games, db_tables, db_tables == 1 ? "" : "s").c_str()
+                               : "opened, but no list of games in it"));
 
     int layout_logged = 0;
     for (const std::string& id : ids) {
@@ -385,7 +446,7 @@ void library_scan(Library& lib, const Library* old)
         }
         if (sfo.empty()) t.inventory.push_back({V_FLAW, "Title info", "param.sfo is missing, so the console cannot show or start this title properly"});
         else if (t.icon.empty()) t.inventory.push_back({V_UNSURE, "Title info", "icon0.png is missing: the title shows without its picture"});
-        if (fresh.db_ok && !t.in_db && t.has_folder) t.inventory.push_back({V_UNSURE, "Database", "the folder exists but the console does not list this title (left over from an interrupted install or delete)"});
+        if (fresh.db_listed && !t.in_db && t.has_folder) t.inventory.push_back({V_UNSURE, "Database", "the folder exists but the console does not list this title (left over from an interrupted install or delete)"});
 
         fresh.titles.push_back(std::move(t));
     }

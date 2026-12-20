@@ -49,8 +49,50 @@ static void queue_all(const Library& lib, Depth depth)
         }
 }
 
-int main()
+// `library_test layout <peruser|plain|appinfo|empty>`: only the scan, against a console whose app.db keeps its game list that way.
+static int layout_main(const std::string& layout)
 {
+    std::string err;
+    platform_init(err);
+    local_mkdirs(platform_data_dir());
+    Library lib;
+    library_scan(lib, nullptr);
+    bool listed = layout != "empty";
+    std::string note;
+    for (const std::string& n : lib.notes) if (n.compare(0, 9, "database:") == 0) note = n;
+    printf("  [%s] %s\n", layout.c_str(), note.c_str());
+    CHECK(lib.titles.size() == (listed ? 15u : 14u), "%s: every title the folders or the database know is found (got %d)", layout.c_str(), (int)lib.titles.size());
+    CHECK(lib.db_ok, "%s: app.db opens", layout.c_str());
+    CHECK(lib.db_listed == listed, "%s: a list of games %s found", layout.c_str(), listed ? "is" : "is not");
+    int in_db = 0, named = 0, dbitem = 0;
+    for (const Title& t : lib.titles) {
+        if (t.in_db) in_db++;
+        if (t.in_db && t.name != t.id) named++;
+        for (const Check& c : t.inventory) if (c.name == "Database") dbitem++;
+    }
+    if (listed) {
+        // 13 store games and emby_ps4 are listed; CUSA90013 is only a folder; the system app is hidden
+        CHECK(lib.db_games == 14, "%s: 14 titles listed, got %d", layout.c_str(), lib.db_games);
+        CHECK(in_db == 14, "%s: 14 titles are known to the console, got %d", layout.c_str(), in_db);
+        CHECK(named == in_db, "%s: every listed title has its name", layout.c_str());
+        Title* stray = find(lib, "CUSA90013");
+        CHECK(stray && !stray->in_db && dbitem == 1, "%s: only the folder the console does not list is called out (%d)", layout.c_str(), dbitem);
+        if (layout == "peruser") CHECK(note.find("in 2 lists") != std::string::npos, "both users' lists are read: %s", note.c_str());
+    } else {
+        CHECK(lib.db_games == 0 && in_db == 0, "%s: nothing is listed", layout.c_str());
+        // the console has not said which folders are leftovers, so Loupe must not call any of them that
+        CHECK(dbitem == 0, "%s: no folder is called 'not listed by the console' when there was no list to compare with (%d)", layout.c_str(), dbitem);
+        bool names = false;
+        for (const std::string& n : lib.notes) if (n.find("database tables:") != std::string::npos && n.find("tbl_misc") != std::string::npos) names = true;
+        CHECK(names, "%s: the tables the file does hold are written down", layout.c_str());
+    }
+    printf("library_test layout %s: %d checks passed, %d failed\n", layout.c_str(), g_ok, g_fail);
+    return g_fail ? 1 : 0;
+}
+
+int main(int argc, char** argv)
+{
+    if (argc >= 3 && std::string(argv[1]) == "layout") return layout_main(argv[2]);
     std::string err;
     platform_init(err);
     local_mkdirs(platform_data_dir());
