@@ -40,7 +40,7 @@ static void draw_empty_note()
     App& A = g_app;
     std::string body;
     if (!A.facts.db_ok) body = "The console's game list could not be read (" + (A.facts.db_err.empty() ? std::string("no reason given") : A.facts.db_err) + "). The Notes page shows what was found.";
-    else body = "No games were found on this console. Install something and come back.";
+    else body = "No games were found on this console. The Notes page shows what was found, and /data/tally/log.txt lists the tables in the console's database.";
     draw_note(560, 360, 800, "nothing to count", body, -0.8f, 7);
 }
 
