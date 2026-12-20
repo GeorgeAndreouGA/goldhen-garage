@@ -6,6 +6,8 @@ Uplink looks like a piece of airmail (cream paper, a red and blue border, ticket
 
 **Tested on a PS4: not yet.** It builds, links and runs in a desktop test build, where every screen was clicked through and the uploads and downloads were checked byte for byte. MEGA was also tried against the real MEGA servers with a throwaway account, both ways. Nobody has run it on a console, and Google Drive, Dropbox and OneDrive have only been tried against a local stand-in for their servers, because each of them needs its own registration first (see [SETUP.md](SETUP.md)). If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
 
+**1.03 fixes the first console report:** on a real PS4 version 1.02 could not reach MEGA at all. The cause was the console's name lookup, which the toolchain's C library cannot do (details [below](#network-on-the-console)), so no server name could be turned into an address. 1.03 does its own lookup. That has been checked against a stand-in DNS server and the real MEGA servers from a PC, but not yet on a console.
+
 ![home](screenshots/home.jpg)
 *(Desktop test build with a fake file tree, not a console capture. The same goes for every picture on this page.)*
 
@@ -181,6 +183,22 @@ If you build your own copy, you can bake your IDs in by creating `source/src/cli
 ```cpp
 static const char* kBuiltinClients = R"({"google.client_id":"...","google.client_secret":"...","microsoft.client_id":"...","dropbox.app_key":"..."})";
 ```
+
+## Network on the console
+
+The C library that the PS4 toolchain provides cannot look up a server name on a real console: it opens its DNS socket with Linux's flag values and the console's FreeBSD-based system refuses them, so every lookup fails with "System error". Uplink 1.02 used that library and could not reach any service. Since 1.03 `src/dns.cpp` does the lookup itself: it asks the DNS servers the console is set to (read from the console's network settings) over a plain UDP socket, then tries Sony's own resolver, then your router (most routers answer DNS questions), and only if none of those answers asks public DNS (1.1.1.1, then 8.8.8.8). The sockets themselves use the console's own option numbers and wait with `poll()`, because the console ignores socket timeouts.
+
+If something cannot connect, `/data/uplink/log.txt` says which step failed. At start-up it lists the console's network state and DNS servers, and every new connection logs lines like these:
+
+```
+net: libSceNet load 0x0, sceNetInit 0x0; console address 192.168.1.20 mask 255.255.255.0
+DNS: servers [192.168.1.1] (sceNetGetDnsInfo rc=0x0 192.168.1.1 0.0.0.0; NetCtl primary rc=0x0 '192.168.1.1' secondary rc=0x0 '')
+DNS: g.api.mega.co.nz -> 66.203.125.13 via 192.168.1.1
+net: connected to g.api.mega.co.nz (66.203.125.13):443 in 31 ms
+net: TLS to g.api.mega.co.nz ready in 212 ms (TLSv1.2, TLS-ECDHE-RSA-WITH-CHACHA20-POLY1305-SHA256)
+```
+
+A failed step is logged instead (`DNS: server ... could not resolve ...`, `net: POST g.api.mega.co.nz/cs failed: ...`, `MEGA: the API answered HTTP ...`). Passwords and sign-in tokens are never written to the log (file names can appear when a transfer is retried).
 
 ## How MEGA works here
 

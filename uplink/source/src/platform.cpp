@@ -26,6 +26,7 @@ int jbc_jailbreak_cred(struct jbc_cred*);
 int jbc_set_cred(const struct jbc_cred*);
 int sceRandomGetRandomNumber(void* buf, size_t size);
 int sceNetCtlInit(void);
+int sceNetInit(void);
 }
 #else
 #include <ifaddrs.h>
@@ -57,6 +58,9 @@ extern "C" int mbedtls_hardware_poll(void* data, unsigned char* output, size_t l
 #ifdef __PS4__
 
 static int g_initial_user = -1;
+static int g_net_load_rc = 0, g_net_init_rc = 0;
+
+std::string platform_net_status() { return strf("libSceNet load 0x%x, sceNetInit 0x%x", (unsigned)g_net_load_rc, (unsigned)g_net_init_rc); }
 
 bool platform_init(std::string& err)
 {
@@ -81,10 +85,11 @@ bool platform_init(std::string& err)
     sceSysmoduleLoadModule(ORBIS_SYSMODULE_RANDOM);
     sceSysmoduleLoadModule(ORBIS_SYSMODULE_IME_DIALOG);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NETCTL);
-    sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NET);
+    g_net_load_rc = (int)sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NET);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_COMMON_DIALOG);
     sceCommonDialogInitialize();
     sceNetCtlInit();
+    g_net_init_rc = sceNetInit();   // before any lookup or socket use; harmless if the console already did it
 
     OrbisUserServiceInitializeParams p;
     p.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
@@ -150,6 +155,7 @@ static std::string host_root()
 
 bool platform_init(std::string& err) { (void)err; return true; }
 void platform_shutdown() {}
+std::string platform_net_status() { return "host build"; }
 
 bool platform_net_info(NetInfo& out)
 {
