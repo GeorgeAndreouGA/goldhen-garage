@@ -1,16 +1,15 @@
-// Loupe - the worker: one background thread that proofs files and asks Sony about updates while the screen keeps drawing.
-// The screens never touch a file or a socket. They queue work here and collect results; only the UI thread changes the library.
+// Loupe - the worker: one background thread that checks files while the screen keeps drawing.
+// The screens never touch a file. They queue work here and collect results; only the UI thread changes the library.
 #pragma once
 
 #include "common.h"
 #include "pkgcheck.h"
-#include "updates.h"
 
-enum JobKind { JOB_PART = 0, JOB_LOOSE, JOB_EDITION };
+enum JobKind { JOB_PART = 0, JOB_LOOSE };
 
 struct JobItem {
     JobKind kind = JOB_PART;
-    std::string key;        // title id (JOB_PART, JOB_EDITION) or the file's path (JOB_LOOSE)
+    std::string key;        // title id (JOB_PART) or the file's path (JOB_LOOSE)
     std::string path;       // file to check
     std::string label;      // what the darkroom says: "Game name - Update"
     Depth depth = D_LOOK;
@@ -21,7 +20,6 @@ struct JobItem {
 struct JobResult {
     JobItem item;
     FileProof proof;        // JOB_PART / JOB_LOOSE
-    Edition ed;             // JOB_EDITION
     bool ok = true;
 };
 
@@ -36,7 +34,6 @@ struct JobsView {
     double rate = 0;              // bytes a second, over the batch so far
     double eta = -1;              // seconds left, -1 while unknown
     bool proving = false;         // the batch holds at least one full proof
-    std::string note;             // "Sony's server could not be reached" and the like
     std::vector<JobItem> upcoming;   // the next few items
 };
 

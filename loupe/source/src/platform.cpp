@@ -14,8 +14,6 @@
 #include <orbis/Sysmodule.h>
 #include <orbis/UserService.h>
 #include <orbis/SystemService.h>
-#include <orbis/Net.h>
-extern "C" int sceRandomGetRandomNumber(void* buf, size_t size);
 extern "C" {
 // From third_party/libjbc/jailbreak.h (that header brings its own libc typedefs, so it is not included here).
 struct jbc_cred {
@@ -26,20 +24,6 @@ struct jbc_cred {
 int jbc_get_cred(struct jbc_cred*);
 int jbc_jailbreak_cred(struct jbc_cred*);
 int jbc_set_cred(const struct jbc_cred*);
-}
-
-// mbedTLS entropy source (MBEDTLS_ENTROPY_HARDWARE_ALT): the console has no /dev/urandom we can rely on.
-extern "C" int mbedtls_hardware_poll(void* data, unsigned char* output, size_t len, size_t* olen)
-{
-    (void)data;
-    size_t done = 0;
-    while (done < len) {
-        size_t chunk = len - done > 64 ? 64 : len - done;   // sceRandom accepts at most 64 bytes per call
-        if (sceRandomGetRandomNumber(output + done, chunk) < 0) break;
-        done += chunk;
-    }
-    *olen = done;
-    return done == len ? 0 : -1;
 }
 
 static int g_initial_user = -1;
@@ -62,10 +46,6 @@ bool platform_init(std::string& err)
         err = "Jailbreak ran, but the console's folders are not visible.";
         return false;
     }
-    sceSysmoduleLoadModule(ORBIS_SYSMODULE_RANDOM);
-    // musl's resolver asks libSceNet for the DNS servers: without it the first host name lookup kills the app.
-    if ((int32_t)sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NET) < 0 || sceNetInit() < 0)
-        logf("network: libSceNet did not load, host names will not resolve");
     OrbisUserServiceInitializeParams p;
     p.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
     sceUserServiceInitialize(&p);
@@ -153,16 +133,6 @@ double now_s() { return (double)sceKernelReadTsc() / (double)sceKernelGetTscFreq
 #else // ---------------------------------------------------------------- host test build
 
 #include <pthread.h>
-#include <sys/random.h>
-
-extern "C" int mbedtls_hardware_poll(void* data, unsigned char* output, size_t len, size_t* olen)
-{
-    (void)data;
-    ssize_t n = getrandom(output, len, 0);
-    if (n < 0) return -1;
-    *olen = (size_t)n;
-    return 0;
-}
 
 static std::string host_root()
 {

@@ -118,7 +118,7 @@ void draw_develop()
     bool found = false;
     const Pic* pic = g_jv.busy ? current_pic(420, found) : nullptr;
     float prog = g_jv.file_total ? (float)((double)g_jv.file_done / (double)g_jv.file_total) : 0.0f;
-    bool proof = g_jv.current.depth == D_PROOF && g_jv.current.kind != JOB_EDITION;
+    bool proof = g_jv.current.depth == D_PROOF;
     float dev = proof ? prog : 0.0f;
     // the solution moves a little: the frame sways in the tray
     float sway = sinf(ui_time() * 1.4f) * 2.0f;
@@ -127,7 +127,7 @@ void draw_develop()
     else ui_text_center(tx + tw / 2, ty + tw / 2 - 30, "--", 60, kDim, F_EDGE_B);
     // red light over everything in the tray
     ui_fill(tx + 25, ty + 25, 420, 420, 0x30FF2A10);
-    ui_text(tx + 6, ty + tw + 14, g_jv.current.kind == JOB_EDITION ? "ASKING SONY" : proof ? "DEVELOPING" : "A QUICK LOOK", 21, kAmber, F_EDGE_M, 0, 5);
+    ui_text(tx + 6, ty + tw + 14, proof ? "DEVELOPING" : "A QUICK LOOK", 21, kAmber, F_EDGE_M, 0, 5);
 
     // timer
     int rx = 640;
@@ -160,7 +160,6 @@ void draw_develop()
     }
     int flawed = attention_count();
     if (flawed > 0) ui_text(rx, ly + 150, strf("%d TITLE%s WITH PROBLEMS SO FAR", flawed, flawed == 1 ? "" : "S"), 24, 0xFFFF6B5E, F_EDGE_B, 0, 4);
-    if (!g_jv.note.empty()) ui_paragraph(rx, ly + 190, 1060, g_jv.note, 21, 0xFFFFC27A, F_BODY, 28, 3);
 
     // next in the tray
     int by = TABLE_Y + 696;

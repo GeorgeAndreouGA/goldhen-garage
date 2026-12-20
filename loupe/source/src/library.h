@@ -3,7 +3,6 @@
 
 #include "common.h"
 #include "pkgcheck.h"
-#include "updates.h"
 
 enum PartKind { PK_GAME = 0, PK_PATCH, PK_ADDON, PK_INFO };
 
@@ -32,19 +31,17 @@ struct Title {
     uint32_t need_fw = 0;     // firmware the installed game asks for
     bool in_db = false;       // the console's database lists it
     bool has_folder = false;  // /user/app/<id> exists
-    bool retail = false;      // a store game (updates can be looked up)
+    bool retail = false;      // a store game (CUSA#####, PCAS#####...), as opposed to homebrew
     std::string icon;         // path of icon0.png
     uint64_t bytes = 0;
     std::vector<Part> parts;
     std::vector<Check> inventory;   // things found missing or odd without reading any file
-    Edition ed;
 
     Verdict verdict() const;                 // worst of everything; V_NONE until something was checked
     bool full() const;                       // every file got a full proof
     bool looked() const;
     int64_t checked_at() const;
     int problems() const;                    // how many parts / inventory items are FLAWED
-    Edition::State edition_state() const;
     const Part* worst_part() const;
 };
 
@@ -56,7 +53,11 @@ struct Library {
     std::vector<std::string> notes;  // layout facts for the log and the Notes page
 };
 
-// Reads the console. `old` (may be null) lends its checks and update answers to titles that are still there.
+bool is_store_title(const std::string& id);
+// Counts every change to the library, the loose packages and the settings: screens keep pictures of themselves until it moves.
+extern uint32_t g_library_gen;
+
+// Reads the console. `old` (may be null) lends its checks to titles that are still there.
 void library_scan(Library& lib, const Library* old);
 // Marks a part's proof (after a job delivered it): applies the seal and the "every package" rule, stores it in the history.
 void library_accept(Library& lib, const std::string& title_id, int part_index, const FileProof& p);
@@ -64,9 +65,6 @@ void library_recompute(Library& lib);
 // History file with the last proof of each file (and its PFS fingerprint: the seal).
 void history_load();
 void history_save();
-// Remembered update answers
-void editions_load(Library& lib);
-void editions_save(const Library& lib);
 
 // ---- loose packages: .pkg files lying on a USB drive or in /data/pkg (not installed, so there is no title around them)
 struct Loose {

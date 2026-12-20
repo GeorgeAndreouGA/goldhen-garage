@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "ui_internal.h"
+#include "padevents.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +9,7 @@
 #include <sys/time.h>
 #include <map>
 #include <deque>
+#include <pthread.h>
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_STATIC
@@ -36,6 +38,9 @@ static bool g_cross_confirms = true;
 static SDL_Window* g_win = nullptr;
 static SDL_Surface* g_surf = nullptr;
 static int g_pad = -1;
+// Everything is drawn into ordinary memory and copied to the window's pixels once per frame: the many soft shadows and inks
+// read the pixels they cover, which is slow on memory the video hardware shares.
+static std::vector<uint32_t> g_back;
 #else
 static std::vector<uint32_t> g_host_fb;
 #endif
@@ -358,9 +363,46 @@ void ui_polyline(const float* xy, int n, float t, uint32_t color)
     for (int i = 0; i + 1 < n; i++) ui_line(xy[2 * i], xy[2 * i + 1], xy[2 * i + 2], xy[2 * i + 3], t, color);
 }
 
+// A rectangle with straight sides (paper cards, mostly): coverage is worked out per row and column instead of per pixel and edge.
+static bool poly_is_box(const float* xy, int n, float& x0, float& y0, float& x1, float& y1)
+{
+    if (n != 4) return false;
+    const float e = 1e-3f;
+    if (fabsf(xy[1] - xy[3]) > e || fabsf(xy[2] - xy[4]) > e || fabsf(xy[5] - xy[7]) > e || fabsf(xy[6] - xy[0]) > e) return false;
+    x0 = fminf(xy[0], xy[2]); x1 = fmaxf(xy[0], xy[2]);
+    y0 = fminf(xy[1], xy[5]); y1 = fmaxf(xy[1], xy[5]);
+    return x1 > x0 && y1 > y0;
+}
+
+static void fill_box(float fx0, float fy0, float fx1, float fy1, uint32_t color)
+{
+    Rgb c(color);
+    int xa = std::max(0, (int)floorf(fx0)), xb = std::min(SCREEN_W, (int)ceilf(fx1));
+    int ya = std::max(0, (int)floorf(fy0)), yb = std::min(SCREEN_H, (int)ceilf(fy1));
+    if (xb <= xa || yb <= ya) return;
+    std::vector<float> cx((size_t)(xb - xa));
+    for (int x = xa; x < xb; x++) cx[(size_t)(x - xa)] = fminf(fx1, (float)x + 1) - fmaxf(fx0, (float)x);
+    bool solid = c.a == 255 && g_blend == BL_NORMAL;
+    uint32_t px = 0xFF000000u | (c.r << 16) | (c.g << 8) | c.b;
+    for (int y = ya; y < yb; y++) {
+        float cy = fminf(fy1, (float)y + 1) - fmaxf(fy0, (float)y);
+        if (cy <= 0) continue;
+        uint32_t* row = g_px + (size_t)y * g_pitch;
+        for (int x = xa; x < xb; x++) {
+            float cov = cx[(size_t)(x - xa)] * cy;
+            if (cov >= 0.999f && solid) { row[x] = px; continue; }
+            if (cov <= 0) continue;
+            uint32_t a = (uint32_t)(cov * c.a + 0.5f);
+            if (a) blend_px(x, y, c, a);
+        }
+    }
+}
+
 void ui_poly(const float* xy, int n, uint32_t color)
 {
     if (n < 3) return;
+    float bx0, by0, bx1, by1;
+    if (poly_is_box(xy, n, bx0, by0, bx1, by1)) { fill_box(bx0, by0, bx1, by1, color); return; }
     float minx = xy[0], maxx = xy[0], miny = xy[1], maxy = xy[1];
     for (int i = 1; i < n; i++) {
         minx = fminf(minx, xy[2 * i]); maxx = fmaxf(maxx, xy[2 * i]);
@@ -550,10 +592,6 @@ void ui_button_icon(int x, int y, int size, uint32_t btn, uint32_t color)
 
 // ---------------------------------------------------------------- input
 
-#ifdef __PS4__
-static uint32_t g_prev = 0;
-static int g_hold = 0;
-#endif
 static std::deque<uint32_t> g_injected;
 
 void ui_inject_buttons(uint32_t b) { g_injected.push_back(b); }
@@ -642,6 +680,44 @@ static uint32_t with_confirm(uint32_t b)
     return b;
 }
 
+#ifdef __PS4__
+// The pad is read by its own thread, 250 times a second, and every press is queued. A frame of the app takes a tenth of a
+// second or more to paint on the console, and a tap lasts about as long: reading the pad once per frame lost most of them,
+// which felt like buttons that needed pressing two or three times.
+namespace {
+struct InLock {    // made with pthread_mutex_init, the way jobs.cpp does: the console's pthread does not take the static initialiser the C headers give
+    pthread_mutex_t m;
+    InLock() { pthread_mutex_init(&m, nullptr); }
+};
+InLock g_in_lock;
+std::deque<uint32_t> g_in_queue;
+bool g_in_thread = false;
+volatile bool g_in_stop = false;
+uint32_t g_prev = 0;          // polling fallback
+int g_hold = 0;
+
+const uint32_t kRepeatKeys = BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT;
+
+void* input_main(void*)
+{
+    PadEvents pe;
+    pe.repeat_keys = kRepeatKeys;
+    while (!g_in_stop) {
+        bool repeated = false;
+        uint32_t ev = pe.feed(read_raw(), now_s(), repeated);
+        if (ev) {
+            pthread_mutex_lock(&g_in_lock.m);
+            // a held direction must not pile up behind a slow frame: the cursor would run on after the finger has left
+            if (g_in_queue.size() < 64 && !(repeated && g_in_queue.size() >= 2)) g_in_queue.push_back(ev);
+            pthread_mutex_unlock(&g_in_lock.m);
+        }
+        sleep_ms(4);
+    }
+    return nullptr;
+}
+}
+#endif
+
 uint32_t ui_buttons()
 {
     if (!g_injected.empty()) {
@@ -652,40 +728,79 @@ uint32_t ui_buttons()
 #ifndef __PS4__
     return with_confirm(script_next());
 #else
+    if (g_in_thread) {
+        uint32_t b = 0;
+        pthread_mutex_lock(&g_in_lock.m);
+        if (!g_in_queue.empty()) { b = g_in_queue.front(); g_in_queue.pop_front(); }
+        pthread_mutex_unlock(&g_in_lock.m);
+        return with_confirm(b);
+    }
+    // no thread (it could not be started): read the pad here, once per call
     uint32_t cur = read_raw();
     uint32_t pressed = cur & ~g_prev;
-    const uint32_t rep = BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT;
-    if (cur & rep & g_prev) {
-        // Auto-repeat after ~0.4 s, then every 2 frames
-        if (++g_hold > 12 && (g_hold % 2) == 0) pressed |= cur & rep;
+    if (cur & kRepeatKeys & g_prev) {
+        if (++g_hold > 12 && (g_hold % 2) == 0) pressed |= cur & kRepeatKeys;
     } else g_hold = 0;
     g_prev = cur;
     return with_confirm(pressed);
 #endif
 }
 
+bool ui_input_pending()
+{
+#ifdef __PS4__
+    bool more = false;
+    if (g_in_thread) {
+        pthread_mutex_lock(&g_in_lock.m);
+        more = !g_in_queue.empty();
+        pthread_mutex_unlock(&g_in_lock.m);
+    }
+    return more || !g_injected.empty();
+#else
+    return !g_injected.empty();
+#endif
+}
+
+void ui_flush_input()
+{
+    g_injected.clear();
+#ifdef __PS4__
+    pthread_mutex_lock(&g_in_lock.m);
+    g_in_queue.clear();
+    pthread_mutex_unlock(&g_in_lock.m);
+#endif
+}
+
 // ---------------------------------------------------------------- frame
 
-#ifndef __PS4__
 static double g_frame_t0 = 0;
-#endif
 
 void ui_begin_frame()
 {
-#ifndef __PS4__
     g_frame_t0 = ui_time();
-#endif
     g_blend = BL_NORMAL;
     g_grain = false;
     const std::vector<uint32_t>& bg = (g_room_mode == 1 && !g_bg_safe.empty()) ? g_bg_safe : g_bg;
     for (int y = 0; y < SCREEN_H; y++) memcpy(g_px + (size_t)y * g_pitch, bg.data() + (size_t)y * SCREEN_W, SCREEN_W * 4);
 }
 
-void ui_idle() { usleep(33000); }
+void ui_idle()
+{
+#ifdef __PS4__
+    usleep(8000);      // short, so a press that arrived while nothing was drawn is answered at once
+#else
+    usleep(33000);
+#endif
+}
 
 void ui_end_frame()
 {
 #ifdef __PS4__
+    {
+        const uint32_t* src = g_back.data();
+        uint8_t* dst = (uint8_t*)g_surf->pixels;
+        for (int y = 0; y < SCREEN_H; y++) memcpy(dst + (size_t)y * g_surf->pitch, src + (size_t)y * SCREEN_W, (size_t)SCREEN_W * 4);
+    }
     SDL_UpdateWindowSurface(g_win);
 #else
     if (getenv("LOUPE_PROFILE")) {
@@ -696,7 +811,48 @@ void ui_end_frame()
         if (++n == 60) { logf("frame draw: avg %.2f ms, worst %.2f ms", sum / n, worst); sum = worst = 0; n = 0; }
     }
 #endif
+#ifdef __PS4__
+    // the time the frame took counts towards the pause: a slow frame must not be followed by another 33 ms of nothing
+    double spent = ui_time() - g_frame_t0;
+    if (spent < 0.016) usleep((unsigned)((0.016 - spent) * 1e6));
+#else
     usleep(33000);
+#endif
+}
+
+// ---------------------------------------------------------------- snapshots
+
+static std::vector<uint32_t> g_snap[SNAP_SLOTS];
+static uint64_t g_snap_key[SNAP_SLOTS] = {0, 0};
+
+static bool snapshots_off()
+{
+    static int off = -1;
+    if (off < 0) off = getenv("LOUPE_NOCACHE") ? 1 : 0;      // host tests compare cached and uncached pictures
+    return off == 1;
+}
+
+bool ui_snapshot_restore(int slot, uint64_t key)
+{
+    if (snapshots_off() || slot < 0 || slot >= SNAP_SLOTS || !key || g_snap_key[slot] != key) return false;
+    for (int y = 0; y < SCREEN_H; y++) memcpy(g_px + (size_t)y * g_pitch, g_snap[slot].data() + (size_t)y * SCREEN_W, (size_t)SCREEN_W * 4);
+    return true;
+}
+
+void ui_snapshot_save(int slot, uint64_t key)
+{
+    if (snapshots_off() || slot < 0 || slot >= SNAP_SLOTS) return;
+    if (g_snap[slot].empty()) g_snap[slot].resize((size_t)SCREEN_W * SCREEN_H);
+    for (int y = 0; y < SCREEN_H; y++) memcpy(g_snap[slot].data() + (size_t)y * SCREEN_W, g_px + (size_t)y * g_pitch, (size_t)SCREEN_W * 4);
+    g_snap_key[slot] = key;
+}
+
+void ui_snapshot_patch(int slot, int x, int y, int w, int h)
+{
+    if (snapshots_off() || slot < 0 || slot >= SNAP_SLOTS || !g_snap_key[slot]) return;
+    int x0 = std::max(0, x), y0 = std::max(0, y), x1 = std::min(SCREEN_W, x + w), y1 = std::min(SCREEN_H, y + h);
+    if (x1 <= x0) return;
+    for (int yy = y0; yy < y1; yy++) memcpy(g_px + (size_t)yy * g_pitch + x0, g_snap[slot].data() + (size_t)yy * SCREEN_W + x0, (size_t)(x1 - x0) * 4);
 }
 
 bool ui_load_fonts(const std::string& font_dir, std::string& err)
@@ -722,11 +878,14 @@ bool ui_init(const std::string& font_dir, std::string& err)
     if (!g_win) { err = std::string("SDL_CreateWindow: ") + SDL_GetError(); return false; }
     g_surf = SDL_GetWindowSurface(g_win);
     if (!g_surf) { err = std::string("SDL_GetWindowSurface: ") + SDL_GetError(); return false; }
-    g_px = (uint32_t*)g_surf->pixels;
-    g_pitch = g_surf->pitch / 4;
+    g_back.assign((size_t)SCREEN_W * SCREEN_H, C_ROOM);
+    g_px = g_back.data();
+    g_pitch = SCREEN_W;
     scePadInit();
     g_pad = scePadOpen(platform_initial_user(), 0, 0, NULL);
     if (g_pad < 0) logf("scePadOpen failed: 0x%08x", g_pad);
+    g_in_thread = g_pad >= 0 && thread_start(input_main, nullptr, 256 * 1024, "loupe-pad");
+    if (g_pad >= 0 && !g_in_thread) logf("input thread did not start: the pad is read once per frame");
 #else
     g_host_fb.assign((size_t)SCREEN_W * SCREEN_H, C_ROOM);
     g_px = g_host_fb.data();
@@ -740,6 +899,8 @@ bool ui_init(const std::string& font_dir, std::string& err)
 void ui_shutdown()
 {
 #ifdef __PS4__
+    g_in_stop = true;
+    sleep_ms(30);
     if (g_pad >= 0) scePadClose(g_pad);
     if (g_win) SDL_DestroyWindow(g_win);
     SDL_Quit();

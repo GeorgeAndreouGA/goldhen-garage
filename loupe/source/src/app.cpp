@@ -31,15 +31,15 @@ void settings_load()
         bool on = v == "1";
         if (k == "homebrew") g_app.set.homebrew = on;
         else if (k == "look_at_start") g_app.set.look_at_start = on;
-        else if (k == "ask_at_start") g_app.set.ask_at_start = on;
     }
 }
 
 void settings_save()
 {
-    std::string t = strf("homebrew=%d\nlook_at_start=%d\nask_at_start=%d\n", g_app.set.homebrew ? 1 : 0, g_app.set.look_at_start ? 1 : 0, g_app.set.ask_at_start ? 1 : 0);
+    std::string t = strf("homebrew=%d\nlook_at_start=%d\n", g_app.set.homebrew ? 1 : 0, g_app.set.look_at_start ? 1 : 0);
     local_mkdirs(platform_data_dir());
     write_text_file(settings_path(), t);
+    g_library_gen++;
 }
 
 void App::toast_say(const std::string& s)
@@ -52,9 +52,6 @@ void App::reload()
 {
     library_scan(lib, &lib);
     loose_scan(loose);
-    int64_t newest = 0;
-    for (const Title& t : lib.titles) newest = std::max(newest, t.ed.when);
-    last_asked = newest;
     logf("scan: %d titles, %d loose packages", (int)lib.titles.size(), (int)loose.size());
     for (const std::string& n : lib.notes) logf("scan: %s", n.c_str());
 }
@@ -106,21 +103,6 @@ void queue_loose(const Loose& l, Depth depth, bool front)
     jobs_add(it, front);
 }
 
-void queue_editions(const Title* only)
-{
-    for (const Title& t : g_app.lib.titles) {
-        if (!t.retail) continue;
-        if (only && only != &t) continue;
-        if (!only && !g_app.is_shown(t)) continue;
-        JobItem it;
-        it.kind = JOB_EDITION;
-        it.key = t.id;
-        it.label = t.name + " - ask Sony";
-        it.depth = D_LOOK;
-        jobs_add(it, only != nullptr);
-    }
-}
-
 void queue_start()
 {
     if (g_app.set.look_at_start) {
@@ -142,14 +124,6 @@ void queue_start()
         }
     }
     for (const Loose& l : g_app.loose) queue_loose(l, D_LOOK, false);
-    if (g_app.set.ask_at_start) {
-        int64_t now = platform_now();
-        for (const Title& t : g_app.lib.titles) {
-            if (!t.retail || !g_app.is_shown(t)) continue;
-            if (t.ed.looked && now - t.ed.when < 6 * 3600) continue;   // asked a few hours ago: Sony's answer has not changed
-            queue_editions(&t);
-        }
-    }
 }
 
 // ---------------------------------------------------------------- results
@@ -168,23 +142,14 @@ int app_pump()
                 break;
             }
             g_app.hist_dirty = true;
-        } else if (r.item.kind == JOB_LOOSE) {
+        } else {
             loose_accept(g_app.loose, r.proof);
             g_app.hist_dirty = true;
-        } else {
-            for (Title& t : g_app.lib.titles) {
-                if (t.id != r.item.key) continue;
-                if (r.ok) { t.ed = r.ed; g_app.last_asked = std::max(g_app.last_asked, r.ed.when); }
-                else t.ed.err = r.ed.err;
-                break;
-            }
-            g_app.ed_dirty = true;
         }
     }
     g_jv = jobs_view();
     if (!g_jv.busy && jobs_idle()) {
         if (g_app.hist_dirty) { history_save(); g_app.hist_dirty = false; }
-        if (g_app.ed_dirty) { editions_save(g_app.lib); g_app.ed_dirty = false; }
     }
     return merged;
 }
@@ -201,12 +166,6 @@ int unsure_count()
 {
     int n = 0;
     for (const Title& t : g_app.lib.titles) if (g_app.is_shown(t) && t.verdict() == V_UNSURE) n++;
-    return n;
-}
-int behind_count()
-{
-    int n = 0;
-    for (const Title& t : g_app.lib.titles) if (g_app.is_shown(t) && t.edition_state() == Edition::BEHIND) n++;
     return n;
 }
 int unchecked_count()
@@ -292,35 +251,14 @@ void draw_stamp(float cx, float cy, float w, float h, float angle_deg, const std
     }
 }
 
-void draw_update_flag(float cx, float cy, const std::string& ver, float angle_deg, uint32_t seed)
-{
-    float a = angle_deg * 3.14159265f / 180.0f;
-    int tw = ui_text_width(ver, 22, F_BODY_B);
-    float w = (float)tw + 56;
-    ui_tape(cx, cy, w, 40, angle_deg, 0xFFF1D45B, seed);
-    // an arrow pointing up, drawn with the pen
-    float ax = -w / 2 + 22;
-    float p0x, p0y, p1x, p1y, p2x, p2y, b0x, b0y;
-    rot_pt(cx, cy, a, ax, -11, p0x, p0y);
-    rot_pt(cx, cy, a, ax - 8, 0, p1x, p1y);
-    rot_pt(cx, cy, a, ax + 8, 0, p2x, p2y);
-    rot_pt(cx, cy, a, ax, 11, b0x, b0y);
-    float tri[6] = {p0x, p0y, p1x, p1y, p2x, p2y};
-    ui_poly(tri, 3, 0xFF2A2418);
-    ui_line(p0x, p0y + 4, b0x, b0y, 4.0f, 0xFF2A2418);
-    float tx, ty;
-    rot_pt(cx, cy, a, 14, 0, tx, ty);
-    ui_text_tilted(tx, ty, ver, 22, F_BODY_B, 0xFF2A2418, angle_deg);
-}
-
 // ---------------------------------------------------------------- the frame around the pages
 
-void draw_chrome(int tab)
+void draw_chrome_static(int tab)
 {
     ui_text(58, 20, "LOUPE", 70, C_EDGE, F_EDGE_B, 0, 8);
-    ui_text(62, 94, "GAME BACKUP AND UPDATE CHECKER", 15, C_EDGE_DIM, F_EDGE_M, 0, 5);
+    ui_text(62, 94, "GAME BACKUP CHECKER", 15, C_EDGE_DIM, F_EDGE_M, 0, 5);
 
-    static const char* names[TAB_COUNT] = {"TABLE", "EDITIONS", "LOOSE PRINTS", "NOTES"};
+    static const char* names[TAB_COUNT] = {"TABLE", "LOOSE PRINTS", "NOTES"};
     int x = 520;
     ui_text(x - 66, 38, "L1", 17, C_EDGE_DIM, F_EDGE_M, 0, 2);
     for (int i = 0; i < TAB_COUNT; i++) {
@@ -333,14 +271,18 @@ void draw_chrome(int tab)
     ui_text(x - 24, 38, "R1", 17, C_EDGE_DIM, F_EDGE_M, 0, 2);
 
     // what the shelf looks like in two numbers
-    int flawed = attention_count(), unsure = unsure_count(), behind = behind_count();
-    std::string a = strf("%d FLAWED", flawed), b = strf("%d UNSURE", unsure), c = strf("%d BEHIND", behind);
+    int flawed = attention_count(), unsure = unsure_count(), unchecked = unchecked_count();
+    std::string a = strf("%d FLAWED", flawed), b = strf("%d UNSURE", unsure), c = strf("%d NOT CHECKED", unchecked);
     int rx = SCREEN_W - 58;
     int wc = ui_text_width(c, 24, F_EDGE_M, 3), wb = ui_text_width(b, 24, F_EDGE_M, 3), wa = ui_text_width(a, 24, F_EDGE_M, 3);
-    ui_text(rx - wc, 36, c, 24, behind ? C_YELLOW : C_EDGE_DIM, F_EDGE_M, 0, 3);
+    ui_text(rx - wc, 36, c, 24, unchecked ? C_YELLOW : C_EDGE_DIM, F_EDGE_M, 0, 3);
     ui_text(rx - wc - 34 - wb, 36, b, 24, unsure ? 0xFFE5B84A : C_EDGE_DIM, F_EDGE_M, 0, 3);
     ui_text(rx - wc - 34 - wb - 34 - wa, 36, a, 24, flawed ? 0xFFFF6B5E : C_EDGE_DIM, F_EDGE_M, 0, 3);
+}
 
+void draw_chrome_busy()
+{
+    int rx = SCREEN_W - 58;
     // the worker, when it is busy and the darkroom is not showing
     if (g_jv.busy && !g_app.develop) {
         std::string s = strf("DEVELOPING  %d / %d", std::min(g_jv.done + 1, g_jv.total), g_jv.total);
@@ -350,6 +292,12 @@ void draw_chrome(int tab)
         ui_fill(520, 112, 1342, 3, 0x40E8A133);
         ui_fill(520, 112, (int)(1342 * f), 3, C_SAFE);
     }
+}
+
+void draw_chrome(int tab)
+{
+    draw_chrome_static(tab);
+    draw_chrome_busy();
 }
 
 void draw_hints(const std::vector<Hint>& hints)
@@ -423,12 +371,6 @@ std::string save_report()
     };
     section("FLAWED", [](const Title& tt) { return tt.verdict() == V_FLAW; }, problems);
     section("UNSURE", [](const Title& tt) { return tt.verdict() == V_UNSURE; }, problems);
-    section("UPDATES AVAILABLE", [](const Title& tt) { return tt.edition_state() == Edition::BEHIND; }, [](const Title& tt) {
-        std::string s = strf("   latest %s", tt.ed.latest.c_str());
-        if (tt.ed.size) s += ", " + human_size(tt.ed.size);
-        if (tt.ed.sys_ver) s += ", needs firmware " + fw_text(tt.ed.sys_ver);
-        return s + "\n";
-    });
     section("CHECKED AND SOUND", [](const Title& tt) { return tt.verdict() == V_SOUND; }, [](const Title& tt) { return strf("   %s\n", tt.full() ? "full proof" : "quick look"); });
     section("NOT CHECKED", [](const Title& tt) { return !tt.looked(); }, [](const Title&) { return std::string(); });
     if (!g_app.loose.empty()) {
@@ -454,55 +396,83 @@ std::string save_report()
 
 static void dim_screen() { ui_fill(0, 0, SCREEN_W, SCREEN_H, 0xB0050607); }
 
+static uint32_t g_dialog_serial = 0;
+
 bool confirm_dialog(const std::string& title, const std::string& body, const std::string& yes, const std::string& no, const std::function<void()>& backdrop)
 {
+    uint32_t serial = ++g_dialog_serial;
+    bool dirty = true;
+    double last = -10;
     for (;;) {
         uint32_t b = ui_buttons();
-        app_pump();
+        if (app_pump()) dirty = true;
         if (b & BTN_ACCEPT) return true;
         if (b & BTN_BACK) return false;
+        if (b || ui_time() - last > 1.0) dirty = true;
+        if (ui_input_pending()) continue;      // answer what is waiting before painting
+        if (!dirty) { ui_idle(); continue; }
         ui_begin_frame();
-        backdrop();
-        dim_screen();
-        int w = 860, h = 330, x = (SCREEN_W - w) / 2, y = (SCREEN_H - h) / 2 - 20;
-        ui_card(x, y, w, h, 0, C_PAPER, 77u, 140);
-        ui_text(x + 48, y + 36, title, 40, C_FORM_BLUE, F_EDGE_B, 0, 3);
-        ui_line((float)x + 48, (float)y + 88, (float)x + w - 48, (float)y + 88, 2.0f, 0x80314F8A);
-        ui_paragraph(x + 48, y + 106, w - 96, body, 25, C_INK, F_BODY, 34, 4);
-        int ky = y + h - 66;
-        ui_button_icon(x + 48, ky, 30, platform_cross_confirms() ? BTN_CROSS : BTN_CIRCLE, C_INK);
-        ui_text(x + 90, ky, yes, 26, C_INK, F_BODY_B);
-        int bx = x + w / 2 + 40;
-        ui_button_icon(bx, ky, 30, platform_cross_confirms() ? BTN_CIRCLE : BTN_CROSS, C_INK);
-        ui_text(bx + 42, ky, no, 26, C_INK, F_BODY);
+        // everything in this dialog stands still: the page behind it, the dimming and the card are painted once
+        uint64_t key = SnapKey().add(0xD1).add(serial).add(g_library_gen).get();
+        if (!ui_snapshot_restore(SNAP_DIALOG, key)) {
+            backdrop();
+            dim_screen();
+            int w = 860, h = 330, x = (SCREEN_W - w) / 2, y = (SCREEN_H - h) / 2 - 20;
+            ui_card(x, y, w, h, 0, C_PAPER, 77u, 140);
+            ui_text(x + 48, y + 36, title, 40, C_FORM_BLUE, F_EDGE_B, 0, 3);
+            ui_line((float)x + 48, (float)y + 88, (float)x + w - 48, (float)y + 88, 2.0f, 0x80314F8A);
+            ui_paragraph(x + 48, y + 106, w - 96, body, 25, C_INK, F_BODY, 34, 4);
+            int ky = y + h - 66;
+            ui_button_icon(x + 48, ky, 30, platform_cross_confirms() ? BTN_CROSS : BTN_CIRCLE, C_INK);
+            ui_text(x + 90, ky, yes, 26, C_INK, F_BODY_B);
+            int bx = x + w / 2 + 40;
+            ui_button_icon(bx, ky, 30, platform_cross_confirms() ? BTN_CIRCLE : BTN_CROSS, C_INK);
+            ui_text(bx + 42, ky, no, 26, C_INK, F_BODY);
+            ui_snapshot_save(SNAP_DIALOG, key);
+        }
         ui_end_frame();
+        dirty = false;
+        last = ui_time();
     }
 }
 
 int menu_dialog(const std::string& title, const std::vector<std::string>& items, const std::function<void()>& backdrop)
 {
+    uint32_t serial = ++g_dialog_serial;
     int sel = 0;
+    bool dirty = true;
+    double last = -10;
     for (;;) {
         uint32_t b = ui_buttons();
-        app_pump();
+        if (app_pump()) dirty = true;
         if (b & BTN_UP) sel = (sel + (int)items.size() - 1) % (int)items.size();
         if (b & BTN_DOWN) sel = (sel + 1) % (int)items.size();
         if (b & BTN_ACCEPT) return sel;
         if (b & (BTN_BACK | BTN_OPTIONS)) return -1;
+        if (b || ui_time() - last > 1.0) dirty = true;
+        if (ui_input_pending()) continue;
+        if (!dirty) { ui_idle(); continue; }
         ui_begin_frame();
-        backdrop();
-        dim_screen();
         int rows = (int)items.size();
         int w = 760, h = 150 + rows * 64, x = (SCREEN_W - w) / 2, y = (SCREEN_H - h) / 2 - 20;
-        ui_card(x, y, w, h, 0, C_PAPER, 91u, 140);
-        ui_text(x + 48, y + 30, title, 38, C_FORM_BLUE, F_EDGE_B, 0, 3);
-        ui_line((float)x + 48, (float)y + 80, (float)x + w - 48, (float)y + 80, 2.0f, 0x80314F8A);
+        // the page behind, the dimming and the empty card are painted once; only the lines of the menu are painted again
+        uint64_t key = SnapKey().add(0xD2).add(serial).add(g_library_gen).get();
+        if (!ui_snapshot_restore(SNAP_DIALOG, key)) {
+            backdrop();
+            dim_screen();
+            ui_card(x, y, w, h, 0, C_PAPER, 91u, 140);
+            ui_text(x + 48, y + 30, title, 38, C_FORM_BLUE, F_EDGE_B, 0, 3);
+            ui_line((float)x + 48, (float)y + 80, (float)x + w - 48, (float)y + 80, 2.0f, 0x80314F8A);
+            ui_snapshot_save(SNAP_DIALOG, key);
+        }
         for (int i = 0; i < rows; i++) {
             int ry = y + 100 + i * 64;
             if (i == sel) ui_marker_line((float)x + 40, (float)ry + 24, (float)x + w - 40, (float)ry + 24, 40.0f, 0xB0F3CF35, 300u + (uint32_t)i);
             ui_text(x + 64, ry + 6, items[(size_t)i], 29, C_INK, i == sel ? F_BODY_B : F_BODY);
         }
         ui_end_frame();
+        dirty = false;
+        last = ui_time();
     }
 }
 
