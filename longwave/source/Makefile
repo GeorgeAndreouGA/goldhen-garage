@@ -5,7 +5,7 @@
 # First run ./deps/build-deps.sh (mbedTLS) and ./deps/build-fdk.sh ps4 once; set OO_PS4_TOOLCHAIN.
 
 TITLE       := Longwave
-VERSION     := 1.00
+VERSION     := 1.01
 TITLE_ID    := LWAV00001
 CONTENT_ID  := IV0000-LWAV00001_00-LONGWAVEPS400000
 
@@ -27,7 +27,7 @@ LIBS        := -lc -lkernel -lc++ -lSceUserService -lSceVideoOut -lSceAudioOut -
                -lSceNet -lSceNetCtl -lSceImeDialog -lSceCommonDialog -lSceRandom -lSceSystemService
 DEPLIBS     := $(DEPS_PS4)/lib/libfdkaac.a $(DEPS_PS4)/lib/libmbedtls.a $(DEPS_PS4)/lib/libmbedx509.a $(DEPS_PS4)/lib/libmbedcrypto.a \
                $(DEPS_PS4)/lib/libeverest.a $(DEPS_PS4)/lib/libp256m.a
-LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib
+LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib --wrap=socket
 
 PKGTOOL     := $(TOOLCHAIN)/bin/linux/PkgTool.Core
 ASSETS      := $(wildcard assets/fonts/*) assets/cacert.pem assets/tuner.jpg assets/book.jpg

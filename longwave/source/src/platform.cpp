@@ -12,6 +12,7 @@
 #include <orbis/UserService.h>
 #include <orbis/SystemService.h>
 #include <orbis/Net.h>
+#include <orbis/NetCtl.h>
 #include <orbis/CommonDialog.h>
 extern "C" int sceRandomGetRandomNumber(void* buf, size_t size);
 #else
@@ -78,8 +79,11 @@ bool platform_init(std::string& err)
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_COMMON_DIALOG);
     sceCommonDialogInitialize();
     // musl's resolver asks libSceNet for the DNS servers: without it the first host name lookup kills the app (Emberly, 2026-11).
+    // libSceNetCtl tells us the DNS servers and the router (src/dns.cpp).
     if ((int32_t)sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NET) < 0 || sceNetInit() < 0)
         logf("network: libSceNet did not load, host names will not resolve");
+    if ((int32_t)sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NETCTL) < 0 || sceNetCtlInit() < 0)
+        logf("network: libSceNetCtl did not start, the DNS servers will not be read from the console's settings");
     sceUserServiceInitialize(nullptr);
     sceUserServiceGetInitialUser(&g_user);
     if (!local_mkdirs(platform_data_dir())) logf("cannot create %s", platform_data_dir().c_str());

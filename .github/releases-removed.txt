@@ -28,3 +28,4 @@ handset-v1.02
 handset-v1.03
 tally-v1.00
 tally-v1.01
+longwave-v1.00
