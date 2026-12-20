@@ -294,7 +294,9 @@ def build(root, empty=False, no_tracker=False, year=2026, now=None):
     dbp = f"{root}/system_data/priv/mms/app.db"
     if os.path.exists(dbp): os.remove(dbp)
     con = sqlite3.connect(dbp)
-    con.execute("""create table tbl_appbrowse (titleId TEXT, contentId TEXT, titleName TEXT, metaDataPath TEXT, lastAccessTime TEXT, contentStatus INTEGER,
+    BT = "tbl_appbrowse_0279637799"   # a real console keeps one browse table per user (the user id as ten digits)
+    con.execute("create table tbl_appinfo (titleId TEXT, key TEXT, val TEXT, PRIMARY KEY (titleId, key))")
+    con.execute(f"""create table {BT} (titleId TEXT, contentId TEXT, titleName TEXT, metaDataPath TEXT, lastAccessTime TEXT, contentStatus INTEGER,
         onDisc INTEGER, parentalLevel INTEGER, visible INTEGER, sortPriority INTEGER, pathInfo INTEGER, lastAccessIndex INTEGER, dispLocation INTEGER,
         canRemove INTEGER, category TEXT, contentType INTEGER, contentSize INTEGER, installDate TEXT, uiCategory TEXT, PRIMARY KEY (titleId))""")
     sessions = []
@@ -341,14 +343,15 @@ def build(root, empty=False, no_tracker=False, year=2026, now=None):
         else: when = now - timedelta(days=idle if idle else 3 + i)
         if idle > 100: when = now - timedelta(days=idle)
         inst = datetime(year - 1, 1 + (i * 5) % 12, 1 + (i * 7) % 27, 12, 0, tzinfo=timezone.utc)
-        con.execute("insert into tbl_appbrowse values (?,?,?,?,?,0,0,5,1,100,0,?,5,1,'gd',0,?,?,'game')", (gid, f"IV0000-{gid}_00-FAKE", name, f"/user/appmeta/{gid}",
+        con.execute(f"insert into {BT} values (?,?,?,?,?,0,0,5,1,100,0,?,5,1,'gd',0,?,?,'game')", (gid, f"IV0000-{gid}_00-FAKE", name, f"/user/appmeta/{gid}",
                     when.strftime("%Y-%m-%d %H:%M:%S.000"), 200 - i, int(gb * 1024 ** 3), inst.strftime("%Y-%m-%d")))
         os.makedirs(f"{root}/user/appmeta/{gid}", exist_ok=True)
         icon(motif, pal, i * 31 + 7).save(f"{root}/user/appmeta/{gid}/icon0.png")
     for j, (hid, hname, _) in enumerate(HOMEBREW):
-        con.execute("insert into tbl_appbrowse values (?,?,?,?,?,0,0,5,1,100,0,?,5,1,'gd',0,?,?,'game')", (hid, f"IV0001-{hid}_00-FAKE", hname, f"/user/appmeta/{hid}",
+        con.execute(f"insert into {BT} values (?,?,?,?,?,0,0,5,1,100,0,?,5,1,'gd',0,?,?,'game')", (hid, f"IV0001-{hid}_00-FAKE", hname, f"/user/appmeta/{hid}",
                     (now - timedelta(days=2 + j)).strftime("%Y-%m-%d %H:%M:%S.000"), 100 + j, 60 * 1024 ** 2, "2026-01-05"))
-    con.execute("insert into tbl_appbrowse values ('NPXS20001','IV0000-NPXS20001_00-X','Internet Browser','/x','2026-12-01 10:00:00.000',0,0,5,1,100,0,1,5,1,'gda',0,0,'2025-01-01','game')")
+    for gid, name, *_ in GAMES: con.execute("insert into tbl_appinfo values (?,'TITLE',?), (?,'CATEGORY','gd')", (gid, name, gid))
+    con.execute(f"insert into {BT} values ('NPXS20001','IV0000-NPXS20001_00-X','Internet Browser','/x','2026-12-01 10:00:00.000',0,0,5,1,100,0,1,5,1,'gda',0,0,'2025-01-01','game')")
     con.commit(); con.close()
     sessions.sort(key=lambda s: s[1])
     with open(f"{root}/data/tally/sessions.tsv", "w") as f:

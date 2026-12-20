@@ -45,20 +45,20 @@ def make_ps4_like(path, wal=False, page=4096, enc=None):
     if page != 4096: con.execute(f"pragma page_size={page}")
     if enc: con.execute(f"pragma encoding='{enc}'")
     if wal: con.execute("pragma journal_mode=WAL"); con.execute("pragma wal_autocheckpoint=0")
-    con.execute("""create table tbl_appbrowse (titleId TEXT, contentId TEXT, titleName TEXT, metaDataPath TEXT, lastAccessTime TEXT,
+    con.execute("""create table tbl_appbrowse_0279637799 (titleId TEXT, contentId TEXT, titleName TEXT, metaDataPath TEXT, lastAccessTime TEXT,
         contentStatus INTEGER, onDisc INTEGER, parentalLevel INTEGER DEFAULT 5, visible INTEGER, sortPriority INTEGER, pathInfo INTEGER,
         lastAccessIndex INTEGER, dispLocation INTEGER, canRemove INTEGER, category TEXT, contentType INTEGER, "pathInfo2" INTEGER,
         contentSize INTEGER, installDate TEXT, uiCategory TEXT, gatingEntitlementJson TEXT, PRIMARY KEY (titleId))""")
     con.execute("create table tbl_version (key TEXT PRIMARY KEY, value TEXT)")
     con.execute("create table tbl_iconinfo_0123456789 (id INTEGER PRIMARY KEY, titleId TEXT, playedTimeOnConsole INTEGER, lastPlayedDate TEXT, ratio REAL, blobby BLOB)")
-    con.execute("create index idx_x on tbl_appbrowse(titleName)")
+    con.execute("create index idx_x on tbl_appbrowse_0279637799(titleName)")
     con.execute("begin")
     for i in range(1200):
         tid = "CUSA%05d" % i
         name = random.choice(["Horizon", "Nier", "Witcher 3", "Ni no Kuni", "Pokémon", "ゼルダ", "Sekiro: 影 die", "x" * 300][:]) + f" {i}"
         gate = "{" + ",".join('"k%d":"%s"' % (k, "v" * random.randint(0, 200)) for k in range(random.randint(0, 40))) + "}"
         if i % 97 == 0: gate = "G" * 20000   # overflow pages
-        con.execute("insert into tbl_appbrowse values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        con.execute("insert into tbl_appbrowse_0279637799 values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (tid, "IV0000-%s_00-X" % tid, name, "/user/appmeta/" + tid, "2026-0%d-1%d 12:3%d:00.000" % (i % 9 + 1, i % 9, i % 10), 0, 0, 5, 1, 100, 0,
              i * 3, 5, 1, "gd" if i % 7 else "gp", 0, 0, random.choice([None, i * 1000003, 4_000_000_000 + i, 2**40]), None if i % 5 == 0 else "2026-01-02", "game", gate))
         if i < 80:
@@ -93,7 +93,7 @@ for name, kw in [("plain 4k", {}), ("plain 64k pages", {"page": 65536}), ("plain
 # WAL: the log has frames newer than the main file. Copy while the writer is still open (no checkpoint happened).
 p = os.path.join(tmp, "w.db")
 con = make_ps4_like(p, wal=True)
-con.execute("update tbl_appbrowse set titleName='RENAMED in wal' where titleId='CUSA00005'")
+con.execute("update tbl_appbrowse_0279637799 set titleName='RENAMED in wal' where titleId='CUSA00005'")
 con.execute("insert into tbl_iconinfo_0123456789 (titleId, playedTimeOnConsole) values ('CUSA99999', 424242)")
 snap = os.path.join(tmp, "snap"); os.makedirs(snap)
 for ext in ("", "-wal"): shutil.copy(p + ext, os.path.join(snap, "w.db" + ext))
@@ -104,6 +104,6 @@ allok &= check("wal snapshot", sp)
 # a WAL with a torn tail (uncommitted frames) must not show them
 shutil.copy(sp + "-wal", sp + "-wal.bak")
 con2 = sqlite3.connect(sp)
-print("wal snapshot sanity:", con2.execute("select titleName from tbl_appbrowse where titleId='CUSA00005'").fetchone())
+print("wal snapshot sanity:", con2.execute("select titleName from tbl_appbrowse_0279637799 where titleId='CUSA00005'").fetchone())
 con2.close()
 sys.exit(0 if allok else 1)

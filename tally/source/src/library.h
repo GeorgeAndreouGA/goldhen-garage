@@ -22,6 +22,7 @@ struct ConsoleFacts {
     size_t db_bytes = 0;
     bool wal = false;
     int games = 0;
+    std::string source;                      // where the game list came from: "1 browse table", "tbl_appinfo", "install folders"
     bool console_playtime = false;           // a per-user table with a play-time column was found
     std::string console_playtime_col;        // e.g. "tbl_iconinfo_0123.playedTimeOnConsole"
     std::vector<std::string> tables;         // "tbl_appbrowse (45 columns, 212 rows)"
