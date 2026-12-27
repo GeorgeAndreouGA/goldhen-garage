@@ -3,6 +3,7 @@
 #include "platform.h"
 
 #include <algorithm>
+#include <stdlib.h>
 #include <string.h>
 #include "../third_party/cJSON.h"
 
@@ -56,13 +57,21 @@ void load_hosts()
 // GET https://<server><path>; tries the servers in turn.
 bool api_get(const std::string& path, std::string& body, std::string& err)
 {
-    load_hosts();
     std::vector<std::string> hosts;
-    { Guard g(g_mx); hosts = g_hosts; }
+    std::string scheme = "https://";
+#ifndef __PS4__
+    // test builds: LONGWAVE_API=http://127.0.0.1:8099 names a stand-in directory (tests/mock_radio.py)
+    if (const char* e = getenv("LONGWAVE_API")) { scheme.clear(); hosts.push_back(e); }
+#endif
+    if (hosts.empty()) {
+        load_hosts();
+        Guard g(g_mx);
+        hosts = g_hosts;
+    }
     std::string last = "no server";
     for (size_t i = 0; i < hosts.size() && i < 4; i++) {
         HttpRequest req;
-        req.url = "https://" + hosts[i] + path;
+        req.url = scheme + hosts[i] + path;
         req.timeout_ms = 15000;
         req.max_body = 8u << 20;
         req.relax_on_cert_error = true;
@@ -86,7 +95,7 @@ bool station_playable(const Station& s)
     if (s.url.empty()) return false;
     std::string c = s.codec;
     for (auto& ch : c) ch = (char)toupper((unsigned char)ch);
-    if (c == "OGG" || c == "FLAC" || c == "FLV" || c == "MP4" || c.find("H.264") != std::string::npos) return false;
+    if (c == "OGG" || c == "FLAC" || c == "FLV" || c == "WMA" || c == "MP4" || c.find("H.264") != std::string::npos) return false;
     return true;
 }
 

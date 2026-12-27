@@ -51,7 +51,9 @@ bool thread_start(void* (*fn)(void*), void* arg, size_t stack_bytes, const char*
     scePthreadAttrInit(&attr);
     scePthreadAttrSetstacksize(&attr, stack_bytes);
     scePthreadAttrSetdetachstate(&attr, 1);   // PTHREAD_CREATE_DETACHED
-    if (scePthreadCreate(&th, &attr, (void*)fn, arg, name) != 0) return false;
+    const bool made = scePthreadCreate(&th, &attr, (void*)fn, arg, name) == 0;
+    scePthreadAttrDestroy(&attr);
+    if (!made) return false;
     if (boost) scePthreadSetprio(th, 256 + 64);   // above normal: the sound must not stutter while the screen is drawn
     return true;
 }
@@ -107,6 +109,12 @@ void platform_notify(const std::string& msg)
 
 void platform_hide_splash() { sceSystemServiceHideSplashScreen(); }
 
+void platform_close_app()
+{
+    sceSystemServiceLoadExec("exit", nullptr);
+    sceKernelSleep(5);   // the close arrives from outside; only if it never does is main() left to return
+}
+
 #else // ---------------------------------------------------------------- host test build
 
 #include <pthread.h>
@@ -155,5 +163,6 @@ std::string platform_asset_dir()
 }
 void platform_notify(const std::string& msg) { printf("[notify] %s\n", msg.c_str()); }
 void platform_hide_splash() {}
+void platform_close_app() {}
 
 #endif

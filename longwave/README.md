@@ -4,10 +4,18 @@ An internet radio for a jailbroken PS4 (GoldHEN). It plays live stations from [r
 
 Longwave looks like a 1950s valve table radio: a walnut cabinet with brass trim, a glass dial lit from behind with a red needle, a magic-eye tuning indicator, piano-key presets and two knobs. Everything is painted by code, down to the screws and the dust on the glass.
 
-**Tested on a PS4: partly.** Version 1.00 was started on a console (the screen drew at 60 frames a second), but it could not look up any host name, so it never reached the station directory. The C library on the console opens its DNS socket with flags the PlayStation kernel refuses; 1.01 does the lookup itself (see [Host names](#host-names)). 1.01 is not tested on a console yet. It builds, links and runs in a desktop test build, where every screen was clicked through and real stations were played (MP3 and AAC over HTTP and HTTPS, with song titles). The decoded sound was compared with ffmpeg's. The sound output is opened the way Lumen opens it, which is known to work on a PS4. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
+**Tested on a PS4: partly.** Version 1.00 was started on a console (the screen drew at 60 frames a second), but it could not look up any host name, so it never reached the station directory. The C library on the console opens its DNS socket with flags the PlayStation kernel refuses; 1.01 does the lookup itself (see [Host names](#host-names)). 1.01 and 1.02 are not tested on a console yet. Longwave builds, links and runs in a desktop test build, where every screen was clicked through and real stations were played (MP3 and AAC over HTTP and HTTPS, with song titles). The decoded sound was compared with ffmpeg's. The sound output is opened the way Lumen opens it, which is known to work on a PS4. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
 
 ![on air](screenshots/on-air.jpg)
 *(Desktop test build playing a real station, not a console capture.)*
+
+## What 1.02 fixes
+
+- Some AAC stations stayed silent for ever: ones joined in the middle of the sound, or labelled as MP3. So did short playlists served as plain text, and HLS stations that redirect. A plain stream the directory calls HLS now plays.
+- A station far down a long list now plays as chosen, a list page that fails to load is no longer skipped, and L2 / R2 jump exactly ten.
+- If the directory cannot be reached at start-up, the glass says why and it keeps trying.
+- "Static between stations: off" is silent everywhere, a 49th favourite no longer pushes one off the shelf, "Surprise me" cannot switch the set back on, and a held button no longer races on the console.
+- Long station names in Greek, Cyrillic or with accents are cut between letters instead of through one.
 
 ## Install
 
@@ -46,7 +54,7 @@ Press X on the main screen. Up and down move, L1 / R1 turn a page, X opens or pl
 - **Surprise me**
 - **Set-up**
 
-Choosing a station in a list puts the whole list on the dial, so you can keep tuning through its neighbours. Press **square** on a station to keep it. In the Favourites list, **triangle** moves a station to key 1.
+Choosing a station in a list puts the whole list on the dial, so you can keep tuning through its neighbours. Press **square** on a station to keep it (up to 48). In the Favourites list, **triangle** moves a station to key 1.
 
 ### Set-up
 
@@ -121,7 +129,11 @@ LONGWAVE_ROOT=/tmp/lw LONGWAVE_ASSETS=assets LONGWAVE_SCRIPT="!wait-dial W X W12
 
 Tests, in `tests/`:
 
-- `mock_radio.py` is a small station server: MP3, AAC, HE-AAC, ICY metadata, redirects, playlists, HLS, errors and a flaky station.
+`make test` runs them all on the desktop (about three minutes; needs `ffmpeg` and `python3`).
+
+- `run_tests.py` plays the mock server's stations through the stream engine and drives the app by script against a stand-in directory (a host-only setting, `LONGWAVE_API=http://127.0.0.1:8099`).
+- `ui_test.cpp` checks button auto-repeat, the stick, and that long names are cut between letters.
+- `mock_radio.py` is a small station server and stand-in directory: MP3, AAC, HE-AAC, ICY metadata, redirects, playlists, HLS, errors and a flaky station.
 - `mock_dns.py` is a small DNS server, and the driver of the host name test: `clang++ -std=c++17 -Isrc tests/dns_test.cpp src/dns.cpp src/common.cpp src/platform.cpp -lpthread -o bin/dns_test`, then `python3 tests/mock_dns.py bin/dns_test` (one and several addresses, a CNAME in front, wrong and garbage answers, no such name, a lost question, a silent server, the cache). `bin/dns_test --fuzz` throws every truncation and some 300,000 damaged answers at the parser. With `LONGWAVE_DNS=127.0.0.1:5353` the whole app resolves through that server, so `stream_test http://radio.test:8099/mp3` plays the mock station by name.
 - `stream_test.cpp` plays a URL through the stream engine and prints what it reports once a second: `LONGWAVE_WAV=out.wav` also saves the sound, which was compared with ffmpeg's decode (MP3 matches to within rounding, about 52 dB; AAC-LC and HE-AAC closely, the two decoders differing a little in their output stage).
 
