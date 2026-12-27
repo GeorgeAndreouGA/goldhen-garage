@@ -23,6 +23,8 @@ bool g_running = false;       // an item is being worked on
 JobItem g_current;
 bool g_cancel = false;
 bool g_started = false;
+bool g_stop = false;
+bool g_ended = false;
 uint64_t g_file_done = 0, g_file_total = 0;
 int g_batch_done = 0, g_batch_total = 0;
 uint64_t g_bytes_done = 0, g_bytes_total = 0;
@@ -35,11 +37,8 @@ void* worker_main(void*)
         JobItem it;
         {
             Guard g(g_lock);
-            if (g_queue.empty()) {
-                if (!g_running && g_batch_total > 0 && g_results.empty()) {
-                    // the batch is over: the next one starts counting from zero
-                }
-            } else {
+            if (g_stop) { g_ended = true; return nullptr; }
+            if (!g_queue.empty()) {
                 it = g_queue.front();
                 g_queue.pop_front();
                 g_current = it;
@@ -64,7 +63,6 @@ void* worker_main(void*)
             if (r.ok) g_results.push_back(r);
             g_batch_done++;
             g_bytes_done += it.bytes;
-            if (g_queue.empty()) { /* batch done: counters reset when the next item arrives */ }
         }
     }
     return nullptr;
@@ -76,7 +74,7 @@ void jobs_start()
 {
     if (g_started) return;
     g_started = true;
-    thread_start(worker_main, nullptr, 512 * 1024, "loupe-work");
+    if (!thread_start(worker_main, nullptr, 512 * 1024, "loupe-work")) { g_ended = true; logf("the worker thread did not start"); }
 }
 
 void jobs_add(const JobItem& item, bool front)
@@ -88,9 +86,16 @@ void jobs_add(const JobItem& item, bool front)
         g_batch_t0 = now_s();
         g_batch_proving = false;
     }
-    // the same file twice is the same work
-    for (auto& q : g_queue) if (q.kind == item.kind && q.path == item.path && q.key == item.key && q.depth >= item.depth) return;
-    if (g_running && g_current.kind == item.kind && g_current.path == item.path && g_current.key == item.key && g_current.depth >= item.depth) return;
+    // the same file twice is the same work; asked for now, it still moves to the head of the queue
+    for (size_t i = 0; i < g_queue.size(); i++) {
+        const JobItem& q = g_queue[i];
+        if (q.kind == item.kind && q.path == item.path && q.key == item.key && q.depth >= item.depth) {
+            if (front) { JobItem m = q; g_queue.erase(g_queue.begin() + (long)i); g_queue.push_front(m); }
+            return;
+        }
+    }
+    // (not when the running one has been told to stop: that one will not deliver)
+    if (g_running && !g_cancel && g_current.kind == item.kind && g_current.path == item.path && g_current.key == item.key && g_current.depth >= item.depth) return;
     if (front) g_queue.push_front(item); else g_queue.push_back(item);
     g_batch_total++;
     g_bytes_total += item.bytes;
@@ -103,6 +108,25 @@ void jobs_cancel()
     g_queue.clear();
     g_cancel = true;
     g_batch_total = g_batch_done + (g_running ? 1 : 0);
+    g_bytes_total = g_bytes_done + (g_running ? g_current.bytes : 0);
+}
+
+void jobs_shutdown()
+{
+    if (!g_started) return;
+    {
+        Guard g(g_lock);
+        g_stop = true;
+        g_cancel = true;
+        g_queue.clear();
+    }
+    for (int i = 0; i < 600; i++) {   // a proof notices within one read; a drive that hangs is not waited on for ever
+        {
+            Guard g(g_lock);
+            if (g_ended) return;
+        }
+        sleep_ms(5);
+    }
 }
 
 JobsView jobs_view()

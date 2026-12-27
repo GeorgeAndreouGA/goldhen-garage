@@ -31,6 +31,11 @@ static int g_initial_user = -1;
 bool platform_init(std::string& err)
 {
     // Sandbox escape. Needs a HEN that provides kexec (syscall 11): GoldHEN, Mira, etc.
+    // The user first: the controller is opened for this user, and the "cannot start" screen needs it too.
+    OrbisUserServiceInitializeParams p;
+    p.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
+    sceUserServiceInitialize(&p);
+    sceUserServiceGetInitialUser(&g_initial_user);
     struct jbc_cred cred;
     memset(&cred, 0, sizeof(cred));
     if (jbc_get_cred(&cred) != 0) {
@@ -46,18 +51,20 @@ bool platform_init(std::string& err)
         err = "Jailbreak ran, but the console's folders are not visible.";
         return false;
     }
-    OrbisUserServiceInitializeParams p;
-    p.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
-    sceUserServiceInitialize(&p);
-    sceUserServiceGetInitialUser(&g_initial_user);
     return true;
 }
 
-void platform_shutdown() {}
+void platform_shutdown()
+{
+    // Returning from main() ends in an exit call the console refuses to apps (it shows a crash instead of the home screen),
+    // so the system is asked to close us. Should that fail, return after all.
+    sceSystemServiceLoadExec("exit", NULL);
+    for (int i = 0; i < 100; i++) sceKernelUsleep(100000);
+}
 
 std::string platform_path(const std::string& p) { return p; }
 std::string platform_data_dir() { return "/data/loupe"; }
-std::vector<std::string> platform_appmeta_roots() { return {"/user/appmeta", "/system_data/priv/appmeta"}; }
+std::vector<std::string> platform_appmeta_roots() { return {"/user/appmeta", "/system_data/priv/appmeta", "/user/appmeta/external", "/system_data/priv/appmeta/external"}; }
 
 std::vector<std::string> platform_usb_roots(bool need_write)
 {
@@ -124,7 +131,9 @@ bool thread_start(void* (*fn)(void*), void* arg, size_t stack_bytes, const char*
     scePthreadAttrInit(&attr);
     scePthreadAttrSetstacksize(&attr, stack_bytes);
     scePthreadAttrSetdetachstate(&attr, 1);   // PTHREAD_CREATE_DETACHED
-    return scePthreadCreate(&th, &attr, (void*)fn, arg, name) == 0;
+    bool ok = scePthreadCreate(&th, &attr, (void*)fn, arg, name) == 0;
+    scePthreadAttrDestroy(&attr);   // a proof starts a thread for every part it reads: without this each one is left behind
+    return ok;
 }
 
 void sleep_ms(int ms) { sceKernelUsleep((unsigned)ms * 1000u); }
@@ -144,7 +153,7 @@ bool platform_init(std::string& err) { (void)err; return true; }
 void platform_shutdown() {}
 std::string platform_path(const std::string& p) { return host_root() + p; }
 std::string platform_data_dir() { return host_root() + "/data/loupe"; }
-std::vector<std::string> platform_appmeta_roots() { return {host_root() + "/user/appmeta"}; }
+std::vector<std::string> platform_appmeta_roots() { return {host_root() + "/user/appmeta", host_root() + "/user/appmeta/external", host_root() + "/system_data/priv/appmeta/external"}; }
 std::vector<std::string> platform_usb_roots(bool need_write)
 {
     (void)need_write;
@@ -164,7 +173,7 @@ int64_t platform_now()
     if (const char* n = getenv("LOUPE_NOW")) return (int64_t)strtoll(n, nullptr, 10);
     return (int64_t)time(nullptr);
 }
-bool platform_cross_confirms() { return true; }
+bool platform_cross_confirms() { return !getenv("LOUPE_CIRCLE"); }
 uint32_t platform_firmware()
 {
     if (const char* f = getenv("LOUPE_FW")) return (uint32_t)strtoul(f, nullptr, 0);
@@ -179,7 +188,9 @@ bool thread_start(void* (*fn)(void*), void* arg, size_t stack_bytes, const char*
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, stack_bytes);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    return pthread_create(&th, &attr, fn, arg) == 0;
+    bool ok = pthread_create(&th, &attr, fn, arg) == 0;
+    pthread_attr_destroy(&attr);
+    return ok;
 }
 void sleep_ms(int ms) { usleep((useconds_t)ms * 1000u); }
 double now_s()
@@ -190,3 +201,11 @@ double now_s()
     return ts.tv_sec + ts.tv_nsec / 1e9 - t0;
 }
 #endif
+
+// Extended storage is a drive the console formats for itself; games installed there live under /mnt/ext0 (some setups /mnt/ext1).
+std::vector<std::string> platform_storage_roots(const char* what)
+{
+    std::vector<std::string> r;
+    for (const char* base : {"/user/", "/mnt/ext0/user/", "/mnt/ext1/user/"}) r.push_back(platform_path(std::string(base) + what));
+    return r;
+}

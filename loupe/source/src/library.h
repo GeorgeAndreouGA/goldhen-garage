@@ -12,6 +12,7 @@ struct Part {
     std::string path;         // the file to check; "" when the part is missing altogether
     uint64_t size = 0;
     std::string missing;      // non-empty: expected but not there, and why
+    bool away = false;        // ...because it is on a drive that cannot be seen right now: unsure, not damage
 
     FileProof proof;          // the last check of this file
     bool have_proof = false;
@@ -76,7 +77,7 @@ struct Loose {
     bool stale = false;
     int64_t when = 0;
     std::string icon;                // ICON0.PNG bytes from the package
-    Verdict verdict() const { return have_proof ? proof.verdict : V_NONE; }
+    Verdict verdict() const { return have_proof && !stale ? proof.verdict : V_NONE; }   // an old result says nothing about new bytes
 };
 void loose_scan(std::vector<Loose>& out);
 void loose_accept(std::vector<Loose>& v, const FileProof& p);

@@ -20,6 +20,9 @@ const char* kFilters[3] = {"ALL", "ATTENTION", "NOT CHECKED"};
 const int kFilterCount = 3;
 }
 
+// The whole game is gone (as opposed to out of reach on a drive that cannot be seen).
+static bool is_gone(const Title& t) { return !t.parts.empty() && t.parts[0].kind == PK_GAME && !t.parts[0].missing.empty() && !t.parts[0].away; }
+
 // ---------------------------------------------------------------- film
 
 void draw_film_band(int x, int y, int w, int h, uint32_t seed, bool edge_print)
@@ -68,7 +71,7 @@ void draw_verdict_marks(Verdict v, bool full, bool gone, int x, int y, int size,
 void draw_frame(const Title& t, int x, int y, int size, bool selected, uint32_t seed, bool live)
 {
     Verdict v = t.verdict();
-    bool gone = !t.parts.empty() && t.parts[0].kind == PK_GAME && !t.parts[0].missing.empty();
+    bool gone = is_gone(t);
     bool full = t.full();
     bool working = live && g_jv.busy && g_jv.current.kind == JOB_PART && g_jv.current.key == t.id;
     if (gone) {
@@ -138,6 +141,43 @@ static void clamp_state(TableState& s, int n)
     int rows = (n + kPerStrip - 1) / kPerStrip;
     if (s.top > std::max(0, rows - kStrips)) s.top = std::max(0, rows - kStrips);
     if (s.top < 0) s.top = 0;
+}
+
+// What the page shows: the filtered list, or (while the loupe page is open) the games as listed when it was opened, so that the
+// one being read does not slide away when its result moves it elsewhere. The cursor follows its game.
+static std::vector<int> shown_list(TableState& s)
+{
+    std::vector<int> v;
+    if (s.detail) {
+        for (const std::string& id : s.sheet)
+            for (size_t i = 0; i < g_app.lib.titles.size(); i++)
+                if (g_app.lib.titles[i].id == id) { if (g_app.is_shown(g_app.lib.titles[i])) v.push_back((int)i); break; }
+    }
+    if (v.empty()) v = table_list(s.filter);
+    for (size_t i = 0; i < v.size(); i++)
+        if (g_app.lib.titles[(size_t)v[i]].id == s.sel_id) { s.sel = (int)i; break; }
+    if (s.sel >= (int)v.size()) s.sel = (int)v.size() - 1;
+    if (s.sel < 0) s.sel = 0;
+    s.sel_id = v.empty() ? std::string() : g_app.lib.titles[(size_t)v[(size_t)s.sel]].id;
+    return v;
+}
+
+// The cursor moved: it is on this game now.
+static void move_to(TableState& s, const std::vector<int>& list, int sel)
+{
+    s.sel = sel;
+    s.sel_id = g_app.lib.titles[(size_t)list[(size_t)sel]].id;
+}
+
+static void proof_title(const Title& t)
+{
+    if (queue_title(t, D_PROOF, true)) open_darkroom();
+    else g_app.toast_say("There is nothing left of this game to proof");
+}
+
+static void look_title(const Title& t)
+{
+    g_app.toast_say(queue_title(t, D_LOOK, true) ? "Quick look queued" : "There is nothing left of this game to look at");
 }
 
 // ---------------------------------------------------------------- contact sheet
@@ -271,7 +311,7 @@ static void draw_lens(const Title& t, float cx, float cy, float r)
     ui_circle(cx, cy, r + 1, 0xFF100D09);
     // the picture
     Verdict v = t.verdict();
-    bool gone = !t.parts.empty() && t.parts[0].kind == PK_GAME && !t.parts[0].missing.empty();
+    bool gone = is_gone(t);
     float dev = v == V_NONE ? 0.0f : v == V_SOUND ? (t.full() ? 1.0f : 0.6f) : v == V_UNSURE ? 0.85f : 0.45f;
     if (gone) {
         ui_circle(cx, cy, r, 0xFFE6EFF0);
@@ -351,7 +391,7 @@ static void draw_detail_still(TableState& s, const Title& t, int idx, int n)
     }
     ui_paragraph(fx + 40, ey + 54, fw - 80, line, 23, lc, F_BODY, 30, 2);
 
-    draw_hints({{BTN_SQUARE, "Proof this game"}, {BTN_TRIANGLE, "Quick look"}, {BTN_LEFT, "Other file"}, {BTN_UP, "Other game"}, {BTN_CIRCLE, "Back"}});
+    draw_hints({{BTN_SQUARE, "Proof this game"}, {BTN_TRIANGLE, "Quick look"}, {BTN_LEFT, "Other file"}, {BTN_UP, "Other game"}, {BTN_BACK, "Back"}});
 }
 
 // The part of the sheet that follows the file picked: tabs, what was found in it, and what to do about it.
@@ -404,7 +444,7 @@ static void draw_detail_file(TableState& s, const Title& t)
         }
         ui_text(fx + 40, y + 28, facts, 19, 0xFF4B5A60, F_MONO);
         y += 68;
-        std::string headline = !p.missing.empty() ? p.missing : (p.eff != V_NONE ? p.proof.headline : "Nothing has been checked in this file yet.");
+        std::string headline = !p.missing.empty() ? p.missing : p.eff != V_NONE ? p.proof.headline : p.stale ? p.note : "Nothing has been checked in this file yet.";
         uint32_t hc = p.eff == V_NONE && p.missing.empty() ? 0xFF4B5A60 : verdict_ink(p.eff);
         y += ui_paragraph(fx + 40, y, fw - 80, headline, 28, hc, F_BODY_B, 35, 2) + 8;
         if (p.have_proof && p.eff != V_NONE && !p.proof.checks.empty()) {
@@ -421,11 +461,13 @@ static void draw_detail_file(TableState& s, const Title& t)
             ui_paragraph(fx + 40, y, fw - 80, strf("A quick look reads a few kilobytes. A full proof reads all %s and takes about %s on this drive.", human_size(p.size).c_str(), duration_text(est).c_str()), 23, 0xFF3A4348, F_BODY, 32, 3);
             y += 110;
         }
-        if (!p.note.empty()) { y += 8; y += ui_paragraph(fx + 40, y, fw - 80, p.note, 22, 0xFF2B3A55, F_BODY, 30, 4) + 6; }
-        std::string adv = !p.missing.empty() ? "Reinstall it from the library, or restore it from a backup." : (p.eff == V_FLAW || p.eff == V_UNSURE ? p.proof.advice : "");
+        if (!p.note.empty() && !p.stale) { y += 8; y += ui_paragraph(fx + 40, y, fw - 80, p.note, 22, 0xFF2B3A55, F_BODY, 30, 4) + 6; }
+        // advice to replace it only for real damage: an "unsure" verdict has just said the file is probably fine
+        std::string adv = p.eff != V_FLAW ? std::string() : !p.missing.empty() ? std::string("Reinstall it from the library, or restore it from a backup.") : p.proof.advice;
         if (!adv.empty()) {
             y += 6;
-            int h = ui_paragraph(fx + 40, y, fw - 80, adv, 31, C_RED, F_HAND, 38, 3);
+            int room = TABLE_Y + 16 + (TABLE_H - 34) - 128 - y;   // down to the "installed" line at the foot of the sheet
+            int h = ui_paragraph(fx + 40, y, fw - 80, adv, 31, C_RED, F_HAND, 38, std::max(1, std::min(3, room / 38)));
             ui_marker_underline((float)fx + 40, (float)y + h + 2, 180, 4.0f, C_RED, seed + 5);
         }
     }
@@ -433,7 +475,7 @@ static void draw_detail_file(TableState& s, const Title& t)
 
 void draw_table(TableState& s)
 {
-    std::vector<int> list = table_list(s.filter);
+    std::vector<int> list = shown_list(s);
     int n = (int)list.size();
     clamp_state(s, n);
     if (s.detail && n > 0) {
@@ -442,6 +484,7 @@ void draw_table(TableState& s)
         return;
     }
     s.detail = false;
+    s.sheet.clear();
     // what stands still (the strips, their pictures, the page's frame) is painted once; moving the cursor only repaints the frames
     // it leaves and enters, the numbers under them and the caption
     uint64_t key = SnapKey().add(0x7B).add(g_library_gen).add((uint64_t)s.filter).add((uint64_t)s.top).add((uint64_t)n).get();
@@ -456,7 +499,7 @@ void draw_table(TableState& s)
         } else {
             draw_strips_still(s, list);
         }
-        draw_hints({{BTN_CROSS, "Open under the loupe"}, {BTN_SQUARE, "Proof this game"}, {BTN_TRIANGLE, "Quick look"}, {BTN_OPTIONS, "More"}, {BTN_L1, "Page"}});
+        draw_hints({{BTN_ACCEPT, "Open under the loupe"}, {BTN_SQUARE, "Proof this game"}, {BTN_TRIANGLE, "Quick look"}, {BTN_OPTIONS, "More"}, {BTN_L1, "Page"}});
         ui_snapshot_save(SNAP_PAGE, key);
     }
     draw_chrome_busy();
@@ -471,29 +514,34 @@ void draw_table(TableState& s)
 
 bool table_input(TableState& s, uint32_t b)
 {
-    std::vector<int> list = table_list(s.filter);
+    std::vector<int> list = shown_list(s);
     int n = (int)list.size();
-    if (b & BTN_L2) { s.filter = (s.filter + kFilterCount - 1) % kFilterCount; s.sel = 0; s.top = 0; return true; }
-    if (b & BTN_R2 && !s.detail) { s.filter = (s.filter + 1) % kFilterCount; s.sel = 0; s.top = 0; return true; }
+    if (!s.detail && (b & (BTN_L2 | BTN_R2))) {
+        s.filter = (s.filter + (b & BTN_L2 ? kFilterCount - 1 : 1)) % kFilterCount;
+        s.sel = 0; s.top = 0; s.sel_id.clear();
+        return true;
+    }
     if (n == 0) return (b & (BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT)) != 0;
-    const Title& cur = g_app.lib.titles[(size_t)list[(size_t)std::min(s.sel, n - 1)]];
+    const Title& cur = g_app.lib.titles[(size_t)list[(size_t)s.sel]];
     if (s.detail) {
         int parts = (int)cur.parts.size() + (cur.inventory.empty() ? 0 : 1);
-        if (b & BTN_BACK) { s.detail = false; return true; }
+        if (b & BTN_BACK) { s.detail = false; s.sheet.clear(); return true; }
         if (b & BTN_LEFT) { s.part = std::max(0, s.part - 1); return true; }
         if (b & BTN_RIGHT) { s.part = std::min(parts - 1, s.part + 1); return true; }
-        if (b & BTN_UP && s.sel > 0) { s.sel--; s.part = 0; return true; }
-        if (b & BTN_DOWN && s.sel < n - 1) { s.sel++; s.part = 0; return true; }
-        if (b & BTN_SQUARE) { queue_title(cur, D_PROOF, true); g_app.develop = true; ui_set_room(1); return true; }
-        if (b & BTN_TRIANGLE) { queue_title(cur, D_LOOK, true); g_app.toast_say("Quick look queued"); return true; }
+        if (b & BTN_UP && s.sel > 0) { move_to(s, list, s.sel - 1); s.part = 0; return true; }
+        if (b & BTN_DOWN && s.sel < n - 1) { move_to(s, list, s.sel + 1); s.part = 0; return true; }
+        if (b & BTN_SQUARE) { proof_title(cur); return true; }
+        if (b & BTN_TRIANGLE) { look_title(cur); return true; }
         return (b & (BTN_ACCEPT | BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT)) != 0;
     }
-    if (b & BTN_LEFT) { if (s.sel > 0) s.sel--; return true; }
-    if (b & BTN_RIGHT) { if (s.sel < n - 1) s.sel++; return true; }
-    if (b & BTN_UP) { if (s.sel >= kPerStrip) s.sel -= kPerStrip; return true; }
-    if (b & BTN_DOWN) { if (s.sel + kPerStrip < n) s.sel += kPerStrip; else if (s.sel / kPerStrip < (n - 1) / kPerStrip) s.sel = n - 1; return true; }
+    if (b & BTN_LEFT) { if (s.sel > 0) move_to(s, list, s.sel - 1); return true; }
+    if (b & BTN_RIGHT) { if (s.sel < n - 1) move_to(s, list, s.sel + 1); return true; }
+    if (b & BTN_UP) { if (s.sel >= kPerStrip) move_to(s, list, s.sel - kPerStrip); return true; }
+    if (b & BTN_DOWN) { if (s.sel + kPerStrip < n) move_to(s, list, s.sel + kPerStrip); else if (s.sel / kPerStrip < (n - 1) / kPerStrip) move_to(s, list, n - 1); return true; }
     if (b & BTN_ACCEPT) {
         s.detail = true;
+        s.sheet.clear();
+        for (int i : list) s.sheet.push_back(g_app.lib.titles[(size_t)i].id);
         s.part = 0;
         const Part* w = cur.worst_part();
         if (w) s.part = (int)(w - &cur.parts[0]);
@@ -502,7 +550,7 @@ bool table_input(TableState& s, uint32_t b)
         if (inv != V_NONE && (!w || inv > w->eff)) s.part = (int)cur.parts.size();   // the title info tab holds the worst news
         return true;
     }
-    if (b & BTN_SQUARE) { queue_title(cur, D_PROOF, true); g_app.develop = true; ui_set_room(1); return true; }
-    if (b & BTN_TRIANGLE) { queue_title(cur, D_LOOK, true); g_app.toast_say("Quick look queued"); return true; }
+    if (b & BTN_SQUARE) { proof_title(cur); return true; }
+    if (b & BTN_TRIANGLE) { look_title(cur); return true; }
     return false;
 }

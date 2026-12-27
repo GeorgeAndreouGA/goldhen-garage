@@ -159,7 +159,8 @@ void draw_develop()
         ui_text(rx, ly + 108, strf("%d%%   %s OF %s", (int)(prog * 100), human_size(g_jv.file_done).c_str(), human_size(g_jv.file_total).c_str()), 20, kAmber, F_EDGE_M, 0, 3);
     }
     int flawed = attention_count();
-    if (flawed > 0) ui_text(rx, ly + 150, strf("%d TITLE%s WITH PROBLEMS SO FAR", flawed, flawed == 1 ? "" : "S"), 24, 0xFFFF6B5E, F_EDGE_B, 0, 4);
+    for (const Loose& l : g_app.loose) if (l.verdict() == V_FLAW) flawed++;
+    if (flawed > 0) ui_text(rx, ly + 150, strf("%d WITH PROBLEMS SO FAR", flawed), 24, 0xFFFF6B5E, F_EDGE_B, 0, 4);
 
     // next in the tray
     int by = TABLE_Y + 696;
@@ -185,7 +186,7 @@ void draw_develop()
     if (shown == 0) ui_text(cx0 + 24, by + 38, "Nothing else is waiting.", 30, kDim, F_HAND);
     if (g_jv.queued > shown) ui_text_right(cx0 + TABLE_W - 128 - 24, by + 40, strf("+ %d MORE", g_jv.queued - shown), 24, kAmber, F_EDGE_M, 4);
 
-    draw_hints({{BTN_CIRCLE, "Keep working in the background"}, {BTN_TRIANGLE, "Stop"}});
+    draw_hints({{BTN_BACK, "Keep working in the background"}, {BTN_TRIANGLE, "Stop"}});
 }
 
 bool develop_input(uint32_t b)

@@ -6,7 +6,7 @@
 # Set OO_PS4_TOOLCHAIN first. Loupe has no network code and needs no libraries besides the toolchain's own.
 
 TITLE       := Loupe
-VERSION     := 1.02
+VERSION     := 1.03
 TITLE_ID    := LOUP00001
 CONTENT_ID  := IV0000-LOUP00001_00-LOUPEPS400000000
 
@@ -87,6 +87,10 @@ bin/library_test: tests/library_test.cpp $(CORE) src/jobs.cpp src/*.h
 	@mkdir -p bin
 	clang++ $(HOSTFLAGS) -o $@ tests/library_test.cpp $(CORE) src/jobs.cpp -lpthread
 
+bin/app_test: tests/app_test.cpp $(SRCS) src/*.h
+	@mkdir -p bin
+	clang++ $(HOSTFLAGS) -o $@ tests/app_test.cpp $(filter-out src/main.cpp,$(SRCS)) -lpthread
+
 bin/input_test: tests/input_test.cpp src/padevents.h
 	@mkdir -p bin
 	clang++ $(HOSTFLAGS) -o $@ tests/input_test.cpp
@@ -94,10 +98,11 @@ bin/input_test: tests/input_test.cpp src/padevents.h
 # PKGS: packages to compare with OpenOrbis' validator, e.g.  make tests PKGS="../../tally/*.pkg"
 PKGS        ?= $(wildcard ../../tally/*.pkg ../../pad-tester/*.pkg ../../uplink/*.pkg)
 
-tests: bin/proof_cli bin/library_test bin/input_test bin/loupe-host
+tests: bin/proof_cli bin/library_test bin/input_test bin/app_test bin/loupe-host
 	bin/input_test
 	python3 tests/pkg_test.py bin/proof_cli $(PKGS)
 	tests/run_library_test.sh
+	tests/run_app_test.sh
 	tests/cache_test.sh
 
 clean:

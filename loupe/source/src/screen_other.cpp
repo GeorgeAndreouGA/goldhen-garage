@@ -38,7 +38,7 @@ static void draw_loose_card(const Loose& l, int x, int y, uint32_t seed, bool se
 {
     ui_card(x, y, kCardW, kCardH, 0, 0xFFF7F4EA, seed, 120);
     Verdict v = l.verdict();
-    bool full = l.have_proof && l.proof.depth == D_PROOF;
+    bool full = v != V_NONE && l.proof.depth == D_PROOF;
     float dev = v == V_NONE ? 0.0f : v == V_SOUND ? (full ? 1.0f : 0.6f) : v == V_UNSURE ? 0.85f : 0.45f;
     bool working = live && g_jv.busy && g_jv.current.kind == JOB_LOOSE && g_jv.current.key == l.path;
     if (working && g_jv.file_total > 0 && g_jv.current.depth == D_PROOF) dev = std::max(dev, (float)g_jv.file_done / (float)g_jv.file_total);
@@ -85,7 +85,8 @@ void draw_loose(LooseState& s)
         draw_chrome_static(TAB_LOOSE);
         int hy = TABLE_Y + 14;
         int flawed = 0, sound = 0, open = 0;
-        for (const Loose& l : g_app.loose) { Verdict v = l.verdict(); if (v == V_FLAW) flawed++; else if (v == V_SOUND) sound++; else open++; }
+        // "sound" is a word for a proof: what a quick look found nothing wrong with is still to be proved
+        for (const Loose& l : g_app.loose) { Verdict v = l.verdict(); if (v == V_FLAW) flawed++; else if (v == V_SOUND && l.proof.depth == D_PROOF) sound++; else open++; }
         ui_text(kBandX, hy, strf("%d PACKAGES", n), 28, 0xFF2B3238, F_EDGE_B, 0, 3);
         ui_text(kBandX + ui_text_width(strf("%d PACKAGES", n), 28, F_EDGE_B, 3) + 28, hy + 4, strf("%d FLAWED   -   %d SOUND   -   %d NOT PROVED", flawed, sound, open), 21, 0xFF3C4A50, F_EDGE_M, 0, 3);
         ui_text_right(kBandX + kBandW - 4, hy + 4, "ON USB DRIVES, IN /DATA/PKG AND THE HANDSET INBOX", 19, 0xFF5B6A70, F_EDGE_M, 3);
@@ -103,7 +104,7 @@ void draw_loose(LooseState& s)
                 draw_loose_card(l, x, y, loose_seed(l), false, false);
             }
         }
-        draw_hints({{BTN_CROSS, "Proof this package"}, {BTN_SQUARE, "Proof all packages"}, {BTN_TRIANGLE, "Look for new files"}, {BTN_OPTIONS, "More"}, {BTN_L1, "Page"}});
+        draw_hints({{BTN_ACCEPT, "Proof this package"}, {BTN_SQUARE, "Proof all packages"}, {BTN_TRIANGLE, "Look for new files"}, {BTN_OPTIONS, "More"}, {BTN_L1, "Page"}});
         ui_snapshot_save(SNAP_PAGE, key);
     }
     draw_chrome_busy();
@@ -131,8 +132,8 @@ void draw_loose(LooseState& s)
         std::string word = v == V_NONE ? "NOT CHECKED" : verdict_word(v, l.proof.depth != D_PROOF);
         ui_text(kBandX, y, word, 32, v == V_NONE ? 0xFF5B6A70 : verdict_ink(v), F_EDGE_B, 0, 4);
         int ww = ui_text_width(word, 32, F_EDGE_B, 4);
-        std::string msg = l.have_proof ? l.proof.headline : "Not looked at yet.";
-        if (l.have_proof && !l.proof.advice.empty() && v != V_SOUND) msg += std::string(!msg.empty() && msg.back() != '.' ? ". " : " ") + l.proof.advice;
+        std::string msg = !l.have_proof ? "Not looked at yet." : l.stale ? "The file has changed since it was checked." : l.proof.headline;
+        if (v == V_FLAW && !l.proof.advice.empty()) msg += std::string(!msg.empty() && msg.back() != '.' ? ". " : " ") + l.proof.advice;
         ui_text(kBandX + ww + 26, y + 3, ui_fit(msg, 23, F_BODY, kBandW - ww - 40), 23, 0xFF2B3238, F_BODY);
         ui_text(kBandX + ww + 26, y + 33, ui_fit(l.path, 16, F_MONO, kBandW - ww - 40), 16, 0xFF5B6A70, F_MONO);
     }
@@ -146,11 +147,10 @@ bool loose_input(LooseState& s, uint32_t b)
     if (b & BTN_RIGHT) { if (s.sel < n - 1) s.sel++; return true; }
     if (b & BTN_UP) { if (s.sel >= kCols) s.sel -= kCols; return true; }
     if (b & BTN_DOWN) { if (s.sel + kCols < n) s.sel += kCols; else if (n > 0 && s.sel / kCols < (n - 1) / kCols) s.sel = n - 1; return true; }
-    if ((b & BTN_ACCEPT) && n > 0) { queue_loose(g_app.loose[(size_t)s.sel], D_PROOF, true); g_app.develop = true; ui_set_room(1); return true; }
+    if ((b & BTN_ACCEPT) && n > 0) { queue_loose(g_app.loose[(size_t)s.sel], D_PROOF, true); open_darkroom(); return true; }
     if ((b & BTN_SQUARE) && n > 0) {
         for (const Loose& l : g_app.loose) queue_loose(l, D_PROOF, false);
-        g_app.develop = true;
-        ui_set_room(1);
+        open_darkroom();
         return true;
     }
     if (b & BTN_TRIANGLE) {
@@ -218,7 +218,7 @@ void draw_notes(NotesState& s)
             ui_text(rx + 40, ly, ui_fit(n, 16, F_MONO, rw - 80), 16, 0xFF3A4348, F_MONO);
             ly += 22;
         }
-        draw_hints({{BTN_CROSS, "Switch or run"}, {BTN_OPTIONS, "More"}, {BTN_L1, "Page"}});
+        draw_hints({{BTN_ACCEPT, "Switch or run"}, {BTN_OPTIONS, "More"}, {BTN_L1, "Page"}});
         ui_snapshot_save(SNAP_PAGE, key);
     }
     draw_chrome_busy();
@@ -263,7 +263,7 @@ bool notes_input(NotesState& s, uint32_t b)
             break;
         }
         case 3:
-            if (!g_jv.busy) { g_app.reload(); g_app.toast_say(strf("%d games found", (int)g_app.lib.titles.size())); }
+            if (!g_jv.busy) { g_app.reload(); queue_start(); g_app.toast_say(strf("%d games found", (int)g_app.lib.titles.size())); }
             else g_app.toast_say("Wait for the current work to finish");
             break;
         case 4:

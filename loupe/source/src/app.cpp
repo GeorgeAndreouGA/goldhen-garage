@@ -63,7 +63,7 @@ static std::string label_of(const Title& t, const Part& p)
     return t.name + " - " + p.label;
 }
 
-void queue_title(const Title& t, Depth depth, bool front)
+int queue_title(const Title& t, Depth depth, bool front)
 {
     // front insertion reverses order, so walk backwards to keep the parts in their natural sequence
     std::vector<const Part*> todo;
@@ -80,14 +80,16 @@ void queue_title(const Title& t, Depth depth, bool front)
         it.bytes = depth == D_PROOF ? p->size : 65536;
         jobs_add(it, front);
     }
+    return (int)todo.size();
 }
 
-void queue_all(Depth depth)
+int queue_all(Depth depth)
 {
+    int n = 0;
     for (const Title& t : g_app.lib.titles)
-        if (g_app.is_shown(t)) queue_title(t, depth, false);
-    if (depth == D_PROOF)
-        for (const Loose& l : g_app.loose) queue_loose(l, depth, false);
+        if (g_app.is_shown(t)) n += queue_title(t, depth, false);
+    for (const Loose& l : g_app.loose) { queue_loose(l, depth, false); n++; }
+    return n;
 }
 
 void queue_loose(const Loose& l, Depth depth, bool front)
@@ -132,8 +134,11 @@ int app_pump()
 {
     JobResult r;
     int merged = 0;
-    while (jobs_take(r) && merged < 64) {
+    bool proved = false;
+    // (the count first: a result taken off the queue has to be used, or it is gone)
+    while (merged < 64 && jobs_take(r)) {
         merged++;
+        if (r.item.depth == D_PROOF) proved = true;
         if (r.item.kind == JOB_PART) {
             for (Title& t : g_app.lib.titles) {
                 if (t.id != r.item.key) continue;
@@ -148,8 +153,12 @@ int app_pump()
         }
     }
     g_jv = jobs_view();
-    if (!g_jv.busy && jobs_idle()) {
-        if (g_app.hist_dirty) { history_save(); g_app.hist_dirty = false; }
+    // Saved as it goes, not when the batch ends: proofing everything can take hours, and closing the app (or the console) must
+    // not lose what is already proved. Every proof is written at once; quick looks come fast, so they wait a few seconds.
+    if (g_app.hist_dirty && (proved || (!g_jv.busy && jobs_idle()) || now_s() - g_app.hist_saved_at > 5.0)) {
+        history_save();
+        g_app.hist_dirty = false;
+        g_app.hist_saved_at = now_s();
     }
     return merged;
 }
@@ -173,6 +182,36 @@ int unchecked_count()
     int n = 0;
     for (const Title& t : g_app.lib.titles) if (g_app.is_shown(t) && !t.looked()) n++;
     return n;
+}
+
+// ---------------------------------------------------------------- the darkroom
+
+void open_darkroom()
+{
+    g_app.develop = true;
+    ui_set_room(1);
+}
+
+static std::string done_summary()
+{
+    int titles = attention_count(), unsure = unsure_count(), packs = 0;
+    for (const Loose& l : g_app.loose) {
+        if (l.verdict() == V_FLAW) packs++;
+        else if (l.verdict() == V_UNSURE) unsure++;
+    }
+    std::string t = strf("%d title%s", titles, titles == 1 ? "" : "s"), p = strf("%d loose package%s", packs, packs == 1 ? "" : "s");
+    if (titles || packs) return "Done: " + (titles && packs ? t + " and " + p : titles ? t : p) + " with problems";
+    return unsure ? strf("Done: nothing flawed, %d unsure", unsure) : std::string("Done: nothing wrong found");
+}
+
+bool app_finish_darkroom()
+{
+    // Asks what is true now, not whether the worker was ever seen working: a short proof can be over before the next look.
+    if (!g_app.develop || g_jv.busy || !jobs_idle()) return false;
+    g_app.develop = false;
+    ui_set_room(0);
+    g_app.toast_say(done_summary());
+    return true;
 }
 
 // ---------------------------------------------------------------- words
@@ -303,7 +342,11 @@ void draw_chrome(int tab)
 void draw_hints(const std::vector<Hint>& hints)
 {
     int x = 62, y = 1026;
-    for (const Hint& h : hints) {
+    for (const Hint& hint : hints) {
+        Hint h = hint;
+        // confirm and back are whichever buttons the console is set to
+        if (h.btn == BTN_ACCEPT) h.btn = platform_cross_confirms() ? BTN_CROSS : BTN_CIRCLE;
+        else if (h.btn == BTN_BACK) h.btn = platform_cross_confirms() ? BTN_CIRCLE : BTN_CROSS;
         int icon = 30;
         if (h.btn == BTN_CROSS || h.btn == BTN_CIRCLE || h.btn == BTN_SQUARE || h.btn == BTN_TRIANGLE) {
             ui_button_icon(x, y, icon, h.btn, 0xFFC4CDD1);
@@ -358,10 +401,10 @@ std::string save_report()
     auto problems = [](const Title& tt) {
         std::string s;
         for (const Part& p : tt.parts) {
-            if (!p.missing.empty()) s += "   " + p.label + ": MISSING - " + p.missing + "\n";
+            if (!p.missing.empty()) s += "   " + p.label + (p.away ? ": NOT FOUND - " : ": MISSING - ") + p.missing + "\n";
             else if (p.eff == V_FLAW || p.eff == V_UNSURE) {
                 s += strf("   %s: %s - %s\n", p.label.c_str(), verdict_word(p.eff, p.proof.depth != D_PROOF), p.proof.headline.c_str());
-                if (!p.proof.advice.empty()) s += "      " + p.proof.advice + "\n";
+                if (p.eff == V_FLAW && !p.proof.advice.empty()) s += "      " + p.proof.advice + "\n";
                 if (!p.note.empty()) s += "      " + p.note + "\n";
                 s += "      " + p.path + "\n";
             }
@@ -376,7 +419,8 @@ std::string save_report()
     if (!g_app.loose.empty()) {
         t += "== LOOSE PACKAGES ==\n";
         for (const Loose& l : g_app.loose)
-            t += strf("%s  %s  %s\n   %s\n", verdict_word(l.verdict(), l.proof.depth != D_PROOF), l.name.c_str(), l.have_proof ? l.proof.headline.c_str() : "not checked", l.path.c_str());
+            t += strf("%s  %s  %s\n   %s\n", verdict_word(l.verdict(), l.proof.depth != D_PROOF), l.name.c_str(),
+                      !l.have_proof ? "not checked" : l.stale ? "changed since it was checked" : l.proof.headline.c_str(), l.path.c_str());
     }
     std::string where;
     std::string dir = platform_data_dir();

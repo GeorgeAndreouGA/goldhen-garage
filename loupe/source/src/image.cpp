@@ -61,9 +61,14 @@ Pic* build(const unsigned char* rgba, int w, int h, int size)
     return raw;
 }
 
+size_t g_pic_bytes = 0;
+
+// Pictures come in sizes from 86 to 472 pixels (1.8 MB for the one under the lens), so the cache is bounded by memory, not by count.
 const Pic* store(const std::string& key, Pic* p)
 {
-    if (g_pics.size() > 160) g_pics.clear();
+    size_t need = (size_t)p->size * p->size * 8;
+    if (g_pic_bytes + need > (64u << 20)) { g_pics.clear(); g_pic_bytes = 0; }
+    g_pic_bytes += need;
     g_pics[key].reset(p);
     return p;
 }
@@ -71,7 +76,7 @@ const Pic* store(const std::string& key, Pic* p)
 
 const Pic* pic_from_png(const std::string& key, const std::string& png, int size)
 {
-    std::string k = strf("%d|", size) + key;
+    std::string k = strf("%d|%zu|", size, png.size()) + key;   // the size too: another file under the same name has another picture
     auto it = g_pics.find(k);
     if (it != g_pics.end()) return it->second.get();
     int w = 0, h = 0, n = 0;
@@ -195,4 +200,4 @@ void pic_draw_lens(const Pic* p, float cx, float cy, float radius, float develop
     }
 }
 
-void pic_clear_cache() { g_pics.clear(); }
+void pic_clear_cache() { g_pics.clear(); g_pic_bytes = 0; }

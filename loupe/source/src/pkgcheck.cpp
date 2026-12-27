@@ -315,7 +315,11 @@ void proof_file(const std::string& path, Depth depth, const ProofCtl& ctl, FileP
     c.size = o.size;
 
     if (o.size == 0) {
-        o.checks.push_back({V_FLAW, "Size", "the file is empty"});
+        // an empty package is broken; an empty marker or lock file beside one is just empty
+        std::string n = path_basename(path);
+        for (auto& ch : n) ch = (char)tolower((unsigned char)ch);
+        if (n.size() > 4 && n.compare(n.size() - 4, 4, ".pkg") == 0) o.checks.push_back({V_FLAW, "Size", "the file is empty"});
+        else o.checks.push_back({V_SOUND, "Readable", "an empty file"});
         conclude(o); close(fd); o.seconds = now_s() - t0;
         return;
     }
@@ -467,7 +471,7 @@ void proof_file(const std::string& path, Depth depth, const ProofCtl& ctl, FileP
     // ---- full proof
     // Everything this will read, for the progress bar.
     uint64_t ent_bytes = 0;
-    for (const Entry& e : entries) if ((uint64_t)e.off + e.size <= o.size && e.size <= (256u << 20)) ent_bytes += e.size;
+    for (size_t i = 1; i < entries.size(); i++) if ((uint64_t)entries[i].off + entries[i].size <= o.size) ent_bytes += entries[i].size;   // the first is the digest table itself
     c.total = ent_bytes + (body_in ? k.body_size : 0) + (pfs_in ? k.pfs_size : 0);
     c.report(true);
 
