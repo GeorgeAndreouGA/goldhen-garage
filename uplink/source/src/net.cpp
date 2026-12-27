@@ -82,7 +82,12 @@ struct Conn {
     ~Conn() { close_all(); }
     void close_all()
     {
-        if (ssl_ready) { mbedtls_ssl_close_notify(&ssl); }
+        if (ssl_ready) {
+            // the goodbye is a courtesy: never wait on it (it first pushes out whatever a stalled upload left queued)
+            timeout_ms = 500;
+            cancel = nullptr;
+            mbedtls_ssl_close_notify(&ssl);
+        }
         mbedtls_ssl_free(&ssl);
         mbedtls_ssl_init(&ssl);
         ssl_ready = false;
@@ -230,6 +235,7 @@ int conn_write(Conn* c, const uint8_t* d, size_t n, std::string& err)
         if (c->tls) {
             r = mbedtls_ssl_write(&c->ssl, d + done, n - done);
             if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+            if (r == MBEDTLS_ERR_SSL_TIMEOUT) { err = "timed out sending to the server"; return -1; }
             if (r < 0) { err = "send: " + tls_err(r); return -1; }
         } else {
             int w = wait_fd(c, POLLOUT);
@@ -575,7 +581,9 @@ static bool http_once(HttpRequest& req, HttpResponse& resp, std::string& err)
             if (keep) pool_put(c); else delete c;
             return true;
         }
+        c->ssl_ready = false;   // a connection that failed gets no goodbye
         delete c;
+        if (cancel && (*cancel)()) { err = "cancelled"; return false; }
         if (r == RUN_STALE && reused) continue;   // idle connection had been dropped by the server: retry once on a fresh one
         if (err != "cancelled") logf("net: %s failed: %s", log_target(u, req).c_str(), err.c_str());
         return false;

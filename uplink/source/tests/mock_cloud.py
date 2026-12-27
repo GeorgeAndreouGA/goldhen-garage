@@ -12,7 +12,8 @@ Receive (browsing and downloading) is served from the folder tree in $MOCK_LIB/{
 back a few entries per page ($MOCK_PAGE, default 3), in the wrong order on purpose, and each service has its checksums
 and a first-download fault (expired token, a 503, a connection cut half-way through big.bin) so the client's
 resume code runs. A file named badhash.bin is announced with the checksum of other bytes. A file named .noscope in
-$MOCK_LIB/dropbox makes Dropbox answer missing_scope.
+$MOCK_LIB/dropbox makes Dropbox answer missing_scope; .nowrite does the same for uploads only. A file named
+.trashed in $MOCK_LIB/gdrive puts the first "PS4 Uplink" folder in the Drive trash (as the user can at any time).
 """
 import base64, hashlib, json, os, re, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(sys.argv[1]); OUT = sys.argv[2]
 BASE = f"http://127.0.0.1:{PORT}"
 lock = threading.Lock()
-state = {"polls": {}, "sessions": {}, "faults": {"drive_503": True, "drive_drop": True, "ms_503": True, "dbx_503": True, "dbx_offset": True}, "n": 0,
+state = {"polls": {}, "sessions": {}, "faults": {"drive_503": True, "drive_drop": True, "ms_503": True, "dbx_503": True, "dbx_offset": True, "dbx_finish": True}, "n": 0,
          "log": []}
 LIB = os.environ.get("MOCK_LIB", "")
 PAGE = int(os.environ.get("MOCK_PAGE", "3"))
@@ -49,6 +50,20 @@ def lib_hashes(prov, rel):
     blocks = [hashlib.sha256(data[i:i + (4 << 20)]).digest() for i in range(0, len(data), 4 << 20)]
     return {"md5": hashlib.md5(data).hexdigest(), "sha1": hashlib.sha1(data).hexdigest().upper(),
             "dbx": hashlib.sha256(b"".join(blocks)).hexdigest()}
+
+
+def flag(prov, name): return bool(LIB) and os.path.exists(os.path.join(LIB, prov, name))
+
+
+def drive_folder():
+    """The "PS4 Uplink" folder that is not in the trash, or None."""
+    if not flag("gdrive", ".trashed"): return "FOLDER1" if state.get("gfolder") else None
+    return "FOLDER2" if state.get("gfolder2") else None
+
+
+def drive_dir(parent):
+    """Where a file uploaded into this folder ends up: a file put into a trashed folder is in the trash too."""
+    return "drive-trash" if parent == "FOLDER1" and flag("gdrive", ".trashed") else "drive"
 
 
 def save(provider, name, data):
@@ -148,7 +163,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/google/drive/v3/files" and method == "GET" and "in parents" in (q.get("q") or [""])[0]:
             if not self.headers.get("Authorization", "").startswith("Bearer GAT"): return self.send(401, {"error": {"message": "bad token"}})
             m = re.search(r"'([^']+)' in parents", q["q"][0])
-            rel = "" if m.group(1) == "FOLDER1" else dec(m.group(1))
+            rel = "" if m.group(1) in ("FOLDER1", "FOLDER2") else dec(m.group(1))
             ents = lib_list("gdrive", rel)
             if ents is None: return self.send(404, {"error": {"message": "File not found"}})
             ents, nxt = self.page(ents, (q.get("pageToken") or [""])[0])
@@ -164,17 +179,24 @@ class H(BaseHTTPRequestHandler):
                 return self.send(401, {"error": {"message": "Invalid Credentials"}})
             return self.serve_file("gdrive", dec(p.rsplit("/", 1)[1]))
         if p == "/google/drive/v3/files" and method == "GET":
-            return self.send(200, {"files": [{"id": "FOLDER1"}]} if state.get("gfolder") else {"files": []})
+            f1 = drive_folder()
+            return self.send(200, {"files": [{"id": f1}]} if f1 else {"files": []})
+        if re.match(r"^/google/drive/v3/files/FOLDER\d$", p) and method == "GET":
+            if not self.headers.get("Authorization", "").startswith("Bearer GAT"): return self.send(401, {"error": {"message": "bad token"}})
+            fid = p.rsplit("/", 1)[1]
+            return self.send(200, {"id": fid, "trashed": fid == "FOLDER1" and flag("gdrive", ".trashed")})
         if p == "/google/drive/v3/files" and method == "POST":
             meta = json.loads(body)
-            if meta.get("mimeType", "").endswith("folder"): state["gfolder"] = True; return self.send(200, {"id": "FOLDER1"})
-            assert meta["parents"] == ["FOLDER1"], meta
-            save("drive", meta["name"], b""); return self.send(200, {"id": "EMPTY"})
+            if meta.get("mimeType", "").endswith("folder"):
+                fid = "FOLDER2" if flag("gdrive", ".trashed") else "FOLDER1"
+                state["gfolder2" if fid == "FOLDER2" else "gfolder"] = True; return self.send(200, {"id": fid})
+            assert meta["parents"][0] in ("FOLDER1", "FOLDER2"), meta
+            save(drive_dir(meta["parents"][0]), meta["name"], b""); return self.send(200, {"id": "EMPTY"})
         if p == "/google/upload/drive/v3/files" and method == "POST":
             if self.headers.get("Authorization", "")[:10] != "Bearer GAT": return self.send(401, {"error": {"message": "bad token"}})
-            meta = json.loads(body); assert meta["parents"] == ["FOLDER1"], meta
+            meta = json.loads(body); assert meta["parents"][0] in ("FOLDER1", "FOLDER2"), meta
             with lock: state["n"] += 1; sid = f"s{state['n']}"
-            state["sessions"][sid] = {"name": meta["name"], "total": int(self.headers["X-Upload-Content-Length"]), "data": bytearray()}
+            state["sessions"][sid] = {"name": meta["name"], "parent": meta["parents"][0], "total": int(self.headers["X-Upload-Content-Length"]), "data": bytearray()}
             return self.send(200, {}, {"Location": f"{BASE}/google/session/{sid}"})
         if p.startswith("/google/session/") and method == "PUT":
             time.sleep(float(os.environ.get("MOCK_DELAY", "0")))   # slow the server down for screenshots
@@ -194,7 +216,7 @@ class H(BaseHTTPRequestHandler):
             assert len(body) == b - a + 1 and "Authorization" not in self.headers or True
             s["data"] += body
             if len(s["data"]) == s["total"]:
-                save("drive", s["name"], bytes(s["data"])); return self.send(200, {"id": "FILE"})
+                save(drive_dir(s["parent"]), s["name"], bytes(s["data"])); return self.send(200, {"id": "FILE"})
             return self.send(308, None, {"Range": f"bytes=0-{len(s['data'])-1}"})
         # ---------------- Microsoft
         if p == "/ms/common/oauth2/v2.0/devicecode":
@@ -288,6 +310,8 @@ class H(BaseHTTPRequestHandler):
             if not self.headers.get("Authorization", "").startswith("Bearer DAT"): return self.send(401, {"error_summary": "invalid_access_token/"})
             arg = json.loads(self.headers["Dropbox-API-Arg"])
             op = p.rsplit("/", 1)[1]
+            if op != "download" and flag("dropbox", ".nowrite"):
+                return self.send(401, {"error_summary": "missing_scope/", "error": {".tag": "missing_scope", "required_scope": "files.content.write"}})
             if op == "download":
                 if noscope or self.fire_once("dropbox", "401"): return self.send(401, {"error_summary": "missing_scope/" if noscope else "expired_access_token/"})
                 return self.serve_file("dropbox", dec(arg["path"][3:]))
@@ -303,6 +327,9 @@ class H(BaseHTTPRequestHandler):
             if state["faults"]["dbx_offset"] and off > 0 and op == "append_v2":
                 state["faults"]["dbx_offset"] = False; s["data"] += body   # applied, but the reply "got lost": next append would be at the wrong offset
                 return self.drop()
+            if op == "finish" and body and state["faults"]["dbx_finish"]:
+                state["faults"]["dbx_finish"] = False; s["data"] += body   # the data was taken but the commit failed
+                return self.send(409, {"error": {".tag": "lookup_failed", "lookup_failed": {".tag": "incorrect_offset", "correct_offset": len(s["data"])}}, "error_summary": "lookup_failed/incorrect_offset/"})
             if off != len(s["data"]):
                 return self.send(409, {"error": {".tag": "incorrect_offset", "correct_offset": len(s["data"])}, "error_summary": "incorrect_offset/"})
             s["data"] += body

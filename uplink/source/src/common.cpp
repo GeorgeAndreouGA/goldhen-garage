@@ -173,7 +173,7 @@ bool local_mkdirs(const std::string& path)
     return mkdir(path.c_str(), 0777) == 0 || errno == EEXIST;
 }
 
-bool local_list(const std::string& path, std::vector<LocalEntry>& out)
+bool local_list(const std::string& path, std::vector<LocalEntry>& out, std::string* unreadable)
 {
     out.clear();
     DIR* d = opendir(path.c_str());
@@ -184,9 +184,13 @@ bool local_list(const std::string& path, std::vector<LocalEntry>& out)
         le.name = e->d_name;
         struct stat st;
         std::string full = path_join(path, le.name);
-        if (stat(full.c_str(), &st) != 0) continue;
+        if (stat(full.c_str(), &st) != 0) {
+            if (unreadable) *unreadable = le.name;
+            continue;
+        }
         le.dir = S_ISDIR(st.st_mode);
         le.size = (uint64_t)st.st_size;
+        le.mtime = (int64_t)st.st_mtime;
         out.push_back(le);
     }
     closedir(d);

@@ -18,5 +18,5 @@ bool download_expand(Provider* p, const std::vector<CloudEntry>& picked, std::ve
 // already there ("name (2).ext" is used instead). Join with download_wait().
 void download_start(Provider* p, const std::vector<RecvItem>& items, const std::string& dest_dir, UploadStatus* st);
 void download_wait();
-// Deletes half-finished downloads (*.part) left in dest_dir's top folders by a crash. Only looks at names Uplink makes.
+// Deletes half-finished downloads (*.uplink-part) left under dest_dir by a crash. Nothing else is touched.
 void download_clean_partials(const std::string& dest_dir);

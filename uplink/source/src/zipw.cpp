@@ -46,10 +46,32 @@ struct Done {
     bool dir = false, z64 = false;
 };
 
-void collect(const std::string& full, const std::string& rel, std::vector<Item>& out, uint64_t& total)
+bool ends_with(const std::string& s, const char* tail)
+{
+    size_t n = strlen(tail);
+    return s.size() >= n && s.compare(s.size() - n, n, tail) == 0;
+}
+
+// Uplink's saved sign-ins and app keys never go into a zip, however the folder that holds them was reached (/data and
+// /user/data are the same place on the console).
+bool is_private(const std::string& full)
+{
+    for (const char* f : {"/data/uplink/accounts.json", "/data/uplink/accounts.json.tmp", "/data/uplink/clients.json", "/data/uplink/clients.json.tmp"})
+        if (ends_with(full, f)) return true;
+    return false;
+}
+
+// bad (may be null) gets the first thing that could not be read: a zip that quietly leaves files out looks like a whole copy.
+void collect(const std::string& full, const std::string& rel, std::vector<Item>& out, uint64_t& total, std::string* bad)
 {
     std::vector<LocalEntry> ents;
-    if (!local_list(full, ents)) return;
+    std::string unreadable;
+    bool opened = local_list(full, ents, &unreadable);
+    if (bad && bad->empty()) {
+        if (!opened) *bad = full;
+        else if (!unreadable.empty()) *bad = path_join(full, unreadable);
+    }
+    if (!opened) return;
     std::sort(ents.begin(), ents.end(), [](const LocalEntry& a, const LocalEntry& b) { return a.name < b.name; });
     if (ents.empty()) {
         Item d;
@@ -61,7 +83,8 @@ void collect(const std::string& full, const std::string& rel, std::vector<Item>&
     }
     for (auto& e : ents) {
         std::string f = path_join(full, e.name), r = rel + "/" + e.name;
-        if (e.dir) { collect(f, r, out, total); continue; }
+        if (e.dir) { collect(f, r, out, total, bad); continue; }
+        if (is_private(f)) continue;
         struct stat st;
         if (stat(f.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
         Item it;
@@ -95,7 +118,7 @@ uint64_t dir_size(const std::string& dir, uint64_t* file_count)
 {
     std::vector<Item> items;
     uint64_t total = 0;
-    collect(dir, "x", items, total);
+    collect(dir, "x", items, total, nullptr);
     if (file_count) {
         uint64_t n = 0;
         for (auto& i : items) if (!i.dir) n++;
@@ -111,7 +134,9 @@ bool zip_folder(const std::string& dir, const std::string& zip_path, const std::
     if (!local_is_dir(dir)) { err = "the folder is not there any more"; return false; }
     std::vector<Item> items;
     uint64_t total = 0;
-    collect(dir, root_name, items, total);
+    std::string bad;
+    collect(dir, root_name, items, total, &bad);
+    if (!bad.empty()) { err = "cannot read " + bad + ", so the folder was not zipped"; return false; }
     if (items.empty()) { err = "the folder has nothing in it that can be sent"; return false; }
 
     local_mkdirs(path_dirname(zip_path));
@@ -168,7 +193,7 @@ bool zip_folder(const std::string& dir, const std::string& zip_path, const std::
         }
         // patch the header
         long long end = (long long)ftello(out);
-        fseeko(out, (off_t)d.offset + 14, SEEK_SET);
+        if (fseeko(out, (off_t)d.offset + 14, SEEK_SET) != 0) return fail("write error (is the disk full?)");
         std::string p;
         put32(p, d.crc);
         if (!d.z64) { put32(p, (uint32_t)d.size); put32(p, (uint32_t)d.size); }
@@ -179,7 +204,7 @@ bool zip_folder(const std::string& dir, const std::string& zip_path, const std::
             put64(z, d.size); put64(z, d.size);
             fwrite(z.data(), 1, z.size(), out);
         }
-        fseeko(out, (off_t)end, SEEK_SET);
+        if (fseeko(out, (off_t)end, SEEK_SET) != 0 || ferror(out)) return fail("write error (is the disk full?)");
         done.push_back(d);
     }
 
