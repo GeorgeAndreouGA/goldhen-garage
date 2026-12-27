@@ -52,6 +52,13 @@ static void unit_tests()
     CHECK_EQ(capsule_name_score("salt", "saltroad"), 0);               // too short to trust a partial match
     CHECK_EQ(capsule_name_score("gravelgold", "gravelandgold"), 0);
     CHECK_EQ(capsule_name_score("", "x"), 0);
+
+    // Greek names are names too: not stripped to their digits, and the same in capitals, with or without accents
+    CHECK(capsule_norm("Οδύσσεια 2") == capsule_norm("ΟΔΥΣΣΕΙΑ 2") && capsule_norm("Οδύσσεια 2") == "οδυσσεια2");
+    CHECK(capsule_norm("Ο Άρχοντας\xC2\xAE \xE2\x80\x93 Ώρες") == "οαρχοντασωρεσ");
+    CHECK_EQ(capsule_name_score(capsule_norm("Κάστρο 2"), capsule_norm("Θάλασσα 2")), 0);
+    CHECK_EQ(capsule_name_score(capsule_norm("Άρη"), capsule_norm("Άρης Επιστρέφει")), 0);   // three letters: too few to trust
+    CHECK(capsule_name_score(capsule_norm("Θάλασσα"), capsule_norm("Θάλασσα Deluxe")) > 0);
 }
 
 int main(int argc, char** argv)

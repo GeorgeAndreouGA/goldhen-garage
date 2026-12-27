@@ -6,7 +6,7 @@
 # Tally has no third-party libraries besides the ones in third_party/ (stb, libjbc).
 
 TITLE       := Tally
-VERSION     := 1.03
+VERSION     := 1.04
 TITLE_ID    := TALY00001
 CONTENT_ID  := IV0000-TALY00001_00-TALLYPS400000000
 
@@ -84,7 +84,7 @@ bin/appdb_dump: tests/appdb_dump.cpp src/appdb.cpp src/common.cpp src/*.h
 
 bin/logic_test: tests/logic_test.cpp $(SRCS) src/*.h
 	@mkdir -p bin
-	clang++ $(HOSTFLAGS) -o $@ tests/logic_test.cpp src/common.cpp src/timeutil.cpp src/ledger.cpp src/library.cpp src/appdb.cpp src/platform.cpp src/tracker.cpp -lpthread
+	clang++ $(HOSTFLAGS) -o $@ tests/logic_test.cpp src/common.cpp src/timeutil.cpp src/ledger.cpp src/library.cpp src/appdb.cpp src/platform.cpp src/tracker.cpp src/ui.cpp src/riso.cpp -lpthread
 
 bin/plugin_test: tests/plugin_test.c plugin/source/main.c
 	@mkdir -p bin
