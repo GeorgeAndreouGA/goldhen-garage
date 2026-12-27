@@ -20,6 +20,7 @@ struct App {
     std::vector<Loose> loose;
     Settings set;
     bool hist_dirty = false;
+    double hist_saved_at = 0;
     std::string toast;
     double toast_until = 0;
     bool develop = false;           // the darkroom screen is up
@@ -38,14 +39,16 @@ extern JobsView g_jv;                                       // the worker's stat
 void settings_load();
 void settings_save();
 int app_pump();                                            // returns how many results came in; collect finished jobs into the library; saves history when work is done
-void queue_title(const Title& t, Depth depth, bool front);
-void queue_all(Depth depth);
+int queue_title(const Title& t, Depth depth, bool front);   // returns how many files the title has to check (0: nothing)
+int queue_all(Depth depth);                                // ... and how many files and packages everything comes to
 void queue_loose(const Loose& l, Depth depth, bool front);
 void queue_start();
 std::string save_report();                                 // returns where it went ("" on failure)
 int attention_count();                                     // titles that are FLAWED
 int unsure_count();
 int unchecked_count();
+void open_darkroom();                                      // only after something has been queued
+bool app_finish_darkroom();                                // leaves it once the work has run out and says how it went (true if it did)
 
 void draw_chrome(int tab);                                 // the frame around every page: title, page names, counts, and the worker's progress
 void draw_chrome_static(int tab);                          // ... without the progress (that part changes while it works)
@@ -79,6 +82,8 @@ int menu_dialog(const std::string& title, const std::vector<std::string>& items,
 // ---- screens (each draws one frame; the main loop owns input)
 struct TableState {
     int sel = 0;         // index into the shown list
+    std::string sel_id;  // ... and whose it is: results arriving reorder and empty the filtered lists, the cursor stays on its game
+    std::vector<std::string> sheet;   // while the loupe page is open: the games as they were listed when it was opened
     int top = 0;         // first visible strip row
     int filter = 0;      // 0 all, 1 attention, 2 not checked
     bool detail = false;

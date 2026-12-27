@@ -52,13 +52,12 @@ bool options_menu(Pages& p)
         double est = (double)total_proof_bytes() / 190.0e6;
         std::string body = strf("Loupe will read %s in all, which takes about %s on a drive this fast. You can keep using Loupe while it works, and stop at any time. Games it already proved stay proved.", human_size(total_proof_bytes()).c_str(), duration_text(est).c_str());
         if (confirm_dialog("Proof everything?", body, "start", "not now", [&] { draw_current(p); })) {
-            queue_all(D_PROOF);
-            g_app.develop = true;
-            ui_set_room(1);
+            if (queue_all(D_PROOF)) open_darkroom();
+            else g_app.toast_say("There is nothing here to proof");
         }
         break;
     }
-    case 1: queue_all(D_LOOK); g_app.toast_say("Looking at everything"); break;
+    case 1: g_app.toast_say(queue_all(D_LOOK) ? "Looking at everything" : "There is nothing here to look at"); break;
     case 2: {
         std::string w = save_report();
         g_app.toast_say(w.empty() ? "Could not write the report" : "Report saved: " + w);
@@ -66,7 +65,7 @@ bool options_menu(Pages& p)
     }
     case 3:
         if (g_jv.busy) g_app.toast_say("Wait for the current work to finish");
-        else { g_app.reload(); g_app.toast_say(strf("%d games found", (int)g_app.lib.titles.size())); }
+        else { g_app.reload(); queue_start(); g_app.toast_say(strf("%d games found", (int)g_app.lib.titles.size())); }
         break;
     case 4: return true;
     default: break;
@@ -94,6 +93,7 @@ int main()
     if (!ui_init(path_join(assets, "fonts"), uerr)) {
         logf("UI init failed: %s", uerr.c_str());
         platform_notify("Loupe: " + uerr);
+        platform_shutdown();
         return 1;
     }
     ui_set_confirm_cross(platform_cross_confirms());
@@ -109,6 +109,8 @@ int main()
             ui_paragraph(420, 520, 1080, err, 28, C_CHALK, F_BODY, 38, 6);
             ui_end_frame();
         }
+        ui_shutdown();
+        platform_shutdown();
         return 1;
     }
     logf("Loupe %s started (firmware %s)", APP_VERSION, fw_text(platform_firmware()).c_str());
@@ -136,15 +138,7 @@ int main()
         if (merged) dirty = true;
 
         // work has run out: leave the darkroom and say how it went
-        if (was_busy && !g_jv.busy && jobs_idle()) {
-            if (g_app.develop) {
-                g_app.develop = false;
-                ui_set_room(0);
-                int f = attention_count(), u = unsure_count();
-                g_app.toast_say(f ? strf("Done: %d title%s with problems", f, f == 1 ? "" : "s") : u ? strf("Done: nothing flawed, %d unsure", u) : "Done: nothing wrong found");
-            }
-            dirty = true;
-        }
+        if (app_finish_darkroom() || (was_busy && !g_jv.busy)) dirty = true;
         was_busy = g_jv.busy;
 
         bool used = false;
@@ -181,7 +175,8 @@ int main()
             ui_idle();
         }
     }
-    jobs_cancel();
+    jobs_shutdown();
+    while (app_pump()) {}   // what finished in the meantime counts too
     history_save();
     ui_shutdown();
     platform_shutdown();

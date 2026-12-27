@@ -42,6 +42,8 @@ void jobs_start();
 void jobs_add(const JobItem& item, bool front = false);
 // Drops everything queued and stops the running proof as soon as it can.
 void jobs_cancel();
+// Cancels and waits for the worker to end: before leaving, so nothing is still running while the app is torn down.
+void jobs_shutdown();
 JobsView jobs_view();
 bool jobs_take(JobResult& out);
 bool jobs_idle();

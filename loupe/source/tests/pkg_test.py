@@ -111,8 +111,10 @@ for pkg in pkgs:
 with tempfile.TemporaryDirectory() as td:
     p = os.path.join(td, 'a.bin'); open(p, 'wb').write(os.urandom(3000000))
     o = ours(p); check('plain file proof is sound', o['verdict'] == 'sound')
-    e = os.path.join(td, 'empty'); open(e, 'wb').close()
-    check('empty file is flawed', ours(e)['verdict'] == 'flaw')
+    e = os.path.join(td, 'empty.pkg'); open(e, 'wb').close()
+    check('empty package is flawed', ours(e)['verdict'] == 'flaw')
+    m = os.path.join(td, 'marker'); open(m, 'wb').close()
+    check('an empty file that is not a package is just empty', ours(m)['verdict'] == 'sound')
     check('missing file is flawed', ours(os.path.join(td, 'nope'))['verdict'] == 'flaw')
 
 print(f'{runs} checks, {fails} failed')
