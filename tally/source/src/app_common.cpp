@@ -23,7 +23,7 @@ void App::build_views()
 {
     views.clear();
     for (const Game& gm : games) {
-        if (!gm.retail && !homebrew) continue;
+        if ((!gm.retail || gm.app) && !homebrew) continue;
         GameView v;
         v.g = &gm;
         v.gs = ledger.game(gm.id);
@@ -43,6 +43,7 @@ void App::reload()
     games = library_load(facts);
     ledger.ingest_live();
     ledger.observe(games);
+    ledger.show_hidden(homebrew);
     ledger.rebuild();
     // games that were uninstalled but have hours in the ledger still count
     std::set<std::string> have;
@@ -55,9 +56,10 @@ void App::reload()
         gh.name = ledger.name_of(id);
         gh.present = false;
         gh.retail = is_retail_id(id);
+        gh.app = ledger.is_app(id);
         games.push_back(gh);
     }
-    tracker = tracker_status();
+    tracker = tracker_status(prx);
     build_views();
     capsule_load(games, ledger);
 }
@@ -112,7 +114,11 @@ static std::string status_line()
 {
     if (g_app.ledger.has_tracked()) {
         int64_t d = day_of(g_app.ledger.tracked_since());
-        return "counting since " + fmt_date_short(d);
+        std::string since = fmt_date_short(d);
+        const int year = civil_from_days(d).y;
+        if (year != civil_from_days(g_app.today).y) since += strf(" %d", year);
+        if (!g_app.tracker.installed()) return "tracker off, hours kept since " + since;
+        return "counting since " + since;
     }
     if (g_app.facts.console_playtime) return "the console counts hours";
     return g_app.tracker.installed() ? "tracker on, waiting for a game" : "tracker off: no hours yet";
@@ -336,6 +342,13 @@ void draw_thumb(const std::string& id, int x, int y, int size, float tilt)
 {
     const Halftone* h = art_for(id, size, tilt, 1);
     if (h) ui_halftone_draw(h, x, y);
+}
+
+void draw_column(int cx, int base, int h, int w, uint32_t ink, uint32_t seed)
+{
+    // the stroke has round ends, so it starts and stops half its width inside the column: nothing spills over the labels
+    if (h > w) ui_marker_line((float)cx, base - w * 0.5f, (float)cx + 0.5f, base - h + w * 0.5f, (float)w, ink, seed);
+    else ui_marker_line(cx - (w - h) * 0.5f, base - h * 0.5f, cx + (w - h) * 0.5f, base - h * 0.5f + 0.5f, (float)h, ink, seed);
 }
 
 void draw_marker_bar(int x, int y, int w, double frac, uint32_t ink, uint32_t seed, float thickness)

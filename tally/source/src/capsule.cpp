@@ -367,10 +367,22 @@ MonthStory capsule_month(const Ledger& ledger, int year, int month, bool with_pi
     // games that appear for the first time (only meaningful once the counter has been running for a while before this month)
     int64_t since = ledger.tracked_since();
     if (since > 0 && day_of(since) < m.first_day) {
-        for (auto& kv : m.top) {
-            const GameStats* gs = ledger.game(kv.first);
-            if (gs && gs->first > 0 && day_of(gs->first) >= m.first_day && day_of(gs->first) <= m.last_day) m.newcomers.push_back(kv.first);
+        // every game played, not only the five in the chart; the most played new one is named
+        std::vector<std::pair<int64_t, std::string>> fresh;
+        for (const std::string& id : played) {
+            const GameStats* gs = ledger.game(id);
+            if (!gs || gs->first <= 0 || day_of(gs->first) < m.first_day || day_of(gs->first) > m.last_day) continue;
+            int64_t secs = 0;
+            for (int n = 1; n <= 31; n++) {
+                const DayInfo* di = ledger.day(m.first_day + n - 1);
+                if (!di || m.first_day + n - 1 > m.last_day) continue;
+                auto it = di->by_game.find(id);
+                if (it != di->by_game.end()) secs += it->second;
+            }
+            fresh.push_back({secs, id});
         }
+        std::sort(fresh.begin(), fresh.end(), [](auto& a, auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+        for (auto& f : fresh) m.newcomers.push_back(f.second);
     }
     // trophies
     std::set<std::string> sets;

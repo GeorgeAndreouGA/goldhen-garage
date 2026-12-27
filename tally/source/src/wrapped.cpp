@@ -49,8 +49,8 @@ void poster_cover(const Wrapped& w)
     numeral(76, 150, strf("%d", w.year), 1260, 760, bottom);
     ui_text(92, bottom + 44, "the year in play", 70, INK_BLUE, F_HEAD_IT);
     ui_marker_underline(92, (float)bottom + 128, 520, 8, INK_YELLOW, 4);
-    std::string line = strf("%s hours across %d %s, on %d different days.", fmt_hours(w.secs, false).c_str(), w.games, w.games == 1 ? "game" : "games", w.days_played);
-    if (w.secs < 3600) line = strf("%s across %d %s, on %d different days.", hm_text(w.secs).c_str(), w.games, w.games == 1 ? "game" : "games", w.days_played);
+    std::string line = strf("%s across %s, on %s.", fmt_amount(w.secs).c_str(), plural(w.games, "game", "games").c_str(),
+                            plural(w.days_played, "different day", "different days").c_str());
     int lh = ui_paragraph(92, bottom + 176, 1120, line, 54, INK_BLACK, F_HEAD, 66, 3);
     int bm = 0;
     for (int i = 1; i < 12; i++) if (w.month_secs[i] > w.month_secs[bm]) bm = i;
@@ -142,7 +142,7 @@ void poster_shape(const Wrapped& w)
         int64_t s = w.month_secs[i];
         if (s > 0) {
             int h = std::max(12, (int)(maxh * (double)s / mmax));
-            ui_marker_line((float)cx, (float)base, (float)cx + 0.5f, (float)(base - h), 54, i == bm ? INK_BLUE : INK_PINK, 6400 + (uint32_t)i);
+            draw_column(cx, base, h, 54, i == bm ? INK_BLUE : INK_PINK, 6400 + (uint32_t)i);
             if (i == bm) ui_text_center(cx, base - h - 34, fmt_hours(s, false), 24, INK_BLACK, F_TYPE_BOLD);
         } else {
             ui_fill(cx - 12, base - 3, 24, 2, INK_GREY);
@@ -161,7 +161,7 @@ void poster_shape(const Wrapped& w)
         ui_text(1240, y + 10, WEEKDAYS[i], 28, i == bw ? INK_BLACK : INK_GREY, i == bw ? F_TYPE_BOLD : F_TYPE);
         if (w.weekday_secs[i] > 0) draw_marker_bar(1430, y + 26, 340, (double)w.weekday_secs[i] / wmax, i == bw ? INK_BLUE : INK_PINK, 6420 + (uint32_t)i, 28);
     }
-    ui_text(100, 930, strf("%s carried the year with %s hours.", month_name(bm + 1), fmt_hours(w.month_secs[bm], false).c_str()), 40, INK_BLACK, F_HEAD_IT, 1100);
+    ui_text(100, 930, strf("%s carried the year with %s.", month_name(bm + 1), fmt_amount(w.month_secs[bm]).c_str()), 40, INK_BLACK, F_HEAD_IT, 1100);
     ui_text_right(SCREEN_W - 100, 930, strf("a %s person", WEEKDAYS[bw]), 40, INK_BLUE, F_HAND);
 }
 
@@ -182,7 +182,7 @@ void poster_odds(const Wrapped& w)
     }
     if (w.streak.len > 0) {
         Civil a = civil_from_days(w.streak.start), b = civil_from_days(w.streak.end);
-        cards.push_back({"longest run", strf("%d days", w.streak.len), strf("%d %s to %d %s", a.d, month_short(a.m), b.d, month_short(b.m))});
+        cards.push_back({"longest run", plural(w.streak.len, "day", "days"), strf("%d %s to %d %s", a.d, month_short(a.m), b.d, month_short(b.m))});
     }
     cards.push_back({"after midnight", strf("%d", w.late_nights), w.late_nights == 1 ? "session started after midnight" : "sessions started after midnight"});
     cards.push_back({"days played", strf("%d", w.days_played), strf("of %d", (int)(days_from_civil(w.year + 1, 1, 1) - days_from_civil(w.year, 1, 1)))});
@@ -256,16 +256,19 @@ std::string wrapped_export(int year, bool& ok)
     std::vector<std::string> usb;
     for (const std::string& u : platform_usb_roots()) usb.push_back(path_join(u, "Tally"));
     ok = true;
+    std::vector<bool> usb_ok(usb.size(), true);   // a full or locked stick is not named as holding the pictures
     for (int i = 0; i < pages; i++) {
         ui_begin_frame();
         wrapped_poster(w, i);
         std::string name = strf("tally-%d-%d.jpg", year, i + 1);
         if (!ui_save_jpg(path_join(dir, name), 92)) { ok = false; break; }
-        for (const std::string& u : usb) ui_save_jpg(path_join(u, name), 92);
+        for (size_t k = 0; k < usb.size(); k++)
+            if (!ui_save_jpg(path_join(usb[k], name), 92)) usb_ok[k] = false;
     }
     if (!ok) return "Could not write the pictures to " + dir;
     std::string where = dir;
-    for (const std::string& u : usb) where += "\nand " + u;
+    for (size_t k = 0; k < usb.size(); k++)
+        if (usb_ok[k]) where += "\nand " + usb[k];
     return strf("%d pictures, tally-%d-1.jpg and onwards, are in\n", pages, year) + where;
 }
 
@@ -276,16 +279,19 @@ std::string capsule_export(const MonthStory& m, bool& ok)
     std::vector<std::string> usb;
     for (const std::string& u : platform_usb_roots()) usb.push_back(path_join(u, "Tally"));
     ok = true;
+    std::vector<bool> usb_ok(usb.size(), true);   // a full or locked stick is not named as holding the pictures
     for (int i = 0; i < pages; i++) {
         ui_begin_frame();
         capsule_poster(m, i);
         std::string name = strf("tally-capsule-%d-%02d-%d.jpg", m.year, m.month, i + 1);
         if (!ui_save_jpg(path_join(dir, name), 92)) { ok = false; break; }
-        for (const std::string& u : usb) ui_save_jpg(path_join(u, name), 92);
+        for (size_t k = 0; k < usb.size(); k++)
+            if (!ui_save_jpg(path_join(usb[k], name), 92)) usb_ok[k] = false;
     }
     if (!ok) return "Could not write the pictures to " + dir;
     std::string where = dir;
-    for (const std::string& u : usb) where += "\nand " + u;
+    for (size_t k = 0; k < usb.size(); k++)
+        if (usb_ok[k]) where += "\nand " + usb[k];
     return strf("%d pictures, tally-capsule-%d-%02d-1.jpg and onwards, are in\n", pages, m.year, m.month) + where;
 }
 
@@ -301,10 +307,18 @@ void wrapped_init(WrappedState& w)
     else { Civil c = civil_from_days(g_app.today); w.mk = {c.y, c.m}; }
 }
 
+// After "forget my history" (or a new year with nothing before it) the chosen year may hold nothing any more.
+static void keep_year_valid(WrappedState& ws)
+{
+    std::vector<int> ys = g_app.ledger.years();
+    if (!ys.empty() && std::find(ys.begin(), ys.end(), ws.year) == ys.end()) { ws.year = ys.back(); ws.page = 0; }
+}
+
 static MonthStory month_story(const WrappedState& ws) { return capsule_month(g_app.ledger, ws.mk.y, ws.mk.m, g_app.capsule_pics); }
 
 void draw_wrapped(WrappedState& ws)
 {
+    keep_year_valid(ws);
     bool month = ws.mode == 1;
     Wrapped w;
     MonthStory ms;

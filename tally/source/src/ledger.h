@@ -61,6 +61,10 @@ public:
     void observe(const std::vector<Game>& games);
     void rebuild();
     void clear_all();                          // forget everything (asks nothing: the caller must)
+    // Video apps and homebrew are timed like games but left out of every figure unless this is on. Takes effect at rebuild().
+    void show_hidden(bool on) { show_hidden_ = on; }
+    bool is_app(const std::string& id) const { return apps_.count(id) > 0; }
+    bool hidden(const std::string& id) const;  // an app or homebrew rather than a game
 
     const std::vector<Session>& sessions() const { return sessions_; }
     const std::map<int64_t, DayInfo>& days() const { return days_; }
@@ -87,6 +91,8 @@ private:
     std::vector<Session> sessions_;
     std::vector<std::pair<std::string, int64_t>> seen_;   // (title, UTC epoch of its last-access time)
     std::map<std::string, std::string> names_;
+    std::set<std::string> apps_;                           // ids seen marked as an app or homebrew
+    bool show_hidden_ = false;
     std::map<int64_t, DayInfo> days_;
     std::map<std::string, GameStats> stats_;
     int64_t live_seen_ = 0;

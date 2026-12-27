@@ -11,6 +11,7 @@ struct Game {
     uint64_t bytes = 0;        // install size, 0 = unknown
     bool retail = true;        // looks like a store/disc game (CUSA...), not homebrew
     bool present = true;       // still installed (false: only the ledger remembers it)
+    bool app = false;          // a video or system app, not a game (by the console's category for it)
     int64_t console_secs = -1; // hours counted by the console itself (-1: this console does not keep them)
     std::string icon;          // path of icon0.png, or ""
 };

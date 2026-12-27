@@ -73,6 +73,8 @@ void calendar_input(CalState& c, uint32_t b);
 struct NotesState { int sel = 0; std::string toast; float toast_t = 0; };
 void draw_notes(NotesState& n);
 void notes_input(NotesState& n, uint32_t b);
+// Offers to replace an installed hour counter that is older than the one in this package.
+void offer_tracker_update(const std::function<void()>& behind);
 
 struct WrappedState { int year = 0; int page = 0; int mode = 0; MonthKey mk; std::string toast; float toast_t = 0; };   // mode 0: the year, 1: month by month (the time capsule)
 void wrapped_init(WrappedState& w);
@@ -106,6 +108,8 @@ int numeral(int x, int top, const std::string& s, int max_w, int size, int& bott
 std::string game_title(const Game& g);
 // A small halftone picture of a game (no card).
 void draw_thumb(const std::string& id, int x, int y, int size, float tilt = 0);
+// An upright felt-pen column standing on `base`, h tall and w wide.
+void draw_column(int cx, int base, int h, int w, uint32_t ink, uint32_t seed);
 // A felt-pen bar whose length says how big a value is.
 void draw_marker_bar(int x, int y, int w, double frac, uint32_t ink, uint32_t seed, float thickness = 14);
 // A taped note with a hand-written heading and a few lines of typed text.

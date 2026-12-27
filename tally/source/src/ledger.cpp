@@ -42,6 +42,7 @@ bool Ledger::load(const std::string& dir)
     sessions_.clear();
     seen_.clear();
     names_.clear();
+    apps_.clear();
     std::string t;
     if (read_text_file(path_join(dir, "sessions.tsv"), t)) {
         std::map<std::string, size_t> at;   // id\tstart -> index, the longest record of a session wins
@@ -70,6 +71,7 @@ bool Ledger::load(const std::string& dir)
         for_lines(t, [&](const std::string& l) {
             auto f = split_tab(l);
             if (f.size() >= 2) names_[f[0]] = f[1];
+            if (f.size() >= 3 && f[2] == "app") apps_.insert(f[0]);
         });
     }
     std::sort(sessions_.begin(), sessions_.end(), [](const Session& a, const Session& b) { return a.start < b.start; });
@@ -105,7 +107,7 @@ void Ledger::ingest_live()
 void Ledger::write_names()
 {
     std::string o;
-    for (auto& kv : names_) o += kv.first + "\t" + kv.second + "\n";
+    for (auto& kv : names_) o += kv.first + "\t" + kv.second + (apps_.count(kv.first) ? "\tapp" : "") + "\n";
     write_text_file(path_join(dir_, "names.tsv"), o);
 }
 
@@ -118,6 +120,7 @@ void Ledger::observe(const std::vector<Game>& games)
     for (const Game& g : games) {
         auto n = names_.find(g.id);
         if (n == names_.end() || n->second != g.name) { names_[g.id] = g.name; names_changed = true; }
+        if ((g.app || !g.retail) && apps_.insert(g.id).second) names_changed = true;
         if (g.last_access <= 0) continue;
         auto it = last.find(g.id);
         if (it == last.end() || g.last_access > it->second) {
@@ -145,6 +148,7 @@ void Ledger::rebuild()
     stats_.clear();
     // tracked sessions, split at local midnights
     for (const Session& s : sessions_) {
+        if (!show_hidden_ && hidden(s.id)) continue;
         GameStats& g = stats_[s.id];
         g.secs += s.secs;
         g.sessions++;
@@ -167,7 +171,7 @@ void Ledger::rebuild()
         }
     }
     for (auto& kv : seen_) {
-        if (kv.second <= 0) continue;
+        if (kv.second <= 0 || (!show_hidden_ && hidden(kv.first))) continue;
         DayInfo& di = days_[day_of(kv.second)];
         di.seen = true;
         di.seen_games.insert(kv.first);
@@ -201,6 +205,12 @@ void Ledger::rebuild()
             }
         }
     }
+}
+
+bool Ledger::hidden(const std::string& id) const
+{
+    // a nine-character id that is no retail one is homebrew, also when it was uninstalled before Tally ever saw it listed
+    return apps_.count(id) > 0 || (id.size() == 9 && !is_retail_id(id));
 }
 
 const DayInfo* Ledger::day(int64_t d) const
@@ -310,7 +320,7 @@ Wrapped Ledger::wrapped(int year) const
     std::sort(w.top.begin(), w.top.end(), [](auto& x, auto& y) { return x.second != y.second ? x.second > y.second : x.first < y.first; });
     for (const Session& s : sessions_) {
         int64_t d = day_of(s.start);
-        if (d < a || d > b) continue;
+        if (d < a || d > b || (!show_hidden_ && hidden(s.id))) continue;
         if (s.secs > w.longest_secs) { w.longest_secs = s.secs; w.longest_start = s.start; w.longest_game = s.id; }
         if (hour_of(s.start) < 5) w.late_nights++;
     }

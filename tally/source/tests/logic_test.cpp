@@ -137,6 +137,77 @@ static void test_time()
     CHECK(fmt_hours(5400, false) == "1.5" && fmt_hours(5400, true) == "1h 30m" && fmt_hours(1500, false) == "25m");
 }
 
+static void test_words()
+{
+    // cutting a name short must not leave half a letter behind
+    std::string s = "Pok\xC3\xA9";
+    utf8_pop_back(s);
+    CHECK(s == "Pok");
+    s = "ab\xE2\x80\xA6";
+    utf8_pop_back(s);
+    CHECK(s == "ab");
+    utf8_pop_back(s);
+    CHECK(s == "a");
+    s.clear();
+    utf8_pop_back(s);
+    CHECK(s.empty());
+    CHECK(plural(1, "day", "days") == "1 day" && plural(0, "day", "days") == "0 days" && plural(2, "day", "days") == "2 days");
+    CHECK(ordinal(1) == "1st" && ordinal(2) == "2nd" && ordinal(3) == "3rd" && ordinal(4) == "4th");
+    CHECK(ordinal(11) == "11th" && ordinal(12) == "12th" && ordinal(13) == "13th" && ordinal(21) == "21st" && ordinal(22) == "22nd" && ordinal(31) == "31st");
+    CHECK(fmt_ago(100, 101) == "yesterday" && fmt_ago(100, 159) == "8 weeks ago" && fmt_ago(100, 160) == "2 months ago");
+    CHECK(fmt_amount(2520) == "42m" && fmt_amount(5400) == "1.5 hours");
+    CHECK(month_compare(10 * 3600, 39 * 3600 + 3240, false) == "29.9 hours fewer than the month before.");
+    CHECK(month_compare(9000, 3600, false) == "1.5 hours more than the month before.");
+    CHECK(month_compare(6120, 3600, false) == "42m more than the month before.");
+    CHECK(month_compare(3600, 3610, false) == "About the same as the month before.");
+    CHECK(month_compare(3600, 9000, true) == "So far 1.5 hours fewer than the whole month before.");
+}
+
+static void test_apps()
+{
+    std::string dir = "/tmp/tally-logic-test/apps";
+    system("rm -rf /tmp/tally-logic-test/apps");
+    local_mkdirs(dir);
+    time_set_utc_offset(0);
+    // a game, a video app and a homebrew app were all timed
+    write(dir + "/sessions.tsv", "CUSA00001\t" + std::to_string(T(2026, 3, 1, 10, 0)) + "\t3600\n"
+                                 "CUSA00007\t" + std::to_string(T(2026, 3, 2, 10, 0)) + "\t7200\n"
+                                 "EMBR00001\t" + std::to_string(T(2026, 3, 3, 10, 0)) + "\t1800\n");
+    std::vector<Game> games(2);
+    games[0].id = "CUSA00001"; games[0].name = "Lanternfall";
+    games[1].id = "CUSA00007"; games[1].name = "TubeView"; games[1].app = true;
+    Ledger L;
+    L.load(dir);
+    L.observe(games);
+    L.rebuild();
+    CHECK(L.secs_in_days(days_from_civil(2026, 3, 1), days_from_civil(2026, 3, 5)) == 3600);   // games only
+    CHECK(!L.game("CUSA00007") && !L.game("EMBR00001"));
+    Wrapped w = L.wrapped(2026);
+    CHECK(w.days_played == 1 && w.games == 1 && w.longest_secs == 3600);
+    // switched on, everything counts
+    L.show_hidden(true);
+    L.rebuild();
+    CHECK(L.secs_in_days(days_from_civil(2026, 3, 1), days_from_civil(2026, 3, 5)) == 12600);
+    // the mark survives the app being uninstalled
+    Ledger again;
+    again.load(dir);
+    again.rebuild();
+    CHECK(again.is_app("CUSA00007") && !again.is_app("CUSA00001"));
+    CHECK(again.secs_in_days(days_from_civil(2026, 3, 1), days_from_civil(2026, 3, 5)) == 3600);
+    CHECK(again.name_of("CUSA00007") == "TubeView");
+}
+
+static void test_tracker_update()
+{
+    system("rm -rf /tmp/tally-logic-test/root && mkdir -p /tmp/tally-logic-test/root/data/GoldHEN");
+    std::string old_prx(2000, 'a'), new_prx(2100, 'b'), msg;
+    CHECK(!tracker_status(new_prx).outdated);          // nothing installed: nothing to update
+    CHECK(tracker_install(old_prx, msg));
+    CHECK(tracker_status(new_prx).installed() && tracker_status(new_prx).outdated);
+    CHECK(tracker_install(new_prx, msg));
+    CHECK(tracker_status(new_prx).installed() && !tracker_status(new_prx).outdated);
+}
+
 int main()
 {
     setenv("TALLY_ROOT", "/tmp/tally-logic-test/root", 1);
@@ -145,6 +216,9 @@ int main()
     test_time();
     test_ledger();
     test_live();
+    test_words();
+    test_apps();
+    test_tracker_update();
     if (g_fail) { printf("%d check(s) failed\n", g_fail); return 1; }
     printf("logic tests: PASS\n");
     return 0;
