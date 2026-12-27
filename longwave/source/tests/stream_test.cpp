@@ -59,7 +59,7 @@ int main(int argc, char** argv)
     audio_set_volume(1.0f);
     stream_init();
     if (!strcmp(argv[1], "--switch")) return argc > 3 ? switch_test(argv[2], argv[3]) : 2;
-    stream_play(argv[1], getenv("HLS") != nullptr, buf);
+    stream_play(argv[1], getenv("HLS") != nullptr, buf, getenv("STATION_CC") ? getenv("STATION_CC") : "");
     for (int i = 0; i < secs * 4; i++) {
         sleep_ms(250);
         if (i % 4 == 3) {

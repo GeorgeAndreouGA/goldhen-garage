@@ -126,6 +126,82 @@ std::string sanitize_name(const std::string& s)
     return o.empty() ? "_" : o;
 }
 
+bool valid_utf8(const std::string& s)
+{
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = (unsigned char)s[i];
+        int n = c < 0x80 ? 0 : (c >> 5) == 6 ? 1 : (c >> 4) == 14 ? 2 : (c >> 3) == 30 ? 3 : -1;
+        if (n < 0 || i + (size_t)n >= s.size() + (n == 0 ? 1 : 0)) return false;
+        for (int k = 1; k <= n; k++) if (((unsigned char)s[i + k] >> 6) != 2) return false;
+        i += (size_t)n + 1;
+    }
+    return true;
+}
+
+namespace {
+// What one byte of the old Windows encodings stands for. page: 1253 (Greek), 1251 (Cyrillic) or 1252 (Latin).
+uint32_t one_byte_letter(unsigned char c, int page)
+{
+    if (c < 0x80) return c;
+    static const struct { unsigned char byte; uint16_t cp; } PUNCTUATION[] = {
+        {0x80, 0x20AC}, {0x82, 0x201A}, {0x84, 0x201E}, {0x85, 0x2026}, {0x91, 0x2018}, {0x92, 0x2019},
+        {0x93, 0x201C}, {0x94, 0x201D}, {0x95, 0x2022}, {0x96, 0x2013}, {0x97, 0x2014}};
+    for (const auto& p : PUNCTUATION) if (p.byte == c) return p.cp;
+    if (page == 1253) {
+        if (c == 0xA2 || c == 0xB6) return 0x386;   // alpha with tonos: its Windows place and its ISO 8859-7 place
+        if (c == 0xB4 || (c >= 0xB8 && c != 0xBB && c != 0xBD)) return c + 0x2D0u;
+    }
+    if (page == 1251) {
+        if (c >= 0xC0) return 0x410u + (c - 0xC0);
+        static const struct { unsigned char byte; uint16_t cp; } MORE[] = {
+            {0xA5, 0x490}, {0xA8, 0x401}, {0xAA, 0x404}, {0xAF, 0x407}, {0xB2, 0x406}, {0xB3, 0x456},
+            {0xB4, 0x491}, {0xB8, 0x451}, {0xB9, 0x2116}, {0xBA, 0x454}, {0xBF, 0x457}};
+        for (const auto& m : MORE) if (m.byte == c) return m.cp;
+    }
+    return c;
+}
+
+// Which of them a title that is not UTF-8 was written in. Nothing says, so it takes both a country with its own alphabet and
+// text that looks like that alphabet: Latin names all but never have three accented letters in a row, or more accented letters
+// than plain ones, and Greek and Cyrillic words are little else.
+int code_page(const std::string& s, const std::string& cc)
+{
+    int run = 0, longest = 0, high = 0, plain = 0;
+    for (unsigned char c : s) {
+        run = c >= 0xC0 ? run + 1 : 0;
+        if (run > longest) longest = run;
+        if (c >= 0xC0) high++;
+        else if ((c | 32) >= 'a' && (c | 32) <= 'z') plain++;
+    }
+    if (longest < 3 && high <= plain) return 1252;
+    if (cc == "GR" || cc == "CY") return 1253;
+    for (const char* k : {"RU", "BY", "UA", "BG", "RS", "MK", "KZ", "KG"}) if (cc == k) return 1251;
+    return 1252;
+}
+} // namespace
+
+std::string to_utf8(const std::string& s, const std::string& cc)
+{
+    if (valid_utf8(s)) return s;
+    // UTF-8 that was cut off inside its last letter (long titles get cut by the byte): drop that letter, keep the rest
+    size_t k = s.size();
+    while (k > 0 && s.size() - k < 3 && ((unsigned char)s[k - 1] & 0xC0) == 0x80) k--;
+    if (k > 0 && (unsigned char)s[k - 1] >= 0xC0) {
+        const std::string head = s.substr(0, k - 1);
+        for (unsigned char c : head)
+            if (c >= 0x80) { if (valid_utf8(head)) return head; break; }
+    }
+    const int page = code_page(s, cc);
+    std::string o;
+    for (unsigned char c : s) {
+        const uint32_t cp = one_byte_letter(c, page);
+        if (cp < 0x80) o += (char)cp;
+        else if (cp < 0x800) { o += (char)(0xC0 | (cp >> 6)); o += (char)(0x80 | (cp & 0x3F)); }
+        else { o += (char)(0xE0 | (cp >> 12)); o += (char)(0x80 | ((cp >> 6) & 0x3F)); o += (char)(0x80 | (cp & 0x3F)); }
+    }
+    return o;
+}
+
 std::string trim(const std::string& s)
 {
     size_t a = 0, b = s.size();

@@ -7,7 +7,7 @@
 #include <vector>
 
 #define APP_NAME    "Longwave"
-#define APP_VERSION "1.02"
+#define APP_VERSION "1.03"
 
 // Logging: goes to stdout (GoldHEN klog on console) and to the log file.
 void log_init(const std::string& path);
@@ -22,6 +22,10 @@ std::string path_dirname(const std::string& p);
 // Replace characters that are unsafe on SMB/FTP/NFS servers.
 std::string sanitize_name(const std::string& s);
 std::string trim(const std::string& s);
+bool valid_utf8(const std::string& s);
+// Station and song names as a station sends them, made UTF-8. cc: the station's country code, which says what the old one-byte
+// encodings mean there.
+std::string to_utf8(const std::string& s, const std::string& cc = "");
 const char* sys_err(int e);   // strerror() that is correct on PS4
 std::string human_size(uint64_t bytes);
 std::string timestamp_now();   // 2026-11-27_221500

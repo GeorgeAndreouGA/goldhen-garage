@@ -17,7 +17,7 @@ namespace {
 
 Mutex g_mx;
 volatile int g_gen = 0;                    // every request bumps it; a session whose number is out of date stops
-struct Request { std::string url; bool hls = false; int buffer_ms = 2500; bool stop = false; };
+struct Request { std::string url; bool hls = false; int buffer_ms = 2500; bool stop = false; std::string cc; };
 Request g_req;
 StreamInfo g_info;
 bool g_started = false;
@@ -32,30 +32,6 @@ void set_state(int gen, StreamState s, const std::string& err = "")
     if (g_gen != gen) return;
     g_info.state = s;
     g_info.error = err;
-}
-
-// Station metadata arrives in whatever the broadcaster's software uses: UTF-8 or Latin-1. Make it UTF-8.
-bool valid_utf8(const std::string& s)
-{
-    for (size_t i = 0; i < s.size();) {
-        unsigned char c = (unsigned char)s[i];
-        int n = c < 0x80 ? 0 : (c >> 5) == 6 ? 1 : (c >> 4) == 14 ? 2 : (c >> 3) == 30 ? 3 : -1;
-        if (n < 0 || i + (size_t)n >= s.size() + (n == 0 ? 1 : 0)) return false;
-        for (int k = 1; k <= n; k++) if (((unsigned char)s[i + k] >> 6) != 2) return false;
-        i += (size_t)n + 1;
-    }
-    return true;
-}
-
-std::string to_utf8(const std::string& s)
-{
-    if (valid_utf8(s)) return s;
-    std::string o;
-    for (unsigned char c : s) {
-        if (c < 0x80) o += (char)c;
-        else { o += (char)(0xC0 | (c >> 6)); o += (char)(0x80 | (c & 0x3F)); }
-    }
-    return o;
 }
 
 // ---------------------------------------------------------------- sample sink: any rate / channel count -> 48 kHz stereo ring
@@ -257,6 +233,7 @@ struct IcyFilter {
     int to_meta = 0;       // audio bytes left before the next metadata block
     int meta_left = -1;    // -1: expecting the length byte
     std::string meta;
+    std::string cc;        // the station's country code
     std::function<void(const std::string&)> on_title;
 
     void process(const uint8_t* d, size_t n, std::vector<uint8_t>& audio)
@@ -294,7 +271,7 @@ struct IcyFilter {
         size_t e = meta.find("';", p);
         if (e == std::string::npos) e = meta.find('\'', p);
         if (e == std::string::npos) return;
-        std::string t = trim(to_utf8(meta.substr(p, e - p)));
+        std::string t = trim(to_utf8(meta.substr(p, e - p), cc));
         if (on_title) on_title(t);
     }
 };
@@ -486,6 +463,7 @@ struct Session {
     std::string fatal;           // set with R_FATAL
     std::string prefix;          // "HLS " in front of the codec name
     int depth = 0;
+    std::string cc;              // the station's country code
 
     bool cancelled() const { return g_gen != gen; }
 
@@ -828,6 +806,7 @@ Result play_url(const std::string& url, int depth)
         Kind kind = K_UNKNOWN;       // what it turns out to be
         bool decided = false, loas = false;
         IcyFilter icy;
+        icy.cc = s->cc;
         icy.on_title = [s](const std::string& t) { Guard g(g_mx); if (g_gen == s->gen) g_info.title = t; };
         std::string redirect, text_body;
         bool accept_body = false;
@@ -844,7 +823,7 @@ Result play_url(const std::string& url, int depth)
             std::string mi = r.header("icy-metaint");
             icy.metaint = mi.empty() ? 0 : atoi(mi.c_str());
             icy.to_meta = icy.metaint;
-            std::string nm = to_utf8(r.header("icy-name"));
+            std::string nm = to_utf8(r.header("icy-name"), s->cc);
             if (!nm.empty()) { Guard g(g_mx); if (g_gen == s->gen) g_info.name = nm; }
             accept_body = true;
             return true;
@@ -940,6 +919,7 @@ void run_session(const Request& rq, int gen)
 {
     Session sess;
     sess.gen = gen;
+    sess.cc = rq.cc;
     sess.buffer_frames = rq.buffer_ms * 48;
     S = &sess;
     sess.sink.cancel = [&sess] { return sess.cancelled(); };
@@ -1024,10 +1004,11 @@ void stream_init()
     thread_start(worker_main, nullptr, 1u << 20, "lw_stream");
 }
 
-void stream_play(const std::string& url, bool hls, int buffer_ms)
+void stream_play(const std::string& url, bool hls, int buffer_ms, const std::string& cc)
 {
     Guard g(g_mx);
     g_req.url = url;
+    g_req.cc = cc;
     g_req.hls = hls;
     g_req.buffer_ms = buffer_ms;
     g_req.stop = false;

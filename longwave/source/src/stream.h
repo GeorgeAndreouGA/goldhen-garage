@@ -19,8 +19,9 @@ struct StreamInfo {
 };
 
 void stream_init();
-// Starts (or switches to) a station; returns at once. `buffer_ms`: how much to queue before the sound starts.
-void stream_play(const std::string& url, bool hls, int buffer_ms);
+// Starts (or switches to) a station; returns at once. `buffer_ms`: how much to queue before the sound starts. `cc`: the station's
+// country code, for song titles that are not UTF-8 (see to_utf8).
+void stream_play(const std::string& url, bool hls, int buffer_ms, const std::string& cc = "");
 void stream_stop();
 StreamInfo stream_info();
 // Pure helpers, public for the tests.

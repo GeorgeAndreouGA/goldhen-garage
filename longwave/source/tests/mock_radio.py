@@ -16,6 +16,8 @@ def load(n):
 MP3, AAC, AACP = load("mp3.bin"), load("aac.bin"), load("aacp.bin") or load("aacp2.bin")
 SEGS = [load("seg%d.ts" % i) for i in range(3)]
 TITLES = ["Daft Punk - Digital Love", "Caf\xe9 Tacvba - Ingrata", "Miles Davis - So What", "Bj\xf6rk - Hyperballad"]
+# as broadcasting software on a Greek PC writes them: Windows-1253, one byte a letter
+GREEK = [t.encode("cp1253") for t in ["ΔΕΝ ΕΧΩ ΠΟΛΛΑ - ΓΛΥΚΕΡΙΑ", "Άστα όλα - Μαρίζα Ρίζου"]]
 T0 = time.time()
 STATIONS = 900
 
@@ -68,8 +70,9 @@ class H(BaseHTTPRequestHandler):
             take = min(st["left"], len(piece) - i)
             out += piece[i:i + take]; i += take; st["left"] -= take
             if st["left"] == 0:
-                t = TITLES[st["k"] % len(TITLES)] if st["k"] else ""
-                body = ("StreamTitle='%s';" % t).encode("latin-1") if t else b""
+                titles = GREEK if self.path == "/mp3-greek" else [t.encode("latin-1") for t in TITLES]
+                t = titles[st["k"] % len(titles)] if st["k"] else b""
+                body = b"StreamTitle='" + t + b"';" if t else b""
                 blocks = (len(body) + 15) // 16
                 out += bytes([blocks]) + body.ljust(blocks * 16, b"\0")
                 st["k"] += 1; st["left"] = metaint
@@ -102,6 +105,7 @@ class H(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Type", "audio/mpeg"); self.end_headers()
             time.sleep(60); return
         if p == "/mp3": return self.stream(MP3, "audio/mpeg", 8192)
+        if p == "/mp3-greek": return self.stream(MP3, "audio/mpeg", 8192)
         if p == "/mp3-octet": return self.stream(MP3, "application/octet-stream", 8192)
         if p == "/mp3-nometa": return self.stream(MP3, "audio/mpeg")
         if p == "/aac": return self.stream(AAC, "audio/aac")

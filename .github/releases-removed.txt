@@ -38,3 +38,4 @@ loupe-v1.02
 uplink-v1.03
 longwave-v1.01
 trophybook-v1.00
+longwave-v1.02

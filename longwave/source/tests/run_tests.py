@@ -60,6 +60,8 @@ def stations():
     ]:
         line = station(path)
         check("plays " + what, " playing " in line and ("fmt=%s " % fmt) in line, line)
+    line = station("/mp3-greek", STATION_CC="GR")
+    check("a Greek station's song titles in the old Windows encoding are readable", "ΠΟΛΛΑ" in line or "όλα" in line, line)
     line = station("/mp3", HLS="1")
     check("a plain station the directory calls HLS still plays", " playing " in line, line)
     for path, words, what in [("/404", "404", "a missing stream"), ("/html", "web page", "a web page"), ("/ogg", "Ogg", "an Ogg stream")]:
