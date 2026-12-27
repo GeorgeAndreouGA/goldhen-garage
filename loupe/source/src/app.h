@@ -63,7 +63,7 @@ std::string duration_text(double seconds);                 // "3 min", "1 h 12 m
 // Rubber stamp: a word in a box, turned
 void draw_stamp(float cx, float cy, float w, float h, float angle_deg, const std::string& word, uint32_t ink, int size, uint32_t seed);
 const Pic* title_pic(const Title& t, int size);
-// ASCII upper case (names printed on film edges)
+// Capitals (names printed on film edges): Latin, Greek and Cyrillic
 std::string upper(const std::string& s);
 // A title's name as the given face can print it (kana and the like are dropped); the id when nothing is left.
 std::string shown_name(const Title& t, int face);
