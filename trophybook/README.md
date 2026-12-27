@@ -2,12 +2,16 @@
 
 A homebrew app for a jailbroken PS4 (GoldHEN) that shows **every trophy on the console** in a printed stock book, like a stamp collector's album: a perforated stamp for each trophy, the ones you have earned postmarked with the day you got them, empty printed spaces for the ones you have not. It also keeps a **want list** with your own notes for the trophies you are after, ranks the games you are **nearly done with**, and saves any page as a **picture you can post**.
 
-**Tested on a PS4: not yet.** It builds, links and runs in a desktop test build, where every page was clicked through, and the part that reads the console's trophy files was checked against a real database and against Python's `sqlite3` (see [Testing](#testing)). Nobody has run it on a console. Whether a real console's rarity numbers can be read, whether the trophy pictures load from real trophy packs and how fast the pages draw are all unverified. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml). The **Notes** page has a slip called "what the console said" that lists what Trophy Book found; pasting it into an issue helps a lot.
+**Tested on a PS4: not yet.** It builds, links and runs in a desktop test build, where every page was clicked through, and the part that reads the console's trophy files was checked against a real database and against Python's `sqlite3` (see [Testing](#testing)). Nobody has run it on a console. Whether a real console's rarity numbers can be read, whether the trophy pictures load from real trophy packs and how fast the pages draw are all unverified. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml). The **Notes** page has a slip called "what the console said" that lists what Trophy Book found; attaching `/data/trophybook/log.txt`, which holds all of it, to an issue helps a lot.
+
+**1.01** is a bug-fix release: dates and times are the console's local time (1.00 showed UTC), Greek names and notes are printed, the newest pictures are no longer thrown away when the folder is full, buttons pressed while a page is drawing are no longer lost, "Close the book" asks the system to close the app instead of ending in an error, and more.
 
 ![the open book](screenshots/contents.jpg)
 *Every picture on this page is from the desktop test build, with a made-up console: the games, the trophies and the dates are invented. Nothing here is a console capture.*
 
 ## What it shows
+
+Names written in Greek are set in a second typeface, since the book's own have no Greek letters. Letters none of the fonts have (Japanese, Chinese, Korean) are left out, and a name made only of them reads "Untitled".
 
 **The cover.** A closed book in oxblood cloth with the name of the console profile on a label. **X** opens it.
 
@@ -29,7 +33,7 @@ This is the part that needs plain words. **The console holds no guides.** The on
 
 - **The want list.** Press **X** on a trophy you are after: it gets a gold flag on its stamp and goes on the **Want list** page. **Square** writes yourself a note about how you mean to get it (the system keyboard opens; the note is shown in pen on a slip of paper, and in the want list).
 - **Nearly there.** The right page of the want list ranks every game you have started by how few trophies are left, with what is left in each metal, so you can see what to finish first. **X** on one opens the game with only the missing trophies showing.
-- **A guide, on your phone.** Every trophy has a small code on its page. Point the phone's camera at it and it opens a web search for "*game* *trophy* trophy guide". The console never goes online for this; the code is just a link.
+- **A guide, on your phone.** Every trophy has a small code on its page. Point the phone's camera at it and it opens a web search for "*game* *trophy* trophy guide" (long names are shortened so the code stays easy to read). The console never goes online for this; the code is just a link.
 
 ## The want list
 
@@ -49,13 +53,13 @@ Press **OPTIONS** on any page and choose **Save this page as a picture**. It wri
 
 ## Notes
 
-The left page is the slip "what the console said": what Trophy Book found in the trophy files (how many games, how many trophy packs, whether it could read rarity numbers and from which table). The right page holds the settings: whose book (when more than one profile has trophies), music, whether secret trophy names are printed, saving and sending pictures, forgetting the want list and notes, and an about card.
+The left page is the slip "what the console said": what Trophy Book found in the trophy files (how many games, how many trophy packs, whether it could read rarity numbers and from which table). The slip holds the start of a long report; all of it is in the log. The right page holds the settings: whose book (when more than one profile has trophies), music, whether secret trophy names are printed, saving and sending pictures, forgetting the want list and notes, and an about card.
 
 ![notes](screenshots/notes.jpg)
 
 ## Rarity
 
-Sony's rarity (what share of players earned a trophy) is not on the console as a normal feature, but the console caches a copy of some PlayStation Network trophy data in `trophy_net.db`. Trophy Book looks in that file for a column that looks like a percentage per trophy and, when it finds one, shows the tier Sony uses (ultra rare under 5%, very rare under 15%, rare under 30%, uncommon under 50%, common) in colour next to the number. **This has not been checked against a real console**: the layout of that file is not documented, so the reader is a careful guess, tested only against a made-up `trophy_net.db`. When it finds nothing, the book says "not known on this console" and shows the grade and its points instead; the slip on the Notes page says what it saw. Nothing else depends on it.
+Sony's rarity (what share of players earned a trophy) is not on the console as a normal feature, but the console caches a copy of some PlayStation Network trophy data in `trophy_net.db`. Trophy Book looks in that file for a column that looks like a percentage per trophy (kept as a number or as text; a column that only holds grades is left alone) and, when it finds one, shows the tier Sony uses (ultra rare under 5%, very rare under 15%, rare under 30%, uncommon under 50%, common) in colour next to the number. **This has not been checked against a real console**: the layout of that file is not documented, so the reader is a careful guess, tested only against a made-up `trophy_net.db`. When it finds nothing, the book says "not known on this console" and shows the grade and its points instead; the slip on the Notes page says what it saw. Nothing else depends on it.
 
 ## Install
 
@@ -101,7 +105,7 @@ What the app itself writes lives in `/data/trophybook/`:
 | `hunt.tsv` | Your want flags and notes: game, trophy number, flag, note, one line each |
 | `settings.ini` | The Notes switches, which profile, and when you last opened the book |
 | `share/` | The pictures you saved (the newest forty are kept) |
-| `log.txt` | A short log, for bug reports |
+| `log.txt` | A short log in the console's local time, with what was found in the trophy files, for bug reports |
 
 ## Testing
 
@@ -112,8 +116,10 @@ make host          # bin/trophybook-host, the whole app with a software screen
 make tests         # the tests below (needs python3 with Pillow the first time, to make the fake console)
 ```
 
+- `tests/input_test.cpp` feeds the button logic short taps, held directions and buttons held at start-up; `tests/unit_test.cpp` checks that long names are cut between letters, that the guide code stays drawable for Latin, Greek and Japanese names, and that long words wrap.
+- `tests/rarity_test.py` builds several shapes a `trophy_net.db` could have (numbers, text, grades only, a second table with misleading ids) and checks what is shown for each.
 - `tests/trophy_test.py` loads a made-up console through the app's own reader (`tests/trophy_dump.cpp`) and compares every trophy, grade, date and total with what Python's `sqlite3` says about the same database, and checks that every game with a trophy pack finds its pictures. The reader was also run on a real console database from the [TrophyForge](https://github.com/CharonXXI/trophyforge-ps4) project's examples (not included here).
-- `tests/ui_test.sh` walks the desktop build through every page, puts a want flag and a note on a trophy and checks that they survive a restart, saves a picture, and talks to the picture page with `curl`: the right code gives the page and the pictures, a wrong code, a made-up picture number, path tricks and a POST are refused, and nothing is listening once the card is closed.
+- `tests/ui_test.sh` walks the desktop build through every page, puts a want flag and a note on a trophy and checks that they survive a restart, saves a picture, checks local time and which pictures are kept when there are more than forty, and talks to the picture page with `curl`: the right code gives the page and the pictures, a wrong code, a made-up picture number, path tricks and a POST are refused, and nothing is listening once the card is closed.
 - `tools/gen_fake_console.py <folder>` builds the made-up console the screenshots come from (ten invented games, two profiles, extra packs, secret trophies, Greek and Japanese titles, one game without its trophy pack). Run the host build against it with `TROPHYBOOK_ROOT=<folder>`; `TROPHYBOOK_NOW` sets the clock, `TROPHYBOOK_FAKE_TEXT` answers the keyboard, `TROPHYBOOK_FAKE_NET` the network, `TROPHYBOOK_BENCH=1` times a frame of each page, and `TROPHYBOOK_SCRIPT="X X D T @name"` presses buttons (U D L R X O S T, 1 = L1, 2 = R1, 3 = L2, 4 = R2, P = options) and saves a screenshot.
 
 What the tests cannot tell is whether a real console's `trophy_net.db` has the rarity numbers where the reader looks, whether real trophy packs load as the fake ones do, how a real console behaves when two profiles have trophies, and how fast a PS4 draws these pages. On the desktop one page takes 2 to 20 ms; a console is several times slower, and the book only redraws when something changes.
@@ -136,7 +142,7 @@ Trophy Book's own code has no licence file yet, like Pad Tester, Ambient Frame, 
 - [stb_truetype, stb_image and stb_image_write](https://github.com/nothings/stb) (public domain)
 - [QR Code generator](https://github.com/nayuki/QR-Code-generator) by Project Nayuki (MIT)
 - libjbc, the sandbox escape that GoldHEN apps use
-- the IM Fell English SC, Old Standard TT, Courier Prime and Reenie Beanie fonts (SIL Open Font License); the licence texts are in `source/assets/fonts/`
+- the IM Fell English SC, Old Standard TT, Courier Prime, Reenie Beanie and GFS Didot (Greek Font Society) fonts (SIL Open Font License); the licence texts are in `source/assets/fonts/`
 - `source/sce_module/` and `source/sce_sys/about/right.sprx`, from the OpenOrbis toolchain samples
 
 Where the console keeps its trophies was worked out by the [Apollo Save Tool](https://github.com/bucanero/apollo-ps4) and TrophyForge projects. PlayStation, PS4 and the trophy designs are trademarks of Sony Interactive Entertainment; this project is not affiliated with or endorsed by Sony.

@@ -13,6 +13,8 @@ std::string platform_path(const std::string& ps4_path);
 std::string platform_data_dir();
 // Folders that hold <TITLEID>/icon0.png and param.sfo for installed titles.
 std::vector<std::string> platform_appmeta_roots();
+// Where installed files of one sort ("app", "patch", "addcont") live: the internal drive first, then extended storage.
+std::vector<std::string> platform_storage_roots(const char* what);
 // Plugged-in USB drives ("/mnt/usb0" ...). With need_write only the ones that can be written to.
 std::vector<std::string> platform_usb_roots(bool need_write);
 

@@ -19,6 +19,7 @@ void audio_push(const int16_t* stereo, size_t frames);
 void audio_flush();
 // True while the ring is played; false = the speaker carries only static (or silence).
 void audio_set_playing(bool on);
+bool audio_playing();
 // True once if the ring ran dry while playing since the last call.
 bool audio_take_underrun();
 
@@ -26,6 +27,7 @@ bool audio_take_underrun();
 void audio_set_volume(float v);        // 0..1, perceptual
 float audio_volume();
 void audio_set_static(float level);    // 0 = none, 1 = the loudest static; fades smoothly
+void audio_set_static_enabled(bool on); // the set-up switch: off = no static anywhere (tuning, connecting, a lost signal)
 void audio_set_master(float gain);     // 0..1: the sleep timer's fade-out
 void audio_click(float strength);      // a key or knob: a short mechanical tick
 float audio_level();                   // 0..1 signal strength for the tuning eye

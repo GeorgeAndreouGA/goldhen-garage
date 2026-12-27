@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -42,6 +43,9 @@ struct Hist {
     std::string title, title_id, category, app_ver;
     uint32_t sys_ver = 0;
     std::string checks;       // the check list, packed: v \x1f name \x1f detail, checks separated by \x1e
+    int64_t seal_when = 0;    // when the proof that pfs_hex belongs to was made
+    std::string prior_hex;    // the fingerprint of the proof before that one
+    int64_t prior_when = 0;
 };
 std::map<std::string, Hist> g_hist;
 std::string hist_path() { return path_join(platform_data_dir(), "history.tsv"); }
@@ -116,6 +120,8 @@ void history_load()
         h.title = f[11]; h.title_id = f[12]; h.category = f[13]; h.app_ver = f[14];
         h.sys_ver = (uint32_t)strtoul(f[15].c_str(), nullptr, 10);
         if (f.size() > 16) h.checks = f[16];
+        if (f.size() > 19) { h.seal_when = atoll(f[17].c_str()); h.prior_hex = f[18]; h.prior_when = atoll(f[19].c_str()); }
+        else if (h.depth == D_PROOF) h.seal_when = h.when;   // written by 1.02 and earlier
         g_hist[f[0]] = h;
     }
 }
@@ -125,9 +131,9 @@ void history_save()
     std::string t;
     for (auto& kv : g_hist) {
         const Hist& h = kv.second;
-        t += strf("%s\t%llu\t%lld\t%d\t%d\t%lld\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%u\t%s\n", clean(kv.first).c_str(), (unsigned long long)h.size, (long long)h.mtime, h.depth, h.verdict,
+        t += strf("%s\t%llu\t%lld\t%d\t%d\t%lld\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%u\t%s\t%lld\t%s\t%lld\n", clean(kv.first).c_str(), (unsigned long long)h.size, (long long)h.mtime, h.depth, h.verdict,
                   (long long)h.when, h.pfs_hex.c_str(), clean(h.headline).c_str(), clean(h.advice).c_str(), h.pfs_only ? 1 : 0, h.is_pkg ? 1 : 0, clean(h.title).c_str(),
-                  clean(h.title_id).c_str(), clean(h.category).c_str(), clean(h.app_ver).c_str(), h.sys_ver, h.checks.c_str());
+                  clean(h.title_id).c_str(), clean(h.category).c_str(), clean(h.app_ver).c_str(), h.sys_ver, h.checks.c_str(), (long long)h.seal_when, h.prior_hex.c_str(), (long long)h.prior_when);
     }
     write_text_file(hist_path(), t);
 }
@@ -148,6 +154,31 @@ static void proof_from_hist(const std::string& path, const Hist& h, FileProof& p
     p.pkg.valid = h.is_pkg;
     p.pkg.title = h.title; p.pkg.title_id = h.title_id; p.pkg.category = h.category; p.pkg.app_ver = h.app_ver; p.pkg.sys_ver = h.sys_ver;
     unpack_checks(h.checks, p.checks);
+}
+
+// The record of a new result. A full proof moves the last fingerprint to "the one before"; a quick look computes none, so it
+// leaves both as they were. (Keeping them in the record is what lets the note on the loupe page survive a restart.)
+static Hist remember(const std::string& path, const FileProof& p, int64_t when)
+{
+    Hist nh;
+    nh.size = p.size; nh.mtime = p.mtime; nh.depth = (int)p.depth; nh.verdict = (int)p.verdict; nh.when = when;
+    nh.headline = p.headline; nh.advice = p.advice; nh.pfs_only = p.pfs_only; nh.is_pkg = p.is_pkg;
+    nh.title = p.pkg.title; nh.title_id = p.pkg.title_id; nh.category = p.pkg.category; nh.app_ver = p.pkg.app_ver; nh.sys_ver = p.pkg.sys_ver;
+    nh.checks = pack_checks(p.checks);
+    auto it = g_hist.find(path);
+    const Hist* old = it == g_hist.end() ? nullptr : &it->second;
+    if (p.depth == D_PROOF) {
+        nh.pfs_hex = p.pfs_hex;
+        nh.seal_when = when;
+        if (old) {
+            bool had = !old->pfs_hex.empty();   // a proof that could not make one (cut short, unreadable) passes on the older one
+            nh.prior_hex = had ? old->pfs_hex : old->prior_hex;
+            nh.prior_when = had ? old->seal_when : old->prior_when;
+        }
+    } else if (old) {
+        nh.pfs_hex = old->pfs_hex; nh.seal_when = old->seal_when; nh.prior_hex = old->prior_hex; nh.prior_when = old->prior_when;
+    }
+    return nh;
 }
 
 // ---------------------------------------------------------------- titles
@@ -184,7 +215,7 @@ bool Title::full() const
 int64_t Title::checked_at() const
 {
     int64_t t = 0;
-    for (const Part& p : parts) t = std::max(t, p.proof_when);
+    for (const Part& p : parts) if (p.eff != V_NONE) t = std::max(t, p.proof_when);
     return t;
 }
 
@@ -244,7 +275,7 @@ static void add_files(std::vector<Part>& parts, PartKind kind, const std::string
 }
 
 // What the console's database says about one title.
-struct DbRow { std::string name, cat; uint64_t bytes = 0; };
+struct DbRow { std::string name, cat; uint64_t bytes = 0; bool external = false; };
 
 // The console keeps one browse table PER USER: tbl_appbrowse_0279637799 (the user's id as ten decimal digits). Some notes and
 // tools call it plain tbl_appbrowse, so both count.
@@ -261,15 +292,18 @@ static void merge_db_row(std::map<std::string, DbRow>& db, const std::string& id
     if (o.name.empty()) o.name = row.name;
     if (o.cat.empty()) o.cat = row.cat;
     if (row.bytes > o.bytes) o.bytes = row.bytes;
+    o.external = o.external || row.external;
 }
 
 // Adds the games of one browse table. False if the table has no titleId column.
-static bool read_game_table(const SqliteFile& f, const DbTable& t, std::map<std::string, DbRow>& db)
+static bool read_game_table(const SqliteFile& f, const DbTable& t, std::map<std::string, DbRow>& db, std::set<std::string>& seen)
 {
     int cId = t.col("titleId"), cName = t.col("titleName"), cSize = t.col("contentSize"), cCat = t.col("category"), cVis = t.col("visible");
+    int cHdd = t.col("hddLocation"), cMeta = t.col("metaDataPath");
     if (cId < 0) return false;
     f.scan(t, [&](const std::vector<DbValue>& r) {
         std::string id = trim(r[cId].text());
+        seen.insert(id);   // hidden or not a game, the console still knows this title: its folder is no leftover
         if (hidden_db_id(id)) return true;
         std::string cat = cCat >= 0 ? r[cCat].text() : "";
         if (cCat >= 0 && !wanted_category(cat)) return true;
@@ -278,6 +312,7 @@ static bool read_game_table(const SqliteFile& f, const DbTable& t, std::map<std:
         row.name = cName >= 0 ? trim(r[cName].text()) : "";
         row.cat = cat;
         if (cSize >= 0 && r[cSize].integer() > 0) row.bytes = (uint64_t)r[cSize].integer();
+        row.external = (cHdd >= 0 && r[cHdd].integer() > 0) || (cMeta >= 0 && r[cMeta].text().find("/appmeta/external/") != std::string::npos);
         merge_db_row(db, id, row);
         return true;
     });
@@ -285,7 +320,7 @@ static bool read_game_table(const SqliteFile& f, const DbTable& t, std::map<std:
 }
 
 // tbl_appinfo is a key/value list per title (titleId, key, val): TITLE, CATEGORY, ... Used when no browse table is there.
-static bool read_appinfo(const SqliteFile& f, std::map<std::string, DbRow>& db)
+static bool read_appinfo(const SqliteFile& f, std::map<std::string, DbRow>& db, std::set<std::string>& seen)
 {
     const DbTable* t = f.table("tbl_appinfo");
     if (!t) return false;
@@ -301,6 +336,7 @@ static bool read_appinfo(const SqliteFile& f, std::map<std::string, DbRow>& db)
     });
     bool any = false;
     for (auto& kv : rows) {
+        seen.insert(kv.first);
         if (hidden_db_id(kv.first)) continue;
         if (!kv.second.cat.empty() && !wanted_category(kv.second.cat)) continue;
         merge_db_row(db, kv.first, kv.second);
@@ -317,6 +353,7 @@ void library_scan(Library& lib, const Library* old)
 
     // 1. what the console's own database lists
     std::map<std::string, DbRow> db;
+    std::set<std::string> listed;
     int db_tables = 0;
     {
         SqliteFile f;
@@ -325,10 +362,10 @@ void library_scan(Library& lib, const Library* old)
             fresh.db_ok = true;
             // one browse table per user (tbl_appbrowse_0279637799), every user's list counts
             for (const DbTable& t : f.tables())
-                if (is_browse_table(t.name) && read_game_table(f, t, db)) db_tables++;
+                if (is_browse_table(t.name) && read_game_table(f, t, db, listed)) db_tables++;
             if (!db_tables)
-                if (const DbTable* ci = f.table("tbl_contentinfo")) { if (read_game_table(f, *ci, db)) db_tables++; }
-            if (!db_tables && read_appinfo(f, db)) db_tables++;   // the title list: TITLE + CATEGORY per titleId
+                if (const DbTable* ci = f.table("tbl_contentinfo")) { if (read_game_table(f, *ci, db, listed)) db_tables++; }
+            if (!db_tables && read_appinfo(f, db, listed)) db_tables++;   // the title list: TITLE + CATEGORY per titleId
             fresh.db_listed = db_tables > 0;
             fresh.db_games = (int)db.size();
             if (!fresh.db_listed) {
@@ -342,18 +379,21 @@ void library_scan(Library& lib, const Library* old)
         }
     }
 
-    // 2. the folders
-    std::string app_root = platform_path("/user/app"), patch_root = platform_path("/user/patch"), add_root = platform_path("/user/addcont");
+    // 2. the folders, on the internal drive and on extended storage
+    const std::vector<std::string> app_roots = platform_storage_roots("app"), patch_roots = platform_storage_roots("patch"), add_roots = platform_storage_roots("addcont");
     std::vector<std::string> ids;
     auto add_id = [&](const std::string& id) { if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id); };
     for (auto& kv : db) add_id(kv.first);
     std::vector<LocalEntry> ents;
-    if (local_list(app_root, ents))
-        for (auto& e : ents)
-            if (e.dir && looks_like_title_id(e.name) && e.name.compare(0, 4, "NPXS") != 0) add_id(e.name);
-    fresh.notes.push_back(strf("/user/app: %s", local_is_dir(app_root) ? "found" : "not found"));
-    fresh.notes.push_back(strf("/user/patch: %s", local_is_dir(patch_root) ? "found" : "not found"));
-    fresh.notes.push_back(strf("/user/addcont: %s", local_is_dir(add_root) ? "found" : "not found"));
+    for (const std::string& root : app_roots)
+        if (local_list(root, ents))
+            for (auto& e : ents)
+                if (e.dir && looks_like_title_id(e.name) && e.name.compare(0, 4, "NPXS") != 0) add_id(e.name);
+    fresh.notes.push_back(strf("/user/app: %s", local_is_dir(app_roots[0]) ? "found" : "not found"));
+    fresh.notes.push_back(strf("/user/patch: %s", local_is_dir(patch_roots[0]) ? "found" : "not found"));
+    fresh.notes.push_back(strf("/user/addcont: %s", local_is_dir(add_roots[0]) ? "found" : "not found"));
+    for (size_t i = 1; i < app_roots.size(); i++)
+        if (local_is_dir(app_roots[i])) fresh.notes.push_back(strf("extended storage: found /mnt/ext%d", (int)i - 1));
     fresh.notes.push_back(strf("database: %s", !fresh.db_ok ? (fresh.db_err.empty() ? "unreadable" : fresh.db_err.c_str())
                                : fresh.db_listed ? strf("%d titles in %d list%s", fresh.db_games, db_tables, db_tables == 1 ? "" : "s").c_str()
                                : "opened, but no list of games in it"));
@@ -365,8 +405,11 @@ void library_scan(Library& lib, const Library* old)
         t.id = id;
         auto it = db.find(id);
         t.in_db = it != db.end();
-        std::string app_dir = path_join(app_root, id);
-        t.has_folder = local_is_dir(app_dir);
+        std::vector<std::string> app_dirs;
+        for (const std::string& root : app_roots)
+            if (local_is_dir(path_join(root, id))) app_dirs.push_back(path_join(root, id));
+        t.has_folder = !app_dirs.empty();
+        std::string app_dir = t.has_folder ? app_dirs[0] : path_join(app_roots[0], id);
 
         // title info: param.sfo and icon0.png from the metadata folders
         std::string sfo, meta_dir;
@@ -392,27 +435,31 @@ void library_scan(Library& lib, const Library* old)
         t.retail = is_store_title(id);
 
         // the files
-        if (t.has_folder) add_files(t.parts, PK_GAME, app_dir, "Game data", true);
-        std::string pd = path_join(patch_root, id);
-        if (local_is_dir(pd)) add_files(t.parts, PK_PATCH, pd, "Update", true);
-        std::string ad = path_join(add_root, id);
-        std::vector<LocalEntry> labels;
-        if (local_is_dir(ad) && local_list(ad, labels)) {
+        for (const std::string& d : app_dirs) add_files(t.parts, PK_GAME, d, "Game data", true);
+        for (const std::string& root : patch_roots) {
+            std::string pd = path_join(root, id);
+            if (local_is_dir(pd)) add_files(t.parts, PK_PATCH, pd, "Update", true);
+        }
+        int shown = 0;
+        for (const std::string& root : add_roots) {
+            std::string ad = path_join(root, id);
+            std::vector<LocalEntry> labels;
+            if (!local_is_dir(ad) || !local_list(ad, labels)) continue;
             std::sort(labels.begin(), labels.end(), [](const LocalEntry& a, const LocalEntry& b) { return a.name < b.name; });
-            int shown = 0;
             for (auto& lb : labels) {
                 if (!lb.dir) continue;
+                if (shown >= 60) break;
                 std::string name = lb.name;
-                for (auto& root : platform_appmeta_roots()) {
+                for (auto& meta : platform_appmeta_roots()) {
                     std::string s;
-                    if (read_text_file(path_join(path_join(path_join(root, "addcont"), id), lb.name + "/param.sfo"), s) || read_text_file(path_join(path_join(ad, lb.name), "param.sfo"), s)) {
+                    if (read_text_file(path_join(path_join(path_join(meta, "addcont"), id), lb.name + "/param.sfo"), s) || read_text_file(path_join(path_join(ad, lb.name), "param.sfo"), s)) {
                         std::string tt;
                         if (sfo_string(s, "TITLE", tt) && !tt.empty()) { name = tt; break; }
                     }
                 }
                 for (auto& ch : name) if (ch == '\n' || ch == '\r') ch = ' ';
                 add_files(t.parts, PK_ADDON, path_join(ad, lb.name), "Add-on " + name, true);
-                if (++shown >= 60) break;
+                shown++;
             }
         }
         if (layout_logged < 4 && t.has_folder) {
@@ -431,7 +478,9 @@ void library_scan(Library& lib, const Library* old)
             Part m;
             m.kind = PK_GAME;
             m.label = "Game data";
-            m.missing = t.in_db ? "The console lists this game, but its folder /user/app/" + id + " is not there." : "There is no folder for this title in /user/app.";
+            m.away = t.in_db && it->second.external;
+            m.missing = m.away ? "The console keeps this game on an external drive, and it cannot be found there. Is the drive plugged in?"
+                        : t.in_db ? "The console lists this game, but its folder /user/app/" + id + " is not there." : "There is no folder for this title in /user/app.";
             t.parts.insert(t.parts.begin(), m);
         } else {
             bool any_game_file = false;
@@ -440,13 +489,16 @@ void library_scan(Library& lib, const Library* old)
                 Part m;
                 m.kind = PK_GAME;
                 m.label = "Game data";
-                m.missing = "The folder /user/app/" + id + " is empty: the game files are gone.";
+                m.missing = "The folder " + app_dir.substr(platform_path("").size()) + " is empty: the game files are gone.";
                 t.parts.insert(t.parts.begin(), m);
             }
         }
-        if (sfo.empty()) t.inventory.push_back({V_FLAW, "Title info", "param.sfo is missing, so the console cannot show or start this title properly"});
+        bool away = false;
+        for (const Part& pt : t.parts) away = away || pt.away;
+        // (a game on a drive that cannot be seen: what is not found about it is no fault of its own)
+        if (sfo.empty()) { if (!away) t.inventory.push_back({V_FLAW, "Title info", "param.sfo is missing, so the console cannot show or start this title properly"}); }
         else if (t.icon.empty()) t.inventory.push_back({V_UNSURE, "Title info", "icon0.png is missing: the title shows without its picture"});
-        if (fresh.db_listed && !t.in_db && t.has_folder) t.inventory.push_back({V_UNSURE, "Database", "the folder exists but the console does not list this title (left over from an interrupted install or delete)"});
+        if (fresh.db_listed && !listed.count(id) && t.has_folder) t.inventory.push_back({V_UNSURE, "Database", "the folder exists but the console does not list this title (left over from an interrupted install or delete)"});
 
         fresh.titles.push_back(std::move(t));
     }
@@ -462,8 +514,8 @@ void library_scan(Library& lib, const Library* old)
             p.proof = tmp;
             p.have_proof = true;
             p.proof_when = h->second.when;
-            p.prior_hex = h->second.pfs_hex;
-            p.prior_when = h->second.when;
+            p.prior_hex = h->second.prior_hex;
+            p.prior_when = h->second.prior_when;
             struct stat st;
             p.stale = h->second.size != p.size || (stat(p.path.c_str(), &st) == 0 && (int64_t)st.st_mtime != h->second.mtime);
         }
@@ -492,11 +544,6 @@ void library_accept(Library& lib, const std::string& id, int idx, const FileProo
         if (t.id != id) continue;
         if (idx < 0 || idx >= (int)t.parts.size()) return;
         Part& part = t.parts[(size_t)idx];
-        auto h = g_hist.find(p.path);
-        bool same_file = h != g_hist.end() && h->second.size == p.size && h->second.mtime == p.mtime;
-        // the fingerprint of the earlier full proof, to compare with this one
-        if (h != g_hist.end() && h->second.depth == D_PROOF && !h->second.pfs_hex.empty()) { part.prior_hex = h->second.pfs_hex; part.prior_when = h->second.when; }
-        else if (p.depth == D_PROOF) { part.prior_hex.clear(); part.prior_when = 0; }
         // a quick look that finds nothing wrong must not wipe out the result of a full proof of the same, unchanged file
         bool weaker = p.depth == D_LOOK && p.verdict == V_SOUND && part.have_proof && part.proof.depth == D_PROOF && !part.stale && part.proof.size == p.size && part.proof.mtime == p.mtime;
         if (!weaker) {
@@ -504,12 +551,9 @@ void library_accept(Library& lib, const std::string& id, int idx, const FileProo
             part.have_proof = true;
             part.stale = false;
             part.proof_when = platform_now();
-            Hist nh;
-            nh.size = p.size; nh.mtime = p.mtime; nh.depth = (int)p.depth; nh.verdict = (int)p.verdict; nh.when = part.proof_when;
-            nh.pfs_hex = (p.depth == D_LOOK && same_file) ? h->second.pfs_hex : p.pfs_hex;   // a look keeps the seal of the last full proof
-            nh.headline = p.headline; nh.advice = p.advice; nh.pfs_only = p.pfs_only; nh.is_pkg = p.is_pkg;
-            nh.title = p.pkg.title; nh.title_id = p.pkg.title_id; nh.category = p.pkg.category; nh.app_ver = p.pkg.app_ver; nh.sys_ver = p.pkg.sys_ver;
-            nh.checks = pack_checks(p.checks);
+            Hist nh = remember(p.path, p, part.proof_when);
+            part.prior_hex = nh.prior_hex;
+            part.prior_when = nh.prior_when;
             g_hist[p.path] = nh;
         }
         if (part.kind == PK_PATCH && p.pkg.valid && version_num(p.pkg.app_ver) > version_num(t.app_ver)) t.app_ver = p.pkg.app_ver;
@@ -529,32 +573,38 @@ static std::string date_text(int64_t when)
 void library_recompute(Library& lib)
 {
     g_library_gen++;
-    // "every package disagrees with its header the same way" points at the console, not at damage
-    int sound_pkgs = 0, pfs_only = 0;
-    for (const Title& t : lib.titles)
+    // "every package disagrees with its header the same way" points at the console, not at damage. One title's files are not
+    // "every package": it takes two different titles, and none sound.
+    int sound_pkgs = 0, pfs_only_titles = 0;
+    for (const Title& t : lib.titles) {
+        bool odd = false;
         for (const Part& p : t.parts) {
             if (!p.have_proof || p.stale || !p.proof.is_pkg || p.proof.depth != D_PROOF) continue;
             if (p.proof.verdict == V_SOUND) sound_pkgs++;
-            else if (p.proof.verdict == V_FLAW && p.proof.pfs_only) pfs_only++;
+            else if (p.proof.verdict == V_FLAW && p.proof.pfs_only) odd = true;
         }
-    bool systemic = sound_pkgs == 0 && pfs_only >= 2;
+        if (odd) pfs_only_titles++;
+    }
+    bool systemic = sound_pkgs == 0 && pfs_only_titles >= 2;
 
     for (Title& t : lib.titles) {
         for (Part& p : t.parts) {
             p.note.clear();
-            if (!p.missing.empty()) { p.eff = V_FLAW; continue; }
+            if (!p.missing.empty()) { p.eff = p.away ? V_UNSURE : V_FLAW; continue; }
             if (!p.have_proof || p.proof.verdict == V_NONE) { p.eff = V_NONE; continue; }
+            // what was found in the old bytes says nothing about the new ones
+            if (p.stale) { p.eff = V_NONE; p.note = "The file has changed since it was checked."; continue; }
             p.eff = p.proof.verdict;
-            if (p.stale) { p.note = "The file has changed since this was checked."; }
-            if (p.proof.verdict == V_FLAW && p.proof.pfs_only && p.proof.depth == D_PROOF && !p.stale) {
-                if (!p.prior_hex.empty() && !p.proof.pfs_hex.empty() && p.prior_hex == p.proof.pfs_hex && p.prior_when != p.proof_when) {
-                    p.eff = V_UNSURE;
-                    p.note = "It disagrees with its header, but it is byte for byte what it was when you proofed it on " + date_text(p.prior_when) + ".";
-                } else if (!p.prior_hex.empty() && !p.proof.pfs_hex.empty() && p.prior_hex != p.proof.pfs_hex && p.prior_when != p.proof_when) {
-                    p.note = "It also differs from your proof on " + date_text(p.prior_when) + ": the data changed since.";
-                } else if (systemic) {
+            if (p.proof.verdict == V_FLAW && p.proof.pfs_only && p.proof.depth == D_PROOF) {
+                // Comparing with the proof before says whether this is new. It never softens the verdict: damage stays put too.
+                bool known = !p.prior_hex.empty() && !p.proof.pfs_hex.empty();
+                if (systemic) {
                     p.eff = V_UNSURE;
                     p.note = "Every package on this console disagrees with its header the same way. That points at the console rewriting installed copies, not at damage. Loupe keeps its fingerprint and will tell you if it changes.";
+                } else if (known && p.prior_hex == p.proof.pfs_hex) {
+                    p.note = "The same bytes as at your proof on " + date_text(p.prior_when) + ": nothing changed since then.";
+                } else if (known) {
+                    p.note = "It differs from your proof on " + date_text(p.prior_when) + ": the data changed since.";
                 }
             }
         }
@@ -574,13 +624,14 @@ static void scan_dir(const std::string& dir, const std::string& where, int depth
     std::vector<LocalEntry> ents;
     if (!local_list(dir, ents)) return;
     std::sort(ents.begin(), ents.end(), [](const LocalEntry& a, const LocalEntry& b) { return a.name < b.name; });
-    int seen = 0;
+    int folders = 0;
     for (const LocalEntry& e : ents) {
-        if (out.size() >= 120 || ++seen > 400) return;
+        if (out.size() >= 120) return;
         if (e.name.empty() || e.name[0] == '.') continue;
         std::string full = path_join(dir, e.name);
         if (e.dir) {
-            if (depth < 2 && e.name != "System Volume Information" && e.name != "$RECYCLE.BIN") scan_dir(full, where, depth + 1, out);
+            // folders are what costs time (each is listed again); files already have been, however many there are
+            if (depth < 2 && e.name != "System Volume Information" && e.name != "$RECYCLE.BIN" && ++folders <= 200) scan_dir(full, where, depth + 1, out);
             continue;
         }
         if (!ends_pkg(e.name)) continue;
@@ -612,10 +663,10 @@ void loose_scan(std::vector<Loose>& out)
     }
     scan_dir(platform_path("/data/pkg"), "/data/pkg", 0, fresh);
     scan_dir(platform_path("/data/handset/inbox"), "Handset inbox", 0, fresh);
-    // keep what an earlier scan of this session learned (icons)
+    // keep the icons an earlier scan of this session read (results come from the history alone, so that forgetting forgets)
     for (Loose& n : fresh)
         for (const Loose& o : out)
-            if (o.path == n.path) { n.icon = o.icon; if (!n.have_proof) { n.proof = o.proof; n.have_proof = o.have_proof; n.when = o.when; n.stale = o.stale; } }
+            if (o.path == n.path && o.size == n.size) n.icon = o.icon;
     out = std::move(fresh);
 }
 
@@ -628,19 +679,12 @@ void loose_accept(std::vector<Loose>& v, const FileProof& p)
         if (!p.pkg.icon_png.empty()) l.icon = p.pkg.icon_png;
         bool weaker = p.depth == D_LOOK && p.verdict == V_SOUND && l.have_proof && l.proof.depth == D_PROOF && !l.stale && l.proof.size == p.size && l.proof.mtime == p.mtime;
         if (weaker) return;
-        auto h = g_hist.find(p.path);
         l.proof = p;
         l.proof.pkg.icon_png.clear();
         l.have_proof = true;
         l.stale = false;
         l.when = platform_now();
-        Hist nh;
-        nh.size = p.size; nh.mtime = p.mtime; nh.depth = (int)p.depth; nh.verdict = (int)p.verdict; nh.when = l.when;
-        nh.pfs_hex = (p.depth == D_LOOK && h != g_hist.end() && h->second.size == p.size && h->second.mtime == p.mtime) ? h->second.pfs_hex : p.pfs_hex;
-        nh.headline = p.headline; nh.advice = p.advice; nh.pfs_only = p.pfs_only; nh.is_pkg = p.is_pkg;
-        nh.title = p.pkg.title; nh.title_id = p.pkg.title_id; nh.category = p.pkg.category; nh.app_ver = p.pkg.app_ver; nh.sys_ver = p.pkg.sys_ver;
-        nh.checks = pack_checks(p.checks);
-        g_hist[p.path] = nh;
+        g_hist[p.path] = remember(p.path, p, l.when);
         return;
     }
 }

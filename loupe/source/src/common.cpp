@@ -79,12 +79,20 @@ void logf(const char* fmt, ...)
 
 std::string strf(const char* fmt, ...)
 {
-    char buf[4096];
-    va_list ap;
+    // never cut: a history record with a long check list is longer than any fixed buffer, and a cut one swallows the next
+    va_list ap, again;
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_copy(again, ap);
+    int n = vsnprintf(nullptr, 0, fmt, ap);
     va_end(ap);
-    return buf;
+    std::string s;
+    if (n > 0) {
+        s.resize((size_t)n + 1);
+        vsnprintf(&s[0], s.size(), fmt, again);
+        s.resize((size_t)n);
+    }
+    va_end(again);
+    return s;
 }
 
 std::string path_join(const std::string& a, const std::string& b)

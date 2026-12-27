@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <algorithm>
+#include <map>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -16,9 +17,13 @@
 
 #include "../third_party/cJSON.h"
 
-namespace {
+std::string& mega_api_url()
+{
+    static std::string url = "https://g.api.mega.co.nz/cs";
+    return url;
+}
 
-const char* kApi = "https://g.api.mega.co.nz/cs";
+namespace {
 
 // ---- small crypto helpers (AES-128 as MEGA uses it)
 
@@ -181,6 +186,7 @@ std::string MegaUploadState::to_json() const
     cJSON_AddNumberToObject(o, "offset", (double)offset);
     cJSON_AddNumberToObject(o, "size", (double)size);
     cJSON_AddNumberToObject(o, "mtime", (double)mtime);
+    if (!completion.empty()) cJSON_AddStringToObject(o, "done", completion.c_str());
     std::string s = json_print(o);
     cJSON_Delete(o);
     return s;
@@ -200,6 +206,7 @@ bool MegaUploadState::from_json(const std::string& s, MegaUploadState& out)
     st.offset = (uint64_t)num("offset");
     st.size = (uint64_t)num("size");
     st.mtime = (int64_t)num("mtime");
+    st.completion = str("done");
     cJSON_Delete(o);
     if (!st.valid()) return false;
     out = st;
@@ -248,7 +255,7 @@ int Mega::api(const std::string& command_json, cJSON** out, std::string& err, bo
     const unsigned req_id = (unsigned)(++seq_ + (uint32_t)0x1000);
     for (int attempt = 0; attempt < 12; attempt++) {
         if (cancel && cancel()) { err = "cancelled"; return kMegaLocalError; }
-        std::string url = strf("%s?id=%u&lang=en", kApi, req_id);
+        std::string url = strf("%s?id=%u&lang=en", mega_api_url().c_str(), req_id);
         if (!app_key.empty()) url += "&ak=" + url_encode(app_key);
         if (!sess_.sid.empty()) url += "&sid=" + url_encode(sess_.sid);
         HttpRequest rq;
@@ -493,12 +500,21 @@ MegaLogin Mega::finish_password_login(const std::string& mfa, std::string& err)
 
 bool Mega::resume(const MegaSession& s, std::string& err)
 {
+    session_lost_ = false;
     if (!s.valid()) { err = "no saved MEGA session"; return false; }
     sess_ = s;
     cJSON* r = nullptr;
     int rc = api("{\"a\":\"ug\"}", &r, err);
+    if (rc == 0) {
+        cJSON* u = cJSON_GetObjectItem(r, "u");
+        user_ = cJSON_IsString(u) ? u->valuestring : "";
+    }
     if (r) cJSON_Delete(r);
-    if (rc != 0) { if (rc == -15 || rc == -9 || rc == -8) err = "MEGA session expired, sign in again"; sess_ = MegaSession(); return false; }
+    if (rc != 0) {
+        if (rc == -15 || rc == -9 || rc == -8) { err = "MEGA session expired, sign in again"; session_lost_ = true; }
+        sess_ = MegaSession();
+        return false;
+    }
     return true;
 }
 
@@ -617,7 +633,7 @@ bool Mega::fetch_nodes(const std::function<void(const std::string&)>& on_object,
     const unsigned req_id = (unsigned)(++seq_ + 0x2000);   // kept across resends: the challenge answer is tied to it
     for (;;) {
         if (cancel && cancel()) { err = "cancelled"; return false; }
-        std::string url = strf("%s?id=%u&lang=en&sid=%s", kApi, req_id, url_encode(sess_.sid).c_str());
+        std::string url = strf("%s?id=%u&lang=en&sid=%s", mega_api_url().c_str(), req_id, url_encode(sess_.sid).c_str());
         if (!app_key.empty()) url += "&ak=" + url_encode(app_key);
         HttpRequest rq;
         rq.method = "POST";
@@ -666,65 +682,49 @@ bool Mega::fetch_nodes(const std::function<void(const std::string&)>& on_object,
     }
 }
 
-bool Mega::list_top_folders(std::string& root, std::vector<std::pair<std::string, std::string>>& named, std::string& err)
+bool Mega::list_folders(std::vector<Folder>& folders, std::string& err)
 {
     status("Looking at your MEGA folders...");
-    struct Item { std::string h, p, k, a; int t; };
-    std::vector<Item> folders;
+    folders.clear();
     std::function<void(const std::string&)> on_object = [&](const std::string& js) {
         int t = 0;
         if (!looks_like_folder(js, &t)) return;
         cJSON* o = cJSON_Parse(js.c_str());
         if (!o) return;
-        Item it;
+        Folder it;
         it.t = t;
-        cJSON* h = cJSON_GetObjectItem(o, "h"); cJSON* p = cJSON_GetObjectItem(o, "p");
-        cJSON* k = cJSON_GetObjectItem(o, "k"); cJSON* a = cJSON_GetObjectItem(o, "a");
-        if (cJSON_IsString(h)) it.h = h->valuestring;
-        if (cJSON_IsString(p)) it.p = p->valuestring;
-        if (cJSON_IsString(k)) it.k = k->valuestring;
-        if (cJSON_IsString(a)) it.a = a->valuestring;
+        auto str = [&](const char* k) { cJSON* v = cJSON_GetObjectItem(o, k); return cJSON_IsString(v) ? std::string(v->valuestring) : std::string(); };
+        it.h = str("h"); it.p = str("p"); it.k = str("k"); it.a = str("a"); it.u = str("u");
         cJSON_Delete(o);
-        if (!it.h.empty()) folders.push_back(it);
+        if (!it.h.empty()) folders.push_back(std::move(it));
     };
-    if (!fetch_nodes(on_object, err)) return false;
-
-    root.clear();
-    named.clear();
-    for (auto& f : folders) if (f.t == 2) root = f.h;
-    if (root.empty()) { err = "MEGA returned no Cloud Drive"; return false; }
-    for (auto& f : folders) {
-        if (f.t != 1 || f.p != root) continue;
-        // k is "<owner handle>:<encrypted key, base64>" (several, comma separated, for shared folders)
-        size_t colon = f.k.find(':');
-        if (colon == std::string::npos) continue;
-        std::string kk = f.k.substr(colon + 1);
-        size_t comma = kk.find(',');
-        if (comma != std::string::npos) kk = kk.substr(0, comma);
-        std::vector<uint8_t> kb;
-        base64url_decode(kk, kb);
-        if (kb.size() != 16) continue;
-        uint8_t key[16];
-        ecb(sess_.master.data(), kb.data(), 16, key, false);
-        std::string name;
-        if (parse_attr_name(f.a, key, name)) named.push_back({name, f.h});
-    }
-    return true;
+    return fetch_nodes(on_object, err);
 }
 
 // ---------------------------------------------------------------- browsing and download (Receive)
 
 namespace {
 
-// The key MEGA keeps for a node, "<owner handle>:<key encrypted with the master key>" (several, comma separated, for shared
-// nodes). Gives the 16 (folder) or 32 (file) decrypted bytes.
-bool decrypt_node_key(const std::string& k, const std::vector<uint8_t>& master, std::vector<uint8_t>& out)
+// The key MEGA keeps for a node: "<handle>:<key, base64>", and for shared folders several of those separated by "/", one
+// encrypted for each handle that may read it. Ours is the one under our own user handle (or the node owner's); it is encrypted
+// with our master key. Gives the 16 (folder) or 32 (file) decrypted bytes.
+bool decrypt_node_key(const std::string& k, const std::string& me, const std::string& owner, const std::vector<uint8_t>& master,
+                      std::vector<uint8_t>& out)
 {
-    size_t colon = k.find(':');
-    if (colon == std::string::npos) return false;
-    std::string kk = k.substr(colon + 1);
-    size_t comma = kk.find(',');
-    if (comma != std::string::npos) kk = kk.substr(0, comma);
+    std::string mine, owners, first;
+    for (size_t p = 0; p < k.size();) {
+        size_t e = k.find_first_of("/,", p);
+        if (e == std::string::npos) e = k.size();
+        std::string part = k.substr(p, e - p);
+        p = e + 1;
+        size_t colon = part.find(':');
+        if (colon == std::string::npos) continue;
+        std::string who = part.substr(0, colon), value = part.substr(colon + 1);
+        if (!me.empty() && who == me) mine = value;
+        if (!owner.empty() && who == owner) owners = value;
+        if (first.empty()) first = value;
+    }
+    const std::string& kk = !mine.empty() ? mine : !owners.empty() ? owners : first;
     std::vector<uint8_t> kb;
     if (!base64url_decode(kk, kb) || (kb.size() != 16 && kb.size() != 32) || master.size() != 16) return false;
     out = ecb_vec(master, kb, false);
@@ -753,7 +753,7 @@ bool Mega::load_tree(std::string& err)
         TreeNode n;
         auto str = [&](const char* k) { cJSON* v = cJSON_GetObjectItem(o, k); return cJSON_IsString(v) ? std::string(v->valuestring) : std::string(); };
         auto num = [&](const char* k) { cJSON* v = cJSON_GetObjectItem(o, k); return cJSON_IsNumber(v) ? v->valuedouble : 0.0; };
-        n.h = str("h"); n.p = str("p"); n.k = str("k"); n.a = str("a");
+        n.h = str("h"); n.p = str("p"); n.k = str("k"); n.a = str("a"); n.u = str("u");
         n.t = (int)num("t"); n.s = (uint64_t)num("s"); n.ts = (int64_t)num("ts");
         cJSON_Delete(o);
         if (!n.h.empty() && n.t >= 0 && n.t <= 4) tree_.push_back(std::move(n));
@@ -774,7 +774,7 @@ bool Mega::list_children(const std::string& folder, std::vector<MegaNodeInfo>& o
     for (const TreeNode& n : tree_) {
         if (n.p != parent || (n.t != 0 && n.t != 1)) continue;
         std::vector<uint8_t> key;
-        if (!decrypt_node_key(n.k, sess_.master, key)) continue;
+        if (!decrypt_node_key(n.k, user_, n.u, sess_.master, key)) continue;
         uint8_t k16[16];
         if (n.t == 1) { if (key.size() != 16) continue; memcpy(k16, key.data(), 16); }
         else { if (key.size() != 32) continue; fold_file_key(key, k16); }
@@ -800,7 +800,7 @@ bool Mega::download_file(const std::string& handle, const std::string& local_pat
     const TreeNode* node = nullptr;
     for (const TreeNode& n : tree_) if (n.h == handle) { node = &n; break; }
     std::vector<uint8_t> key32;
-    if (!node || node->t != 0 || !decrypt_node_key(node->k, sess_.master, key32) || key32.size() != 32) { err = "cannot read this file's key"; return false; }
+    if (!node || node->t != 0 || !decrypt_node_key(node->k, user_, node->u, sess_.master, key32) || key32.size() != 32) { err = "cannot read this file's key"; return false; }
     uint8_t k16[16];
     fold_file_key(key32, k16);
     uint8_t nonce[8];
@@ -933,10 +933,34 @@ bool Mega::download_file(const std::string& handle, const std::string& local_pat
 
 bool Mega::find_or_create_folder(const std::string& name, std::string& handle, std::string& err)
 {
+    std::vector<Folder> folders;
+    if (!list_folders(folders, err)) return false;
     std::string root;
-    std::vector<std::pair<std::string, std::string>> named;
-    if (!list_top_folders(root, named, err)) return false;
-    for (auto& n : named) if (n.first == name) { handle = n.second; return true; }
+    std::map<std::string, const Folder*> by_handle;
+    for (auto& f : folders) {
+        by_handle[f.h] = &f;
+        if (f.t == 2) root = f.h;
+    }
+    if (root.empty()) { err = "MEGA returned no Cloud Drive"; return false; }
+
+    // the folder used last time, as long as its parents still lead to the Cloud Drive
+    std::string at = handle;
+    for (int depth = 0; depth < 200 && !at.empty(); depth++) {
+        auto it = by_handle.find(at);
+        if (it == by_handle.end() || it->second->t != 1) break;
+        at = it->second->p;
+        if (at == root) return true;
+    }
+
+    for (auto& f : folders) {
+        if (f.t != 1 || f.p != root) continue;
+        std::vector<uint8_t> key;
+        std::string found;
+        if (decrypt_node_key(f.k, user_, f.u, sess_.master, key) && key.size() == 16 && parse_attr_name(f.a, key.data(), found) && found == name) {
+            handle = f.h;
+            return true;
+        }
+    }
 
     status("Creating the " + name + " folder...");
     uint8_t key[16];
@@ -1007,6 +1031,7 @@ bool Mega::upload_file(const std::string& local_path, const std::string& parent,
         net_random(us.nonce.data(), 8);
         us.file_mac.assign(16, 0);
         us.offset = 0;
+        us.completion.clear();
         us.size = size;
         us.mtime = (int64_t)st.st_mtime;
         if (state_io) *state_io = us;
@@ -1025,8 +1050,8 @@ bool Mega::upload_file(const std::string& local_path, const std::string& parent,
 
     if (us.offset > 0 && fseeko(f, (off_t)us.offset, SEEK_SET) != 0) { err = "cannot seek in the file"; fclose(f); return false; }
 
-    std::string completion;
-    if (size == 0) {
+    std::string completion = resumed && us.offset == size ? us.completion : std::string();
+    if (size == 0 && completion.empty()) {
         HttpRequest rq;
         rq.method = "POST";
         rq.url = us.url + "/0";
@@ -1125,7 +1150,7 @@ bool Mega::upload_file(const std::string& local_path, const std::string& parent,
         memcpy(ctr, ctr_try, 16); memcpy(stream, stream_try, 16);
         nc_off = nc_try;
         offset = cur;
-        if (offset >= size) completion = upload_token(rs.body);
+        if (offset >= size) us.completion = completion = upload_token(rs.body);
         us.offset = offset;
         us.file_mac.assign(mac, mac + 16);
         if (state_io) *state_io = us;

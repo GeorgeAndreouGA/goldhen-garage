@@ -1,5 +1,5 @@
 // Drives the upload runner (upload.cpp) with a scripted fake provider: retries, skipped items, folders zipped on the way,
-// the overall counters, leftover temporary zips. No network.
+// the overall counters, leftover temporary zips, what a zip must not contain. No network.
 //   upload_test <workdir>
 #include "../src/upload.h"
 #include "../src/platform.h"
@@ -33,7 +33,12 @@ public:
     std::string account() const override { return "me"; }
     void sign_out() override {}
     std::string destination() const override { return "nowhere"; }
-    bool prepare(UploadControl&, std::string&) override { return true; }
+    int hiccups = 0, prepared = 0;   // prepare() fails this many times first, as a dropped connection would
+    bool prepare(UploadControl&, std::string& err) override
+    {
+        if (++prepared <= hiccups) { err = "server closed the connection"; return false; }
+        return true;
+    }
     bool upload(const std::string& path, const std::string& name, UploadControl& uc, std::string& err) override
     {
         int n = ++calls[name];
@@ -107,6 +112,55 @@ int main(int argc, char** argv)
         run(p, {file("ok.bin", 5000), dir}, st);
         CHECK(st.ok && st.ok_count == 2 && st.errors.empty(), "clean batch: ok=%d count=%d errors=%zu", st.ok, st.ok_count, st.errors.size());
         CHECK(st.done == st.all, "clean batch bar %llu of %llu", (unsigned long long)st.done, (unsigned long long)st.all);
+    }
+    {   // a ticked folder that holds Uplink's own data: the sign-ins must not travel with it
+        struct Peek : Fake {
+            std::string zip;
+            bool upload(const std::string& path, const std::string& name, UploadControl& uc, std::string& err) override
+            {
+                read_text_file(path, zip);
+                return Fake::upload(path, name, uc, err);
+            }
+        } p;
+        std::string data = platform_data_dir();
+        local_mkdirs(data);
+        write_text_file(data + "/accounts.json", "SECRET-SIGN-IN");
+        write_text_file(data + "/clients.json", "SECRET-APP-KEY");
+        write_text_file(data + "/mine.txt", "ordinary file");
+        SendItem all; all.path = path_dirname(data); all.dir = true; all.name = "data"; all.size = 100;
+        UploadStatus st;
+        run(p, {all}, st);
+        CHECK(st.ok, "zipping the data folder: %s", st.errors.empty() ? "" : st.errors[0].c_str());
+        CHECK(p.zip.find("ordinary file") != std::string::npos, "the user's file is missing from the zip");
+        CHECK(p.zip.find("SECRET") == std::string::npos, "the zip carries Uplink's sign-ins");
+    }
+    {   // a folder that cannot be read all the way through must not be sent as if it were whole
+        if (geteuid() != 0) { mkdir((w + "/locked").c_str(), 0755); }
+        Fake p;
+        std::string big = w + "/half";
+        mkdir(big.c_str(), 0755);
+        make_file(big + "/a.dat", 100);
+        symlink("/nonexistent-target", (big + "/broken").c_str());
+        SendItem it; it.path = big; it.dir = true; it.name = "Half"; it.size = 100;
+        UploadStatus st;
+        run(p, {it}, st);
+        CHECK(!st.ok && p.calls.empty() && !st.errors.empty(), "a folder with an unreadable entry was sent as if complete");
+    }
+    {   // a very long folder name still zips
+        Fake p;
+        std::string longname(120, 'n');
+        for (int i = 0; i < 70; i++) longname += "\xC3\xBC";   // 260 bytes: fine on a USB drive's exFAT, too long for the console
+        SendItem it; it.path = w + "/folder"; it.dir = true; it.name = longname; it.size = 100000;
+        UploadStatus st;
+        run(p, {it}, st);
+        CHECK(st.ok, "long folder name: %s", st.errors.empty() ? "" : st.errors[0].c_str());
+    }
+    {   // one dropped connection while getting ready does not sink the whole batch
+        Fake p;
+        p.hiccups = 1;
+        UploadStatus st;
+        run(p, {file("ok.bin", 5000)}, st);
+        CHECK(st.ok && p.prepared == 2 && st.errors.empty(), "hiccup while connecting: ok=%d prepared=%d", st.ok, p.prepared);
     }
     {   // cancel before the first item
         Fake p;

@@ -76,25 +76,39 @@ static std::string url_encode(const std::string& s)
     return o;
 }
 
-// Keeps a string to n characters (not bytes), on a character boundary.
-static std::string cut_chars(const std::string& s, size_t n)
+// The words of s, encoded for an address: at most max_chars characters and max_bytes bytes of address, cut on a letter
+// boundary and, when that does not lose more than half, between words. The trade mark signs only get in a search's way.
+static std::string search_words(const std::string& s, size_t max_chars, size_t max_bytes)
 {
-    size_t i = 0, count = 0;
-    while (i < s.size() && count < n) {
+    std::string o;
+    size_t chars = 0, word_end = 0;
+    bool cut = false;
+    for (size_t i = 0; i < s.size();) {
         unsigned char c = (unsigned char)s[i];
-        i += c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
-        count++;
+        size_t len = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+        std::string ch = s.substr(i, len);
+        i += len;
+        if (ch == "\xE2\x84\xA2" || ch == "\xC2\xAE" || ch == "\xC2\xA9") continue;
+        std::string e = url_encode(ch);
+        if (chars + 1 > max_chars || o.size() + e.size() > max_bytes) { cut = ch != " "; break; }
+        if (ch == " ") word_end = o.size();
+        o += e;
+        chars++;
     }
-    return s.substr(0, std::min(i, s.size()));
+    if (cut && word_end > o.size() / 2) o.resize(word_end);
+    while (!o.empty() && o.back() == '+') o.pop_back();
+    return o;
 }
 
 std::string guide_url(const std::string& game, const std::string& trophy)
 {
-    // Kept short so the QR code stays easy for a phone to read.
-    std::string q = url_encode(cut_chars(game, 26) + " " + cut_chars(trophy, 34) + " trophy guide");
-    if (q.size() > 150) q = q.substr(0, 150);
-    while (!q.empty() && q.size() > 2 && q[q.size() - 2] == '%') q.resize(q.size() - 2);   // do not leave half an escape
-    return "https://www.google.com/search?q=" + q;
+    // The small code on a game's page stays readable up to 180 bytes. 32 of them are the search itself and 14 the two joins
+    // and "trophy guide", which leaves 130 for the names. A Greek letter takes six.
+    const size_t ROOM = 130;
+    size_t trophy_wants = search_words(trophy, 34, ROOM).size();
+    std::string g = search_words(game, 26, std::max<size_t>(48, ROOM - std::min(ROOM, trophy_wants)));
+    std::string t = search_words(trophy, 34, ROOM - g.size());
+    return "https://www.google.com/search?q=" + g + "+" + t + "+trophy+guide";
 }
 
 const std::string& TrophySet::group_name(int group_id) const
@@ -328,13 +342,31 @@ static void load_rarity(UserBook& b, const std::map<std::string, std::pair<Troph
         return best;
     };
 
-    // which tables tell us a game's NPWR from its numeric id
+    // which tables tell us a game's NPWR from its numeric id: the ones called "...title..." are asked first and are believed
     std::map<int64_t, std::string> npwr_of_id;
-    for (const DbTable& t : db.tables()) {
-        int cid = t.col("id"), ck = find_col(t, {"trophy_title_id", "np_com_id", "npcommid", "np_communication_id", "communication_id"});
-        if (cid < 0 || ck < 0) continue;
-        db.scan(t, [&](const std::vector<DbValue>& r) { npwr_of_id[r[cid].integer()] = r[ck].text(); return true; });
-    }
+    for (int round = 0; round < 2; round++)
+        for (const DbTable& t : db.tables()) {
+            if ((lower(t.name).find("title") != std::string::npos) != (round == 0)) continue;
+            int cid = t.col("id"), ck = find_col(t, {"trophy_title_id", "np_com_id", "npcommid", "np_communication_id", "communication_id"});
+            if (cid < 0 || ck < 0) continue;
+            db.scan(t, [&](const std::vector<DbValue>& r) {
+                std::string key = r[ck].text();
+                if (key.compare(0, 4, "NPWR") == 0) npwr_of_id.emplace(r[cid].integer(), key);
+                return true;
+            });
+        }
+
+    // a number, also one written as text ("12.3" is how Sony's own web service gives it)
+    auto number = [](const DbValue& v, double& out) {
+        if (v.kind == DbValue::Int) { out = (double)v.i; return true; }
+        if (v.kind == DbValue::Real) { out = v.r; return true; }
+        if (v.kind != DbValue::Text || v.s.empty()) return false;
+        char* end = nullptr;
+        out = strtod(v.s.c_str(), &end);
+        if (end == v.s.c_str()) return false;
+        while (*end == ' ' || *end == '%') end++;
+        return *end == '\0';
+    };
 
     struct Hit { std::string npwr; int id; double v; };
     std::vector<Hit> hits;
@@ -350,9 +382,10 @@ static void load_rarity(UserBook& b, const std::map<std::string, std::pair<Troph
         int cfk = find_col(t, {"title_id", "title_entry_id", "trophy_title_entry_id"});
         if (cr < 0 || ct < 0 || (ck < 0 && cfk < 0)) continue;
         size_t before = hits.size();
+        bool tiers = true;      // only the whole numbers 0 to 4: a grade of rarity, not a share of players
         db.scan(t, [&](const std::vector<DbValue>& r) {
-            if (r[cr].is_null() || r[cr].kind == DbValue::Text || r[cr].kind == DbValue::Blob) return true;
-            double v = r[cr].kind == DbValue::Real ? r[cr].r : (double)r[cr].i;
+            double v = 0;
+            if (!number(r[cr], v)) return true;
             std::string key;
             if (ck >= 0) key = r[ck].text();
             else {
@@ -360,10 +393,14 @@ static void load_rarity(UserBook& b, const std::map<std::string, std::pair<Troph
                 if (it != npwr_of_id.end()) key = it->second;
             }
             if (key.compare(0, 4, "NPWR") != 0) return true;
+            if (!(v == floor(v) && v >= 0 && v <= 4)) tiers = false;
             hits.push_back({key, (int)r[ct].integer(), v});
             return true;
         });
-        if (hits.size() > before) rep += strf("  <- looks like rarity (%s)", t.cols[cr].c_str());
+        if (hits.size() > before && tiers) {
+            hits.resize(before);
+            rep += strf("  (%s holds grades, not percentages: left out)", t.cols[cr].c_str());
+        } else if (hits.size() > before) rep += strf("  <- looks like rarity (%s)", t.cols[cr].c_str());
     }
     double mx = 0;
     for (auto& h : hits) mx = std::max(mx, h.v);
@@ -449,12 +486,16 @@ static bool read_range(const std::string& path, uint64_t off, uint64_t size, std
     return ok;
 }
 
-// Scales w x h straight-alpha pixels to size x size: box average when shrinking, bilinear when growing.
+// Fits w x h straight-alpha pixels into a size x size square without stretching them (a game's cover is often wider than it
+// is tall; the rest of the square stays clear): box average when shrinking, bilinear when growing.
 static Img scale_square(const unsigned char* rgba, int w, int h, int size)
 {
     Img o;
     o.w = o.h = size;
     o.px.assign((size_t)size * size, 0);
+    const int longest = std::max(w, h);
+    const int dw = std::max(1, (w * size + longest / 2) / longest), dh = std::max(1, (h * size + longest / 2) / longest);
+    const int ox = (size - dw) / 2, oy = (size - dh) / 2;
     auto at = [&](int x, int y, float& r, float& g, float& b, float& a) {
         x = std::max(0, std::min(w - 1, x));
         y = std::max(0, std::min(h - 1, y));
@@ -462,9 +503,9 @@ static Img scale_square(const unsigned char* rgba, int w, int h, int size)
         float al = p[3] / 255.0f;
         r = p[0] * al; g = p[1] * al; b = p[2] * al; a = al;
     };
-    float sx = (float)w / size, sy = (float)h / size;
-    for (int y = 0; y < size; y++)
-        for (int x = 0; x < size; x++) {
+    float sx = (float)w / dw, sy = (float)h / dh;
+    for (int y = 0; y < dh; y++)
+        for (int x = 0; x < dw; x++) {
             float R = 0, G = 0, B = 0, A = 0;
             if (sx > 1.0f || sy > 1.0f) {
                 int x0 = (int)floorf(x * sx), x1 = std::max(x0 + 1, (int)ceilf((x + 1) * sx));
@@ -493,7 +534,7 @@ static Img scale_square(const unsigned char* rgba, int w, int h, int size)
             if (A <= 0.001f) continue;
             auto ch = [&](float v) { int c = (int)(v / A + 0.5f); return (uint32_t)(c < 0 ? 0 : c > 255 ? 255 : c); };
             uint32_t al = (uint32_t)(A * 255 + 0.5f);
-            o.px[(size_t)y * size + x] = (al << 24) | (ch(R) << 16) | (ch(G) << 8) | ch(B);
+            o.px[(size_t)(oy + y) * size + ox + x] = (al << 24) | (ch(R) << 16) | (ch(G) << 8) | ch(B);
         }
     return o;
 }

@@ -4,7 +4,10 @@
 Games, icons and packages are all made up: real-format PS4 packages (header, entries, digests, a PFS image of random bytes) of a
 few megabytes each, so a whole library can be proofed in seconds. Some are damaged on purpose; see the table in main().
 
-  usage: make_fake_console.py <folder> [--clean] [--db=LAYOUT]   (--clean: nothing damaged, nothing missing)
+  usage: make_fake_console.py <folder> [--clean] [--ext] [--db=LAYOUT]   (--clean: nothing damaged, nothing missing)
+
+  --ext  adds an extended storage drive (/mnt/ext0) and hides CUSA90001 in the list: CUSA90015 installed on it with an add-on, and CUSA90016 that the console
+         lists as being on the drive while nothing of it can be found there
 
   --db=peruser  (default) what a real console has: a browse table PER USER (tbl_appbrowse_<10 digits>, two users, the games split
                 between them with some on both) plus tbl_appinfo
@@ -135,14 +138,15 @@ def main():
     db = sqlite3.connect(f'{root}/system_data/priv/mms/app.db')
     columns = """(titleId TEXT, contentId TEXT, titleName TEXT, metaDataPath TEXT, lastAccessTime TEXT, contentStatus INTEGER,
         onDisc INTEGER, parentalLevel INTEGER, visible INTEGER, sortPriority INTEGER, pathInfo INTEGER, lastAccessIndex INTEGER, dispLocation INTEGER,
-        canRemove INTEGER, category TEXT, contentType INTEGER, contentSize INTEGER, installDate TEXT, uiCategory TEXT, PRIMARY KEY (titleId))"""
+        canRemove INTEGER, category TEXT, contentType INTEGER, contentSize INTEGER, installDate TEXT, uiCategory TEXT, hddLocation INTEGER,
+        PRIMARY KEY (titleId))"""
     # the tables a game goes into: user ids as the console writes them (ten decimal digits)
     browse = {'peruser': ['tbl_appbrowse_0279637799', 'tbl_appbrowse_0123456789'], 'plain': ['tbl_appbrowse']}.get(layout, [])
     for tname in browse: db.execute(f'create table {tname} {columns}')
     db.execute('create table tbl_appinfo (titleId TEXT, key TEXT, val TEXT)')
     if layout == 'empty': db.execute('create table tbl_misc (a TEXT)')
 
-    def list_game(k, gid, cid, name, cat, last, order, size, installed):
+    def list_game(k, gid, cid, name, cat, last, order, size, installed, hdd=0):
         """Puts one game into the database the way `layout` keeps it. `k` picks which user's table(s) get it."""
         if layout == 'empty': return
         if len(browse) == 1: targets = browse
@@ -150,8 +154,9 @@ def main():
             # user 1 has the even games, user 2 the odd ones, every third one is on both (the same title once per user)
             targets = [browse[k % 2]] + ([browse[1 - k % 2]] if k % 3 == 0 else [])
         else: targets = []
+        meta_path = f'/user/appmeta/external/{gid}' if hdd else f'/user/appmeta/{gid}'
         for tn in targets:
-            db.execute(f"insert into {tn} values (?,?,?,?,?,0,0,5,1,100,0,?,5,1,?,0,?,?,'game')", (gid, cid, name, f'/user/appmeta/{gid}', last, order, cat, size, installed))
+            db.execute(f"insert into {tn} values (?,?,?,?,?,0,0,5,1,100,0,?,5,1,?,0,?,?,'game',?)", (gid, cid, name, meta_path, last, order, cat, size, installed, hdd))
         if layout in ('peruser', 'appinfo'):
             for key, val in (('TITLE', name), ('CATEGORY', cat), ('APP_VER', '01.00')):
                 db.execute('insert into tbl_appinfo values (?,?,?)', (gid, key, val))
@@ -198,6 +203,20 @@ def main():
     os.makedirs(f'{root}/user/appmeta/EMBR00001', exist_ok=True)
     open(f'{root}/user/appmeta/EMBR00001/param.sfo', 'wb').write(sfo([('APP_VER', '02.04'), ('CATEGORY', 'gd'), ('TITLE', 'emby_ps4'), ('TITLE_ID', 'EMBR00001')]))
     make_pkg(f'{root}/user/app/EMBR00001/app.pkg', 'IV0001-EMBR00001_00-X', 'emby_ps4', 'EMBR00001', 'gd', '02.04', 0, png_bytes(fake_art.icon('road', fake_art.GAMES[2][2], 3)), 2, 99)
+    if '--ext' in sys.argv:
+        gid, name = 'CUSA90015', 'Ember Ferry'
+        cid = f'IV0000-{gid}_00-FAKEGAME00000015'
+        art = fake_art.icon('kites', fake_art.GAMES[11][2], 61)
+        list_game(2, gid, cid, name, 'gd', '2026-12-11 10:00:00.000', 1, 3 * 1024 * 1024, '2026-03-01', hdd=1)
+        os.makedirs(f'{root}/system_data/priv/appmeta/external/{gid}', exist_ok=True)
+        os.makedirs(f'{root}/user/appmeta/external/{gid}', exist_ok=True)
+        open(f'{root}/system_data/priv/appmeta/external/{gid}/param.sfo', 'wb').write(sfo([('APP_VER', '01.02'), ('CATEGORY', 'gd'), ('CONTENT_ID', cid), ('SYSTEM_VER', 0x07000000), ('TITLE', name), ('TITLE_ID', gid), ('VERSION', '01.00')]))
+        art.save(f'{root}/user/appmeta/external/{gid}/icon0.png')
+        make_pkg(f'{root}/mnt/ext0/user/app/{gid}/app.pkg', cid, name, gid, 'gd', '01.00', 0x07000000, png_bytes(art), 2, 501)
+        make_pkg(f'{root}/mnt/ext0/user/addcont/{gid}/ADDON01/ac.pkg', cid, f'{name}: Night Line', gid, 'ac', '01.00', 0x07000000, png_bytes(art), 1, 502, content_type=0x1D)
+        list_game(3, 'CUSA90016', 'IV0000-CUSA90016_00-FAKEGAME00000016', 'Far Shelf', 'gd', '2026-11-11 10:00:00.000', 1, 5 * 1024 * 1024, '2026-03-02', hdd=1)
+        # one game the console lists but hides from the home screen
+        for tn in browse: db.execute(f"update {tn} set visible=0 where titleId='CUSA90001'")
     db.commit(); db.close()
 
     # loose packages on a USB drive and in /data/pkg

@@ -37,6 +37,16 @@ for pr in gdrive onedrive dropbox; do
   if diff -r -x '*.gdoc' -x badhash.bin "$LIB/$pr" "$W/recv/$pr" >/dev/null; then echo "received $pr tree is identical"; else echo "DIFFERENT received tree for $pr"; diff -r -x '*.gdoc' -x badhash.bin "$LIB/$pr" "$W/recv/$pr" | head; rbad=1; fi
 done
 [ $rbad = 0 ] || exit 1
+echo "--- Dropbox without the write permission"
+touch "$LIB/dropbox/.nowrite"
+timeout 60 "$W/cloud_test" "$CA" $PORT "$W" nowrite > "$W/nowrite.log" || { grep -E "FAIL|dropbox:" "$W/nowrite.log" || true; echo "nowrite failed or hung"; exit 1; }
+grep -E "dropbox:|NOWRITE" "$W/nowrite.log"
+rm -f "$LIB/dropbox/.nowrite"
+echo "--- the Drive folder is in the trash"
+touch "$LIB/gdrive/.trashed"
+"$W/cloud_test" "$CA" $PORT "$W" trashed
+[ -f /tmp/uplink-mock-out/drive/after-trash.bin ] && echo "the upload landed outside the trash" || { echo "the upload went into the Drive trash"; exit 1; }
+rm -f "$LIB/gdrive/.trashed"
 echo "--- comparing what the server received with the source files"
 bad=0
 check() { # provider dir, remote name, source file

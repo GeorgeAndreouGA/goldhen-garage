@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static int g_fail = 0, g_ok = 0;
@@ -90,8 +91,49 @@ static int layout_main(const std::string& layout)
     return g_fail ? 1 : 0;
 }
 
+// `library_test ext`: a console with an extended storage drive (make_fake_console.py --ext).
+static int ext_main()
+{
+    std::string err;
+    platform_init(err);
+    local_mkdirs(platform_data_dir());
+    history_load();
+    Library lib;
+    std::vector<Loose> loose;
+    library_scan(lib, nullptr);
+    jobs_start();
+
+    Title* ext = find(lib, "CUSA90015");
+    CHECK(ext && ext->has_folder && ext->name == "Ember Ferry", "a game installed on the external drive is found there");
+    bool game = false, addon = false, missing = false;
+    if (ext) for (const Part& p : ext->parts) { if (!p.missing.empty()) missing = true; else if (p.kind == PK_GAME) game = true; else if (p.kind == PK_ADDON) addon = true; }
+    CHECK(game && addon && !missing, "its game data and its add-on are both there to check");
+    CHECK(ext && !ext->icon.empty() && ext->app_ver == "01.02" && ext->problems() == 0, "its title info is read from the external appmeta, and nothing is wrong with it");
+    Title* far = find(lib, "CUSA90016");
+    queue_all(lib, D_PROOF);
+    drain(lib, loose);
+    ext = find(lib, "CUSA90015");
+    far = find(lib, "CUSA90016");
+    CHECK(ext && ext->verdict() == V_SOUND && ext->full(), "and it proves sound");
+    CHECK(far && far->verdict() == V_UNSURE && far->problems() == 0, "a game the console keeps on an external drive that is not there is unsure, not flawed (%d)", far ? (int)far->verdict() : -1);
+    Title* gone = find(lib, "CUSA90010");
+    CHECK(gone && gone->verdict() == V_FLAW, "a game missing from the internal drive is still flawed");
+    Title* hidden = find(lib, "CUSA90001");
+    bool unlisted = false;
+    if (hidden) for (const Check& c : hidden->inventory) if (c.name == "Database") unlisted = true;
+    CHECK(hidden && !unlisted && hidden->verdict() == V_SOUND, "a game the console lists but hides is not called unlisted");
+    printf("library_test ext: %d checks passed, %d failed\n", g_ok, g_fail);
+    return g_fail ? 1 : 0;
+}
+
+static void write_bytes(const std::string& path, const std::string& data)
+{
+    if (!write_text_file(path, data)) CHECK(false, "can write %s", path.c_str());   // setup: only a failure is worth counting
+}
+
 int main(int argc, char** argv)
 {
+    if (argc >= 2 && std::string(argv[1]) == "ext") return ext_main();
     if (argc >= 3 && std::string(argv[1]) == "layout") return layout_main(argv[2]);
     std::string err;
     platform_init(err);
@@ -158,14 +200,14 @@ int main(int argc, char** argv)
     const Part* rp2 = rot2 ? rot2->worst_part() : nullptr;
     CHECK(rp2 && rp2->proof.checks.size() == rp->proof.checks.size() && rp2->proof.checks.back().v == V_FLAW, "the check list is remembered too");
 
-    // ---- the seal: unchanged bytes that disagree with their header but did not change since the last proof are unsure, not flawed
+    // ---- the seal: a second proof says whether the data changed since the first one. It never softens the verdict: damage stays put.
     setenv("LOUPE_NOW", "1800000000", 1);
     queue_all(again, D_PROOF);
     std::vector<Loose> none;
     drain(again, none);
     Title* rot3 = find(again, "CUSA90003");
     const Part* rp3 = rot3 ? rot3->worst_part() : nullptr;
-    CHECK(rp3 && rp3->eff == V_UNSURE && rp3->note.find("byte for byte") != std::string::npos, "same bytes as an earlier proof: unsure with a note (eff %d)", rp3 ? (int)rp3->eff : -1);
+    CHECK(rp3 && rp3->eff == V_FLAW && rp3->note.find("same bytes") != std::string::npos, "proving a damaged file a second time leaves it flawed and says nothing changed (eff %d)", rp3 ? (int)rp3->eff : -1);
     unsetenv("LOUPE_NOW");
 
     // ---- "every package disagrees the same way" points at the console
@@ -193,6 +235,11 @@ int main(int argc, char** argv)
         bool all_flaw = true;
         for (size_t i = 0; i < 3; i++) if (l.titles[i].parts[0].eff != V_FLAW) all_flaw = false;
         CHECK(all_flaw, "one sound package among them: they are real damage again");
+        l.titles[0].parts[0].prior_hex = strf("%064d", 77);
+        l.titles[0].parts[0].prior_when = 1700000000;
+        library_recompute(l);
+        const Part& moved = l.titles[0].parts[0];
+        CHECK(moved.eff == V_FLAW && moved.note.find("differs from your proof") != std::string::npos, "a fingerprint unlike the last proof's is flagged as changed data");
     }
 
     // ---- cancel
@@ -214,6 +261,119 @@ int main(int argc, char** argv)
         jobs_add(it2);
         drain(again, l2);
         CHECK(jobs_idle(), "and it takes new work afterwards");
+    }
+
+    // ---- the seal is still there after a restart, and after a quick look that had something to say
+    {
+        history_save();
+        history_load();
+        Library r;
+        library_scan(r, nullptr);
+        Title* t = find(r, "CUSA90003");
+        const Part* w = t ? t->worst_part() : nullptr;
+        CHECK(w && w->eff == V_FLAW && w->note.find("same bytes") != std::string::npos, "after a restart the earlier proof's fingerprint is still known (eff %d)", w ? (int)w->eff : -1);
+        if (w) {
+            FileProof look = w->proof;
+            look.depth = D_LOOK; look.verdict = V_UNSURE; look.pfs_only = false; look.pfs_hex.clear(); look.headline = "a look with a doubt";
+            library_accept(r, "CUSA90003", (int)(w - &t->parts[0]), look);
+            setenv("LOUPE_NOW", "1810000000", 1);
+            queue_all(r, D_PROOF);
+            std::vector<Loose> nl;
+            drain(r, nl);
+            unsetenv("LOUPE_NOW");
+            t = find(r, "CUSA90003");
+            w = t ? t->worst_part() : nullptr;
+            CHECK(w && w->eff == V_FLAW && w->note.find("same bytes") != std::string::npos, "a quick look in between does not lose the earlier proof's fingerprint (eff %d)", w ? (int)w->eff : -1);
+        }
+    }
+
+    // ---- "every package on this console" needs more than one title to go on
+    {
+        Library l;
+        Title t;
+        t.id = "CUSA90100"; t.name = t.id;
+        for (int i = 0; i < 2; i++) {
+            Part p;
+            p.path = strf("/x/%d", i); p.have_proof = true;
+            p.proof.depth = D_PROOF; p.proof.is_pkg = true; p.proof.verdict = V_FLAW; p.proof.pfs_only = true; p.proof.pfs_hex = strf("%064d", i);
+            t.parts.push_back(p);
+        }
+        l.titles.push_back(t);
+        library_recompute(l);
+        CHECK(l.titles[0].parts[0].eff == V_FLAW && l.titles[0].parts[1].eff == V_FLAW, "one damaged game with two damaged files is damage, not the console");
+    }
+
+    // ---- a long check list does not break the history file
+    {
+        std::string a = platform_path("/data/pkg/aa long.pkg"), b = platform_path("/data/pkg/ab next.pkg");
+        write_bytes(a, "0123456789");
+        write_bytes(b, "0123456789");
+        std::vector<Loose> v;
+        loose_scan(v);
+        for (const std::string& path : {a, b}) {
+            struct stat st;
+            stat(path.c_str(), &st);
+            FileProof p;
+            p.path = path; p.size = (uint64_t)st.st_size; p.mtime = (int64_t)st.st_mtime; p.depth = D_PROOF; p.verdict = V_FLAW;
+            p.headline = path == a ? std::string(3000, 'h') : "short";
+            p.checks.push_back({V_FLAW, "Entries", path == a ? std::string(3000, 'e') : "one"});
+            loose_accept(v, p);
+        }
+        history_save();
+        history_load();
+        std::vector<Loose> w;
+        loose_scan(w);
+        int good = 0;
+        for (const Loose& x : w) {
+            if (x.path == a && x.have_proof && x.proof.headline.size() == 3000 && x.proof.checks.size() == 1 && x.proof.checks[0].detail.size() == 3000) good++;
+            if (x.path == b && x.have_proof && x.proof.headline == "short") good++;
+        }
+        CHECK(good == 2, "both records come back whole from the history (%d of 2)", good);
+    }
+
+    // ---- an old result is not shown for a file that has changed since
+    {
+        std::string a = platform_path("/data/pkg/ab next.pkg");
+        write_bytes(a, "0123456789 and now longer");
+        std::vector<Loose> w;
+        loose_scan(w);
+        for (const Loose& x : w) if (x.path == a) CHECK(x.verdict() == V_NONE, "a changed loose package is not still called %d", (int)x.verdict());
+        Library r;
+        library_scan(r, nullptr);
+        Title* t = find(r, "CUSA90001");
+        std::string path;
+        if (t) for (const Part& p : t->parts) if (p.kind == PK_GAME) path = p.path;
+        FILE* f = fopen(path.c_str(), "ab");
+        CHECK(f != nullptr, "the game file opens");
+        if (f) { fputc(0, f); fclose(f); }
+        library_scan(r, nullptr);
+        t = find(r, "CUSA90001");
+        bool shown = false, noted = false;
+        if (t) for (const Part& p : t->parts) if (p.path == path) { shown = p.eff != V_NONE; noted = !p.note.empty(); }
+        CHECK(!shown && noted && t && !t->full(), "a changed game file is not still called sound, and says it changed");
+    }
+
+    // ---- an empty side file in a game folder is not damage
+    {
+        write_bytes(platform_path("/user/app/CUSA90002/app.lock"), "");
+        Library r;
+        library_scan(r, nullptr);
+        queue_all(r, D_PROOF);
+        std::vector<Loose> nl;
+        drain(r, nl);
+        Title* t = find(r, "CUSA90002");
+        CHECK(t && t->verdict() == V_SOUND, "an empty marker file beside app.pkg does not flaw the game (%d)", t ? (int)t->verdict() : -1);
+    }
+
+    // ---- a folder crowded with other files does not hide the package after them
+    {
+        for (int i = 0; i < 450; i++) write_bytes(platform_path(strf("/mnt/usb0/music/track%03d.mp3", i)), "x");
+        write_bytes(platform_path("/mnt/usb0/music/zz last.pkg"), "x");
+        std::vector<Loose> w;
+        loose_scan(w);
+        bool seen = false;
+        for (const Loose& x : w) if (x.name == "zz last") seen = true;
+        CHECK(seen, "the package is found behind 450 other files");
     }
 
     printf("library_test: %d checks passed, %d failed\n", g_ok, g_fail);

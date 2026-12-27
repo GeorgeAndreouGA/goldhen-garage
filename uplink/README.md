@@ -6,7 +6,27 @@ Uplink looks like a piece of airmail (cream paper, a red and blue border, ticket
 
 **Tested on a PS4: not yet.** It builds, links and runs in a desktop test build, where every screen was clicked through and the uploads and downloads were checked byte for byte. MEGA was also tried against the real MEGA servers with a throwaway account, both ways. Nobody has run it on a console, and Google Drive, Dropbox and OneDrive have only been tried against a local stand-in for their servers, because each of them needs its own registration first (see [SETUP.md](SETUP.md)). If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
 
-**1.03 fixes the first console report:** on a real PS4 version 1.02 could not reach MEGA at all. The cause was the console's name lookup, which the toolchain's C library cannot do (details [below](#network-on-the-console)), so no server name could be turned into an address. 1.03 does its own lookup. That has been checked against a stand-in DNS server and the real MEGA servers from a PC, but not yet on a console.
+**1.05:** Greek file and folder names showed as rows of question marks in the lists, and so did Cyrillic in the italic lines. Those letters are now drawn. Japanese and Chinese names still show as question marks (the files themselves are unaffected).
+
+**1.04 was a round of bug fixes**, found by testing Uplink's own code against awkward cases. The ones that could lose or damage files:
+
+- MEGA: an upload resumed after a failure could pick up *another* file's progress and arrive corrupted, and files could go into a "PS4 Uplink" folder you had already deleted.
+- Google Drive: the same thing with a folder in the trash, where uploads would be emptied with it.
+- Receive: a file of yours whose name ended in `.part` could be deleted.
+- A ticked folder that could not be read in full was sent as if it were whole, and zipping `/data` also sent Uplink's own saved sign-ins.
+
+Also fixed:
+
+- On a console, the free-space check read memory that was never filled in, so it could refuse transfers for no reason.
+- Cancel could freeze for up to two minutes on a stalled connection.
+- A wrong console clock signed you out of MEGA.
+- A Dropbox app without write permission looped for ever.
+- MEGA shared folders were invisible, and a shared "PS4 Uplink" folder was made a second time.
+- Smaller screen and browsing faults, and closing after a start-up error (it could end in a PS4 crash message).
+
+These are covered by tests on a PC, and MEGA was run again against the real servers. None of it has been checked on a console.
+
+**1.03 fixed the first console report:** on a real PS4 version 1.02 could not reach MEGA at all. The cause was the console's name lookup, which the toolchain's C library cannot do (details [below](#network-on-the-console)), so no server name could be turned into an address. 1.03 does its own lookup. That has been checked against a stand-in DNS server and the real MEGA servers from a PC, but not yet on a console.
 
 ![home](screenshots/home.jpg)
 *(Desktop test build with a fake file tree, not a console capture. The same goes for every picture on this page.)*
@@ -55,7 +75,7 @@ What Uplink keeps: only the session or refresh token the service hands back, in 
 
 ![pick files](screenshots/pick.jpg)
 
-Ticked folders are zipped on the console first (stored without compression, with ZIP64, so a large folder works), which briefly needs as much free space as the folder. If you have more than one account signed in, it asks which one gets the files.
+Ticked folders are zipped on the console first (stored without compression, with ZIP64, so a large folder works), which briefly needs as much free space as the folder. Uplink's own `accounts.json` and `clients.json` are left out of any zip. If something in a folder cannot be read, the folder is not sent and the summary says what it was. If you have more than one account signed in, it asks which one gets the files.
 
 ![sending](screenshots/sending.jpg)
 
@@ -107,7 +127,7 @@ A ticked folder comes down with everything inside it (up to eight levels and 20,
 What to expect:
 
 - Folders keep their layout. A file that is already on the console is **never replaced**: the new copy gets a number, like `photo (2).jpg`.
-- Every file is checked as it arrives: against the service's checksum where it gives one (Google Drive, Dropbox, OneDrive for personal accounts), and against MEGA's own integrity check for MEGA. A file that fails is deleted rather than kept. A file arrives under a temporary `.part` name and is renamed once it is complete, so a half-finished download never looks like a finished one.
+- Every file is checked as it arrives: against the service's checksum where it gives one (Google Drive, Dropbox, OneDrive for personal accounts), and against MEGA's own integrity check for MEGA. A file that fails is deleted rather than kept. A file arrives under a temporary `.uplink-part` name and is renamed once it is complete, so a half-finished download never looks like a finished one.
 - A dropped connection is carried on from where it stopped, up to six times per file, and a stale sign-in is refreshed on the way.
 - It stops quietly rather than fill the console's disk: a file that will not fit is skipped and listed at the end.
 - On MEGA the whole Cloud Drive is shown. Uplink reads the folder tree once when you open it (a large account takes a moment), decrypts the names and files on the console, and checks MEGA's integrity code at the end of each file.
@@ -173,8 +193,11 @@ Tools, in `tools/`:
 
 Tests, all in `tests/`:
 
-- `run_cloud_test.sh <cacert.pem>` runs Drive, OneDrive and Dropbox uploads (including injected failures) against the mock server and compares every received file with its source. It then browses and downloads a folder tree from the same mock, paged and in the wrong order, with an expired token, a 503, a connection cut halfway through a download, a redirect to another host (OneDrive, which must not receive the token), a wrong checksum and a Dropbox app without read permission, and checks that the received tree is identical to the one served.
-- `run_upload_test.sh` and `run_download_test.sh` drive the upload and download runners with a scripted fake provider: retries, skipped items, no overwriting, no room left, cancelling, no leftover `.part` files.
+- `run_cloud_test.sh <cacert.pem>` runs Drive, OneDrive and Dropbox uploads (including injected failures) against the mock server and compares every received file with its source. It then browses and downloads a folder tree from the same mock, paged and in the wrong order, with an expired token, a 503, a connection cut halfway through a download, a redirect to another host (OneDrive, which must not receive the token), a wrong checksum and a Dropbox app without read permission (and, for uploads, without write permission, and with the Drive folder in the trash), and checks that the received tree is identical to the one served.
+- `run_upload_test.sh` and `run_download_test.sh` drive the upload and download runners with a scripted fake provider: retries, skipped items, no overwriting, no room left, cancelling, no leftover half-finished files, the user's own `.part` files left alone, a destination that disappears, and what a zip must not contain.
+- `run_mega_test.sh` drives the MEGA provider against a local stand-in for MEGA: a deleted or moved upload folder, shared folders, resuming the right file, a full account, a wrong clock and a dead session.
+- `run_text_test.sh` draws Greek, Cyrillic and accented letters in every face and checks that none comes out as "?".
+- `run_net_test.sh` uploads to a server that stops reading half way, and checks that cancelling and timing out take effect at once.
 - `mega_crypto_test.cpp` checks MEGA's key derivation and RSA maths against vectors made with independent libraries.
 - `mega_live.cpp` creates a throwaway anonymous MEGA account, uploads files of many sizes (one cut off halfway and resumed), then reads them all back, once through the MEGA client and once through the provider and download runner the app uses, and compares every byte.
 

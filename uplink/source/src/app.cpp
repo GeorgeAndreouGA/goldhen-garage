@@ -8,7 +8,6 @@
 #include <math.h>
 #include <pthread.h>
 #include <sys/time.h>
-#include <sys/statvfs.h>
 #include <functional>
 #include <algorithm>
 #include <map>
@@ -215,9 +214,10 @@ static void draw_list(const std::vector<Item>& items, int sel, int& scroll, int 
 
 // Generic menu. Returns the chosen index, -1 for back, -2 when `extra` handled a button.
 static int menu(const std::string& title, const std::string& heading, const std::vector<Item>& items, int start = 0,
-                const std::string& hints = "", std::function<bool(uint32_t, int)> extra = nullptr)
+                const std::string& hints = "", std::function<bool(uint32_t, int)> extra = nullptr, int* scroll_io = nullptr)
 {
-    int sel = std::max(0, std::min(start, (int)items.size() - 1)), scroll = 0;
+    int sel = std::max(0, std::min(start, (int)items.size() - 1)), own_scroll = 0;
+    int& scroll = scroll_io ? *scroll_io : own_scroll;   // for lists that are shown again after every pick
     std::string h = hints.empty() ? H_SELECT : hints;
     for (;;) {
         ui_begin_frame();
@@ -253,6 +253,18 @@ static std::vector<std::string> wrap(const std::string& text, int size, int w, i
             std::string test = line.empty() ? word : line + " " + word;
             if (!line.empty() && ui_text_width(test, size, face) > w) { out.push_back(line); line = word; }
             else line = test;
+            // a single word wider than the card (a long file name, a web address) is cut into pieces that fit
+            while (ui_text_width(line, size, face) > w) {
+                size_t fit = 0;
+                for (size_t k = 1; k <= line.size(); k++) {
+                    if (k < line.size() && ((unsigned char)line[k] & 0xC0) == 0x80) continue;   // whole characters only
+                    if (ui_text_width(line.substr(0, k), size, face) > w) break;
+                    fit = k;
+                }
+                if (fit == 0 || fit >= line.size()) break;
+                out.push_back(line.substr(0, fit));
+                line.erase(0, fit);
+            }
             if (sp == std::string::npos) break;
             i = sp + 1;
         }
@@ -306,6 +318,11 @@ static bool message(const std::string& title, const std::string& text, bool yesn
     const int TX = MX + 300, TW = CONTENT_W - 300 - 70, BODY = 30;
     head = cap(head);   // error texts from the services start in lower case
     std::vector<std::string> hl = wrap(head, 46, TW, F_SERIF_BOLD);
+    if (hl.size() > 4) {   // too long for a headline: a short one, and the whole text underneath where it can scroll
+        body = body.empty() ? head : head + "\n\n" + body;
+        head = cap(title);
+        hl = wrap(head, 46, TW, F_SERIF_BOLD);
+    }
     std::vector<RLine> lines = rich_lines(body, BODY, TW);
     int glyph = color == C_GREEN ? SG_TICK : (color == C_RED || color == C_DEEPRED) ? SG_CROSS : color == C_OCHRE ? SG_BANG : SG_QUESTION;
     uint32_t stamp_color = color == C_INK ? C_BLUE : color;
@@ -528,7 +545,7 @@ static bool sign_in_device(Provider* p)
     pthread_attr_t at;
     pthread_attr_init(&at);
     pthread_attr_setstacksize(&at, 2 * 1024 * 1024);
-    pthread_create(&th, &at, [](void* a) -> void* {
+    int prc = pthread_create(&th, &at, [](void* a) -> void* {
         DeviceWait* w = (DeviceWait*)a;
         int interval = w->prompt.interval_s < 1 ? 5 : w->prompt.interval_s;
         int64_t deadline = now_ms() + (int64_t)w->prompt.expires_s * 1000;
@@ -546,6 +563,7 @@ static bool sign_in_device(Provider* p)
         return nullptr;
     }, &w);
     pthread_attr_destroy(&at);
+    if (prc != 0) { message("Sign in", "Could not start waiting for the code\nClose Uplink, open it again and retry.", false, C_RED); return false; }
     int64_t t0 = now_ms();
     while (!w.done) {
         ui_begin_frame();
@@ -630,7 +648,7 @@ static bool sign_in_password(Provider* p)
     store_set(std::string(p->id()) + ".last_email", email);
     if (!ui_text_input(p->title() + " password", password, true)) return false;
     std::string mfa;
-    for (int round = 0; round < 4; round++) {
+    for (;;) {   // until it works or the user backs out: every typed code is used
         MegaLogin r = MegaLogin::Error;
         err.clear();
         if (!run_task("sign in", "Signing in to " + p->title() + "...", [&](UploadControl& uc) { r = p->password_signin(email, password, mfa, uc, err); })) return false;
@@ -648,7 +666,6 @@ static bool sign_in_password(Provider* p)
         message("Sign in", shown, false, C_RED);
         return false;
     }
-    return false;
 }
 
 static void sign_in(Provider* p)
@@ -734,11 +751,36 @@ static void accounts_screen()
 
 static std::string fmt_size(uint64_t b) { return human_size(b); }
 
-// Walks folders. Ticked files and folders (folders are sent as one ZIP) are collected in `sel`.
-static bool browse(const std::string& root, const std::string& title, bool newest_first, std::map<std::string, SendItem>& sel)
+// Shortens a path from the left ("...rest of the path") until it fits.
+static std::string clip_left(const std::string& s, int size, int face, int max_w)
 {
-    std::string cwd = root;
+    if (ui_text_width(s, size, face) <= max_w) return s;
+    size_t i = 0;
+    while (i < s.size()) {
+        i++;
+        while (i < s.size() && ((unsigned char)s[i] & 0xC0) == 0x80) i++;   // whole UTF-8 characters only
+        std::string c = "..." + s.substr(i);
+        if (ui_text_width(c, size, face) <= max_w) return c;
+    }
+    return "";
+}
+
+// Where the user is under one source, and what is ticked. Kept while a later question is answered, so that backing out of
+// it lands on the same folder with the same ticks.
+struct LocalBrowser {
+    std::string cwd;
     int pos = 0, scroll = 0;
+    std::map<std::string, SendItem> sel;
+};
+
+// Walks folders. Ticked files and folders (folders are sent as one ZIP) are collected in `sel`.
+static bool browse(const std::string& root, const std::string& title, bool newest_first, LocalBrowser& br)
+{
+    if (br.cwd.empty()) br.cwd = root;
+    std::string& cwd = br.cwd;
+    int& pos = br.pos;
+    int& scroll = br.scroll;
+    std::map<std::string, SendItem>& sel = br.sel;
     std::vector<LocalEntry> ents;
     auto reload = [&]() {
         ents.clear();
@@ -746,12 +788,12 @@ static bool browse(const std::string& root, const std::string& title, bool newes
         ents.erase(std::remove_if(ents.begin(), ents.end(), [](const LocalEntry& e) { return !e.name.empty() && e.name[0] == '.'; }), ents.end());
         std::sort(ents.begin(), ents.end(), [&](const LocalEntry& a, const LocalEntry& b) {
             if (a.dir != b.dir) return a.dir;
-            return newest_first ? a.name > b.name : a.name < b.name;
+            if (newest_first) return a.mtime != b.mtime ? a.mtime > b.mtime : a.name > b.name;
+            return a.name < b.name;
         });
-        pos = 0;
-        scroll = 0;
     };
     reload();
+    pos = std::max(0, std::min(pos, (int)ents.size() - 1));
     auto tick = [&](const LocalEntry& e) {
         std::string full = path_join(cwd, e.name);
         if (sel.count(full)) { sel.erase(full); return; }
@@ -776,8 +818,9 @@ static bool browse(const std::string& root, const std::string& title, bool newes
             it.right_mono = !e.dir;
             items.push_back(it);
         }
-        std::string rel = cwd.size() > root.size() ? cwd.substr(root.size()) : "/";
-        std::string where = title + (rel == "/" ? "" : rel);
+        std::string rel = cwd.size() > root.size() ? cwd.substr(root.size()) : "";
+        if (!rel.empty() && rel[0] != '/') rel = "/" + rel;   // the root "/" already ends in the slash
+        std::string where = clip_left(title + rel, 26, F_MONO, CONTENT_W - 360);
         std::string hints = sel.empty() ? "x:open|s:tick|o:back" : strf("x:open|s:tick|t:send %d|o:back", (int)sel.size());
         ui_begin_frame();
         bool any_dir = false;
@@ -795,7 +838,7 @@ static bool browse(const std::string& root, const std::string& title, bool newes
         if (b & BTN_L1) pos = std::max(0, pos - 8);
         if (b & BTN_R1) pos = std::min(n - 1, pos + 8);
         if (b & BTN_CROSS && n) {
-            if (ents[pos].dir) { cwd = path_join(cwd, ents[pos].name); reload(); }
+            if (ents[pos].dir) { cwd = path_join(cwd, ents[pos].name); reload(); pos = scroll = 0; }
             else tick(ents[pos]);
         }
         if (b & BTN_SQUARE && n) tick(ents[pos]);
@@ -814,6 +857,7 @@ static bool browse(const std::string& root, const std::string& title, bool newes
             std::string old = path_basename(cwd);
             cwd = path_dirname(cwd);
             reload();
+            pos = scroll = 0;
             for (size_t i = 0; i < ents.size(); i++) if (ents[i].name == old) { pos = (int)i; break; }
         }
     }
@@ -916,14 +960,15 @@ static Provider* choose_provider(const std::vector<Provider*>& signed_in, bool r
     return c < 0 ? nullptr : signed_in[c];
 }
 
-static void finish_send(std::vector<SendItem> items)
+// Asks which account and whether to go ahead, then sends. False when the user backed out, so the list can be shown again.
+static bool finish_send(std::vector<SendItem> items)
 {
-    if (items.empty()) return;
+    if (items.empty()) return false;
     std::vector<Provider*> in;
     for (Provider* p : cloud_providers()) if (p->signed_in()) in.push_back(p);
-    if (in.empty()) { message("No account yet", "Sign in to Google Drive, Dropbox, OneDrive or MEGA first.\nOpen Accounts from the main menu.", false, C_OCHRE); return; }
+    if (in.empty()) { message("No account yet", "Sign in to Google Drive, Dropbox, OneDrive or MEGA first.\nOpen Accounts from the main menu.", false, C_OCHRE); return true; }
     Provider* p = choose_provider(in);
-    if (!p) return;
+    if (!p) return false;
     // sizes of folders (a big tree takes a while to add up, so the screen keeps moving meanwhile)
     uint64_t total = 0;
     bool folders = false, measure = false;
@@ -933,14 +978,15 @@ static void finish_send(std::vector<SendItem> items)
                 if (uc.cancelled()) return;
                 if (it.dir && it.size == 0) it.size = dir_size(it.path);
             }
-        })) return;
+        })) return false;
     for (auto& it : items) total += it.size;
     std::string q = strf("Send %d item%s (%s) to %s?", (int)items.size(), items.size() == 1 ? "" : "s", human_size(total).c_str(), p->title().c_str());
     std::string body = "They will land in " + p->destination() + ".";
     if (folders) body += "\nFolders are zipped on the console first, so they need that much free space for a moment.";
     if (!g_net.ok) body += "\n! The console says it is offline.";
-    if (!message("send", q + "\n" + body, true)) return;
+    if (!message("send", q + "\n" + body, true)) return false;
     run_upload(p, items);
+    return true;
 }
 
 static std::string stamp()
@@ -962,10 +1008,10 @@ static void send_saves()
         u = users[c];
     }
     std::vector<SaveEntry> saves;
-    run_task("save data", "Looking through " + u.name + "'s saves...", [&](UploadControl&) { saves = saves_for_user(u); });
+    if (!run_task("save data", "Looking through " + u.name + "'s saves...", [&](UploadControl&) { saves = saves_for_user(u); })) return;
     if (saves.empty()) { message("Save data", "No saves found for " + u.name + ".", false, C_OCHRE); return; }
     std::vector<bool> ticked(saves.size(), false);
-    int sel = 0;
+    int sel = 0, scroll = 0;
     for (;;) {
         std::vector<Item> items;
         int n = 0;
@@ -982,23 +1028,25 @@ static void send_saves()
         }
         int c = menu("save data", "Each save goes up as one zip. The files stay encrypted, so only this console and user can restore them.", items, sel,
                      n ? strf("x:tick|t:send %d|o:back", n) : "x:tick|o:back",
-                     [&](uint32_t b, int s) { if (b & BTN_TRIANGLE && n) return true; (void)s; return false; });
-        if (c == -2) break;
-        if (c < 0) return;
-        sel = c;
-        ticked[c] = !ticked[c];
+                     [&](uint32_t b, int s) { if (b & BTN_TRIANGLE && n) { sel = s; return true; } return false; }, &scroll);
+        if (c == -1) return;
+        if (c >= 0) {
+            sel = c;
+            ticked[c] = !ticked[c];
+            continue;
+        }
+        std::vector<SendItem> out;
+        for (size_t i = 0; i < saves.size(); i++) {
+            if (!ticked[i]) continue;
+            SendItem it;
+            it.path = saves[i].dir;
+            it.dir = true;
+            it.size = saves[i].bytes;
+            it.name = safe_remote_name(saves[i].title_id + " " + saves[i].name + " save " + stamp());
+            out.push_back(it);
+        }
+        if (finish_send(out)) return;
     }
-    std::vector<SendItem> out;
-    for (size_t i = 0; i < saves.size(); i++) {
-        if (!ticked[i]) continue;
-        SendItem it;
-        it.path = saves[i].dir;
-        it.dir = true;
-        it.size = saves[i].bytes;
-        it.name = safe_remote_name(saves[i].title_id + " " + saves[i].name + " save " + stamp());
-        out.push_back(it);
-    }
-    finish_send(out);
 }
 
 static int source_icon(const std::string& label)
@@ -1042,11 +1090,12 @@ static void send_flow()
         bool newest = false;
         if (label == "Anywhere on the console") root = platform_path("/");
         else for (auto& s : srcs) if (s.label == label) { root = s.path; newest = s.newest_first; }
-        std::map<std::string, SendItem> picked;
-        if (!browse(root, title, newest, picked)) continue;
-        std::vector<SendItem> out;
-        for (auto& kv : picked) out.push_back(kv.second);
-        finish_send(out);
+        LocalBrowser br;
+        while (browse(root, title, newest, br)) {
+            std::vector<SendItem> out;
+            for (auto& kv : br.sel) out.push_back(kv.second);
+            if (finish_send(out)) break;
+        }
     }
 }
 
@@ -1057,20 +1106,6 @@ struct CloudFrame {
     std::vector<CloudEntry> ents;
     int pos = 0, scroll = 0;
 };
-
-// Shortens a path from the left ("...rest of the path") until it fits.
-static std::string clip_left(const std::string& s, int size, int face, int max_w)
-{
-    if (ui_text_width(s, size, face) <= max_w) return s;
-    size_t i = 0;
-    while (i < s.size()) {
-        i++;
-        while (i < s.size() && ((unsigned char)s[i] & 0xC0) == 0x80) i++;   // whole UTF-8 characters only
-        std::string c = "..." + s.substr(i);
-        if (ui_text_width(c, size, face) <= max_w) return c;
-    }
-    return "";
-}
 
 static std::string empty_cloud_text(Provider* p, bool at_root)
 {
@@ -1186,9 +1221,8 @@ static std::vector<Destination> receive_destinations()
 static uint64_t free_space_at(std::string dir)
 {
     for (int i = 0; i < 12 && !dir.empty() && !local_is_dir(dir); i++) dir = path_dirname(dir);
-    struct statvfs sv;
-    if (statvfs(dir.c_str(), &sv) != 0 || sv.f_frsize == 0) return 0;
-    return (uint64_t)sv.f_bavail * sv.f_frsize;
+    uint64_t freeb = 0;
+    return platform_free_space(dir, freeb) ? freeb : 0;   // 0 = not known
 }
 
 static void receive_flow()
@@ -1417,17 +1451,17 @@ int main()
     if (!ui_init(path_join(assets, "fonts"), uerr)) {
         logf("UI init failed: %s", uerr.c_str());
         platform_notify("Uplink: " + uerr);
-        return 1;
+        return platform_exit(1);
     }
     if (!ok) {
         logf("Platform init failed: %s", err.c_str());
         message("Cannot start", err, false, C_RED);
-        return 1;
+        return platform_exit(1);
     }
     if (!ca_ok || !net_load_ca(ca_pem, err)) {
         logf("CA bundle: %s", ca_ok ? err.c_str() : "cacert.pem missing from the package");
         message("Cannot start", "The certificate list is missing from the package, so secure connections cannot be checked.\nReinstall Uplink.", false, C_RED);
-        return 1;
+        return platform_exit(1);
     }
     store_open(path_join(platform_data_dir(), "accounts.json"));
     clients_open(path_join(platform_data_dir(), "clients.json"));
@@ -1463,5 +1497,5 @@ int main()
     }
     ui_shutdown();
     platform_shutdown();
-    return 0;
+    return platform_exit(0);
 }

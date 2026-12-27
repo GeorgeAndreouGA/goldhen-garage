@@ -24,13 +24,15 @@ bool g_started = false;
 
 // ---------------------------------------------------------------- shared status
 
-void set_state(StreamState s, const std::string& err = "")
+// A session writes to the shared status only while it is still the station asked for: one that has been replaced is still
+// running for a moment, and must not report its sound as the new station's.
+void set_state(int gen, StreamState s, const std::string& err = "")
 {
     Guard g(g_mx);
+    if (g_gen != gen) return;
     g_info.state = s;
     g_info.error = err;
 }
-void set_title(const std::string& t) { Guard g(g_mx); g_info.title = t; }
 
 // Station metadata arrives in whatever the broadcaster's software uses: UTF-8 or Latin-1. Make it UTF-8.
 bool valid_utf8(const std::string& s)
@@ -211,7 +213,6 @@ struct Mp3Decoder : Decoder {
 struct AacDecoder : Decoder {
     HANDLE_AACDECODER h = nullptr;
     bool he = false;
-    int errors = 0;
     explicit AacDecoder(bool loas)
     {
         h = aacDecoder_Open(loas ? TT_MP4_LOAS : TT_MP4_ADTS, 1);
@@ -232,11 +233,11 @@ struct AacDecoder : Decoder {
             size_t used = n - valid;
             d += used;
             n = valid;
-            for (;;) {
+            for (int bad = 0; bad < 256;) {   // (bounded: a decoder that keeps refusing the same bytes must not hold the thread)
                 INT_PCM pcm[2 * 2048 * 2];
                 AAC_DECODER_ERROR e = aacDecoder_DecodeFrame(h, pcm, (INT)(sizeof(pcm) / sizeof(pcm[0])), 0);
                 if (e == AAC_DEC_NOT_ENOUGH_BITS) break;
-                if (e != AAC_DEC_OK) { errors++; if (e == AAC_DEC_TRANSPORT_SYNC_ERROR) break; continue; }
+                if (e != AAC_DEC_OK) { bad++; if (e == AAC_DEC_TRANSPORT_SYNC_ERROR) break; continue; }
                 CStreamInfo* si = aacDecoder_GetStreamInfo(h);
                 if (!si || si->numChannels <= 0 || si->frameSize <= 0 || si->sampleRate <= 0) continue;
                 rate = si->sampleRate; channels = si->numChannels;
@@ -330,7 +331,7 @@ struct TsDemux {
         if (!(afc & 1) || off >= 188) return true;
         const uint8_t* pl = p + off;
         int len = 188 - off;
-        if (pid == 0 && start && pmt_pid < 0) {            // PAT
+        if (pid == 0 && start) {                           // PAT (read every time: inserted adverts can renumber the streams)
             int ptr = pl[0];
             if (ptr + 12 > len) return true;
             const uint8_t* t = pl + 1 + ptr;
@@ -339,7 +340,7 @@ struct TsDemux {
                 int prog = (t[i] << 8) | t[i + 1];
                 if (prog != 0) { pmt_pid = ((t[i + 2] & 0x1F) << 8) | t[i + 3]; break; }
             }
-        } else if (pid == pmt_pid && start && audio_pid < 0) {   // PMT
+        } else if (pid == pmt_pid && start) {              // PMT
             int ptr = pl[0];
             if (ptr + 12 > len) return true;
             const uint8_t* t = pl + 1 + ptr;
@@ -386,28 +387,85 @@ Kind kind_from_ctype(std::string ct)
     return K_UNKNOWN;
 }
 
-// Looks at the first bytes of a stream. ADTS frames start FFF(1|9); MPEG audio FFE/FFF with a layer other than 00.
-Kind kind_from_bytes(const uint8_t* d, size_t n, bool* loas = nullptr)
+// The length of the audio frame whose header starts at d, or 0 if that is not a header. Each needs 6 readable bytes.
+size_t adts_len(const uint8_t* d)
 {
-    if (n >= 4 && memcmp(d, "OggS", 4) == 0) return K_OGG;
-    if (n >= 4 && memcmp(d, "fLaC", 4) == 0) return K_OGG;
-    if (n >= 7 && (memcmp(d, "#EXTM3U", 7) == 0 || memcmp(d, "[playlist]", n < 10 ? n : 10) == 0)) return K_PLAYLIST;
-    if (n >= 5 && (d[0] == '<' || d[0] == 0xEF)) {
-        std::string head((const char*)d, n < 64 ? n : 64);
-        for (auto& c : head) c = (char)tolower((unsigned char)c);
+    if (d[0] != 0xFF || (d[1] & 0xF6) != 0xF0 || ((d[2] >> 2) & 15) > 12) return 0;
+    size_t n = ((size_t)(d[3] & 3) << 11) | ((size_t)d[4] << 3) | (d[5] >> 5);
+    return n >= 7 ? n : 0;
+}
+size_t mpeg_len(const uint8_t* d)
+{
+    static const int V1[3][15] = {{0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448},
+                                  {0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384},
+                                  {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320}};
+    static const int V2[3][15] = {{0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256},
+                                  {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160},
+                                  {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160}};
+    static const int RATE[3] = {44100, 48000, 32000};
+    if (d[0] != 0xFF || (d[1] & 0xE0) != 0xE0) return 0;
+    int ver = (d[1] >> 3) & 3, layer = (d[1] >> 1) & 3, br = d[2] >> 4, sr = (d[2] >> 2) & 3, pad = (d[2] >> 1) & 1;
+    if (ver == 1 || layer == 0 || br == 0 || br == 15 || sr == 3) return 0;
+    int li = 3 - layer;   // 0 = layer I
+    int rate = RATE[sr] >> (ver == 3 ? 0 : ver == 2 ? 1 : 2);
+    int bps = (ver == 3 ? V1 : V2)[li][br] * 1000;
+    if (li == 0) return (size_t)(12 * bps / rate + pad) * 4;
+    return (size_t)((li == 2 && ver != 3 ? 72 : 144) * bps / rate + pad);
+}
+size_t loas_len(const uint8_t* d)
+{
+    if (d[0] != 0x56 || (d[1] & 0xE0) != 0xE0) return 0;
+    size_t n = (((size_t)(d[1] & 0x1F) << 8) | d[2]) + 3;
+    return n > 7 ? n : 0;
+}
+
+size_t after_id3(const uint8_t* d, size_t n)
+{
+    if (n < 10 || memcmp(d, "ID3", 3) != 0) return 0;
+    return 10 + (((size_t)(d[6] & 0x7F) << 21) | ((size_t)(d[7] & 0x7F) << 14) | ((size_t)(d[8] & 0x7F) << 7) | (d[9] & 0x7F));
+}
+
+// A listener joins in the middle of a frame, and compressed sound holds every byte pair there is. So a header only counts when the
+// next one follows it exactly where its own length says.
+Kind frames_in_a_row(const uint8_t* d, size_t n, bool* loas)
+{
+    for (size_t i = after_id3(d, n); i + 6 <= n; i++) {
+        size_t len = adts_len(d + i);
+        if (len && i + len + 6 <= n && adts_len(d + i + len)) return K_AAC;
+        len = mpeg_len(d + i);
+        if (len && i + len + 6 <= n && mpeg_len(d + i + len) && (d[i + len + 1] & 0xFE) == (d[i + 1] & 0xFE) && (d[i + len + 2] & 0x0C) == (d[i + 2] & 0x0C))
+            return K_MP3;
+        len = loas_len(d + i);
+        if (len && i + len + 6 <= n && loas_len(d + i + len)) { *loas = true; return K_AAC; }
+    }
+    return K_UNKNOWN;
+}
+
+// The last resort, when no two frames were seen: the first thing that reads as a header.
+Kind first_header(const uint8_t* d, size_t n, bool* loas)
+{
+    for (size_t i = after_id3(d, n); i + 6 <= n && i <= 8192; i++) {
+        if (adts_len(d + i)) return K_AAC;
+        if (mpeg_len(d + i)) return K_MP3;
+        if (loas_len(d + i)) { *loas = true; return K_AAC; }
+    }
+    return K_UNKNOWN;
+}
+
+// What can be told from the text at the very start: a playlist, a web page, or an Ogg/FLAC file.
+Kind kind_from_text(const uint8_t* d, size_t n)
+{
+    if (n >= 4 && (memcmp(d, "OggS", 4) == 0 || memcmp(d, "fLaC", 4) == 0)) return K_OGG;
+    size_t i = 0;
+    if (n >= 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF) i = 3;
+    while (i < n && i < 256 && (d[i] == ' ' || d[i] == '\t' || d[i] == '\r' || d[i] == '\n')) i++;
+    std::string head((const char*)d + i, std::min<size_t>(n - i, 64));
+    for (auto& c : head) c = (char)tolower((unsigned char)c);
+    auto starts = [&](const char* w) { return head.compare(0, strlen(w), w) == 0; };
+    if (starts("#extm3u") || starts("#extinf") || starts("[playlist]") || starts("http://") || starts("https://")) return K_PLAYLIST;
+    if (starts("<")) {
         if (head.find("<asx") != std::string::npos) return K_PLAYLIST;
         if (head.find("<html") != std::string::npos || head.find("<!doc") != std::string::npos) return K_BAD;
-    }
-    size_t i = 0;
-    if (n >= 10 && memcmp(d, "ID3", 3) == 0) {   // skip the tag
-        size_t sz = ((d[6] & 0x7F) << 21) | ((d[7] & 0x7F) << 14) | ((d[8] & 0x7F) << 7) | (d[9] & 0x7F);
-        i = 10 + sz;
-    }
-    for (; i + 3 < n; i++) {
-        if (d[i] == 0xFF && (d[i + 1] & 0xF6) == 0xF0) return K_AAC;                       // ADTS
-        if (d[i] == 0xFF && (d[i + 1] & 0xE0) == 0xE0 && (d[i + 1] & 0x06) != 0 && (d[i + 2] & 0xF0) != 0xF0) return K_MP3;
-        if (d[i] == 0x56 && (d[i + 1] & 0xE0) == 0xE0) { if (loas) *loas = true; return K_AAC; }   // LOAS/LATM
-        if (i > 4096) break;
     }
     return K_UNKNOWN;
 }
@@ -435,29 +493,26 @@ struct Session {
     {
         // buffering <-> playing
         size_t fill = audio_fill_frames();
-        {
-            Guard g(g_mx);
-            g_info.buffer_s = (float)fill / 48000.0f;
-            if (cur) { g_info.rate = cur->rate; g_info.channels = cur->channels; g_info.format = prefix + cur->format(); }
-        }
-        StreamInfo s;
-        { Guard g(g_mx); s = g_info; }
-        if (s.state == ST_PLAYING && audio_take_underrun()) {
+        Guard g(g_mx);
+        if (g_gen != gen) return;   // replaced meanwhile: the status and the speaker are the new station's now
+        g_info.buffer_s = (float)fill / 48000.0f;
+        if (cur) { g_info.rate = cur->rate; g_info.channels = cur->channels; g_info.format = prefix + cur->format(); }
+        StreamState st = g_info.state;
+        if (audio_playing() && audio_take_underrun()) {   // ran dry, also while reconnecting: fill up again before going on
             audio_set_playing(false);
             audio_set_static(0.35f);
-            set_state(ST_BUFFERING);
-        } else if ((s.state == ST_BUFFERING || s.state == ST_CONNECTING || s.state == ST_RECONNECTING) && (int)fill >= buffer_frames) {
+            if (st == ST_PLAYING) g_info.state = ST_BUFFERING;
+        } else if ((st == ST_BUFFERING || st == ST_CONNECTING || st == ST_RECONNECTING) && sink.frames_total > 0 &&
+                   (audio_playing() || (int)fill >= buffer_frames)) {   // (only once this connection has delivered sound)
             audio_set_playing(true);
             audio_set_static(0);
-            set_state(ST_PLAYING);
+            g_info.state = ST_PLAYING;
+            g_info.error.clear();
             if (playing_since == 0) playing_since = now_s();
         }
         // bit rate: bytes received per second of sound delivered (immune to the burst stations send when you connect)
-        if (sink.frames_total >= 48000 * 8 && bytes > 0) {
-            int kbps = (int)((double)bytes * 8.0 / 1000.0 / ((double)sink.frames_total / 48000.0));
-            Guard g(g_mx);
-            g_info.kbps = kbps;
-        }
+        if (sink.frames_total >= 48000 * 8 && bytes > 0)
+            g_info.kbps = (int)((double)bytes * 8.0 / 1000.0 / ((double)sink.frames_total / 48000.0));
     }
 };
 
@@ -493,13 +548,18 @@ std::string stream_resolve_url(const std::string& base, const std::string& ref)
 
 namespace {
 
-// Makes a decoder for what the first bytes say.
-std::unique_ptr<Decoder> make_decoder(Kind k, const uint8_t* head, size_t n)
+std::unique_ptr<Decoder> make_decoder(Kind k, bool loas)
 {
     if (k == K_MP3) return std::unique_ptr<Decoder>(new Mp3Decoder());
-    bool loas = false;
-    kind_from_bytes(head, n, &loas);
     return std::unique_ptr<Decoder>(new AacDecoder(loas));
+}
+
+const char* kUndecodable = "Longwave could not decode the sound this station sends.";
+
+// A UTF-8 byte order mark in front of a playlist would make its first line look like an address.
+void strip_bom(std::string& s)
+{
+    if (s.compare(0, 3, "\xEF\xBB\xBF") == 0) s.erase(0, 3);
 }
 
 Result play_url(const std::string& url, int depth);
@@ -521,6 +581,7 @@ bool fetch_text(const std::string& url, std::string& body, std::string& final_ur
         if (resp.status >= 300 && resp.status < 400 && !resp.header("location").empty()) { u = stream_resolve_url(u, resp.header("location")); continue; }
         if (resp.status != 200) { err = strf("the server answered %d", resp.status); return false; }
         body.swap(resp.body);
+        strip_bom(body);
         final_url = u;
         return true;
     }
@@ -613,6 +674,7 @@ Result play_hls(const std::string& url0, const std::string& body0)
     bool first = true;
     TsDemux ts;
     std::unique_ptr<Decoder> dec;
+    int dec_type = 0;   // the transport stream type `dec` was made for
     int idle_polls = 0;
     int bad_segs = 0;
     struct Clear { Session* s; ~Clear() { s->cur = nullptr; s->prefix.clear(); } } clear_cur{s};
@@ -627,6 +689,8 @@ Result play_hls(const std::string& url0, const std::string& body0)
         if (!parse_media(url, txt, mp)) { s->fatal = "The HLS playlist is empty."; return R_RETRY; }
         if (mp.encrypted) { s->fatal = "This HLS stream is encrypted, which Longwave cannot play."; return R_FATAL; }
         if (mp.fmp4) { s->fatal = "This HLS stream uses fragmented MP4, which Longwave cannot play yet."; return R_FATAL; }
+        // the encoder was restarted and counts from the beginning again: start afresh, or every segment looks already played
+        if (!mp.endlist && last_seq >= 0 && mp.segs.back().seq + (int64_t)mp.segs.size() < last_seq) { last_seq = -1; first = true; }
         size_t start = 0;
         if (first && !mp.endlist) start = mp.segs.size() > 3 ? mp.segs.size() - 3 : 0;   // live: a little behind the edge
         bool got_new = false;
@@ -637,7 +701,6 @@ Result play_hls(const std::string& url0, const std::string& body0)
             got_new = true;
             // download and unpack, piece by piece, so the sound starts with the first bytes
             HttpRequest req;
-            req.url = sg.uri;
             req.timeout_ms = 15000;
             req.keep_alive = true;
             req.relax_on_cert_error = true;
@@ -646,13 +709,20 @@ Result play_hls(const std::string& url0, const std::string& body0)
             std::vector<uint8_t> head_hold;
             Sink& sink = s->sink;
             auto feed_es = [&](const uint8_t* d, size_t n) -> bool {
+                if (dec && ts.audio_type != dec_type) { s->cur = nullptr; dec.reset(); }
                 if (!dec) {
                     head_hold.insert(head_hold.end(), d, d + n);
-                    if (head_hold.size() < 1024 && (ts.audio_type == 0)) return true;
+                    bool loas = ts.audio_type == 0x11;
                     Kind k = ts.audio_type == 0x03 || ts.audio_type == 0x04 ? K_MP3 : K_AAC;
-                    if (ts.audio_type == 0) k = kind_from_bytes(head_hold.data(), head_hold.size());
-                    if (k != K_MP3 && k != K_AAC) { if (head_hold.size() < 8192) return true; k = K_AAC; }
-                    dec = make_decoder(k, head_hold.data(), head_hold.size());
+                    if (ts.audio_type == 0) {   // a bare AAC or MP3 segment: look at it
+                        k = frames_in_a_row(head_hold.data(), head_hold.size(), &loas);
+                        if (k == K_UNKNOWN) {
+                            if (head_hold.size() < 8192) return true;
+                            k = first_header(head_hold.data(), head_hold.size(), &loas) == K_MP3 ? K_MP3 : K_AAC;
+                        }
+                    }
+                    dec = make_decoder(k, loas);
+                    dec_type = ts.audio_type;
                     s->cur = dec.get();
                     std::vector<uint8_t> h; h.swap(head_hold);
                     return dec->feed(h.data(), h.size(), sink);
@@ -673,18 +743,23 @@ Result play_hls(const std::string& url0, const std::string& body0)
                 s->update();
                 return !s->cancelled();
             };
+            // only a 200 is sound: a redirect is followed, an error page is kept away from the decoder
+            req.on_head = [](const HttpResponse& r) { return r.status == 200; };
             HttpResponse resp;
-            std::string e2;
-            bool ok = http_do(req, resp, e2);
+            std::string e2, seg_url = sg.uri;
+            bool ok = false;
+            for (int hop = 0; hop < 4; hop++) {
+                req.url = seg_url;
+                ok = http_do(req, resp, e2);
+                if (ok || resp.status < 300 || resp.status >= 400 || resp.header("location").empty()) break;
+                seg_url = stream_resolve_url(seg_url, resp.header("location"));
+            }
             if (s->cancelled()) return R_CANCEL;
-            if (!ok || resp.status != 200) { s->fatal = ok ? strf("segment answered %d", resp.status) : e2; if (++bad_segs > 4) return R_RETRY; }
+            if (!ok) { s->fatal = resp.status && resp.status != 200 ? strf("segment answered %d", resp.status) : e2; if (++bad_segs > 4) return R_RETRY; }
             else bad_segs = 0;
             last_seq = sg.seq;
             s->update();
-            if (dec) {
-                Guard g(g_mx);
-                g_info.format = s->prefix + dec->format();
-            }
+            if (s->sink.frames_total == 0 && s->bytes > (1u << 20)) { s->fatal = kUndecodable; return R_RETRY; }
         }
         if (mp.endlist && !got_new) return R_ENDED;
         if (!got_new) {
@@ -749,88 +824,104 @@ Result play_url(const std::string& url, int depth)
         req.headers.push_back({"Icy-MetaData", "1"});
         req.cancel = [s] { return s->cancelled(); };
 
-        Kind kind = K_UNKNOWN;
+        Kind declared = K_UNKNOWN;   // what the server's Content-Type says
+        Kind kind = K_UNKNOWN;       // what it turns out to be
+        bool decided = false, loas = false;
         IcyFilter icy;
-        icy.on_title = [](const std::string& t) { set_title(t); };
+        icy.on_title = [s](const std::string& t) { Guard g(g_mx); if (g_gen == s->gen) g_info.title = t; };
         std::string redirect, text_body;
         bool accept_body = false;
         std::vector<uint8_t> sniff;
         std::vector<uint8_t> audio;
         int status = 0;
-        std::string head_err;
+        const double opened = now_s();
 
         req.on_head = [&](const HttpResponse& r) -> bool {
             status = r.status;
             if (r.status >= 300 && r.status < 400) { redirect = r.header("location"); return false; }
             if (r.status != 200 && r.status != 206) return false;
-            kind = kind_from_ctype(r.header("content-type"));
+            declared = kind_from_ctype(r.header("content-type"));
             std::string mi = r.header("icy-metaint");
             icy.metaint = mi.empty() ? 0 : atoi(mi.c_str());
             icy.to_meta = icy.metaint;
             std::string nm = to_utf8(r.header("icy-name"));
-            if (!nm.empty()) { Guard g(g_mx); g_info.name = nm; }
+            if (!nm.empty()) { Guard g(g_mx); if (g_gen == s->gen) g_info.name = nm; }
             accept_body = true;
             return true;
         };
-        auto start_decoder = [&]() -> bool {
-            // sniff has the first audio bytes
-            if (kind == K_UNKNOWN) kind = kind_from_bytes(sniff.data(), sniff.size());
-            if (kind == K_AAC) { Kind k2 = kind_from_bytes(sniff.data(), sniff.size()); if (k2 == K_MP3) kind = K_MP3; }
-            if (kind == K_MP3 && !(sniff.size() > 0)) return false;
-            s->dec = make_decoder(kind, sniff.data(), sniff.size());
-            s->cur = s->dec.get();
+        // Decides from the first bytes; the Content-Type is only the second opinion (servers mislabel streams and playlists).
+        // false = not enough has arrived to say.
+        auto decide = [&](bool at_end) -> bool {
+            const uint8_t* d = sniff.data();
+            size_t n = sniff.size();
+            kind = kind_from_text(d, n);
+            if (kind == K_UNKNOWN && (declared == K_OGG || declared == K_BAD)) kind = declared;
+            if (kind == K_UNKNOWN) kind = frames_in_a_row(d, n, &loas);
+            if (kind == K_UNKNOWN) {
+                if (!at_end && n < (declared == K_PLAYLIST ? 65536u : 16384u)) return false;
+                kind = declared != K_UNKNOWN ? declared : first_header(d, n, &loas);
+            }
             return true;
+        };
+        auto feed = [&](const uint8_t* d, size_t n) -> bool {
+            bool ok = s->dec->feed(d, n, s->sink);
+            s->update();
+            // bytes keep coming and not one frame of sound: say so instead of "connecting" for ever
+            if (ok && s->sink.frames_total == 0 && (s->bytes > (1u << 20) || (s->bytes > (96u << 10) && now_s() - opened > 12))) {
+                s->fatal = kUndecodable;
+                return false;
+            }
+            return ok && !s->cancelled();
+        };
+        auto act_on_decision = [&]() -> bool {
+            decided = true;
+            if (kind == K_PLAYLIST) { text_body.assign((const char*)sniff.data(), sniff.size()); return true; }
+            if (kind == K_UNKNOWN) { s->fatal = "Longwave could not tell what kind of audio this is."; return false; }
+            if (kind == K_OGG) { s->fatal = "This station sends Ogg or Opus audio, which Longwave cannot play yet."; return false; }
+            if (kind == K_BAD) { s->fatal = "That address is a web page, not a radio stream."; return false; }
+            s->dec = make_decoder(kind, loas);
+            s->cur = s->dec.get();
+            return feed(sniff.data(), sniff.size());
         };
         req.on_body = [&](const uint8_t* d, size_t n) -> bool {
             if (!accept_body) return false;
             s->bytes += n;
+            audio.clear();
+            icy.process(d, n, audio);   // in-band metadata comes out before anything looks at the sound
+            if (!decided) {
+                sniff.insert(sniff.end(), audio.begin(), audio.end());
+                return decide(false) ? act_on_decision() : true;
+            }
             if (kind == K_PLAYLIST) {
-                text_body.append((const char*)d, n);
+                text_body.append((const char*)audio.data(), audio.size());
                 return text_body.size() < (1u << 20);
             }
-            if (kind == K_UNKNOWN || (!s->dec && kind != K_BAD && kind != K_OGG)) {
-                // in-band metadata must come out before sniffing
-                audio.clear();
-                icy.process(d, n, audio);
-                sniff.insert(sniff.end(), audio.begin(), audio.end());
-                if (kind == K_UNKNOWN && sniff.size() < 2048) return true;
-                if (kind == K_UNKNOWN) kind = kind_from_bytes(sniff.data(), sniff.size());
-                if (kind == K_PLAYLIST) { text_body.assign((const char*)sniff.data(), sniff.size()); return true; }
-                if (kind == K_UNKNOWN && sniff.size() < 16384) return true;
-                if (kind == K_UNKNOWN) { s->fatal = "Longwave could not tell what kind of audio this is."; return false; }
-                if (kind == K_OGG) { s->fatal = "This station sends Ogg or Opus audio, which Longwave cannot play yet."; return false; }
-                if (kind == K_BAD) { s->fatal = "That address is a web page, not a radio stream."; return false; }
-                if (!start_decoder()) return true;
-                std::vector<uint8_t> first; first.swap(sniff);
-                bool ok = s->dec->feed(first.data(), first.size(), s->sink);
-                s->update();
-                return ok && !s->cancelled();
-            }
-            if (kind == K_BAD) { s->fatal = "That address is a web page, not a radio stream."; return false; }
-            if (kind == K_OGG) { s->fatal = "This station sends Ogg or Opus audio, which Longwave cannot play yet."; return false; }
-            audio.clear();
-            icy.process(d, n, audio);
-            bool ok = s->dec->feed(audio.data(), audio.size(), s->sink);
-            s->update();
-            return ok && !s->cancelled();
+            return feed(audio.data(), audio.size());
         };
 
         HttpResponse resp;
         std::string err;
         bool ok = http_do(req, resp, err);
+        // a short answer ends before it has been looked at: a playlist of one line, say
+        if (!decided && !sniff.empty() && !s->cancelled()) {
+            decide(true);
+            if (kind != K_UNKNOWN) act_on_decision();
+            else s->fatal = "Longwave could not tell what kind of audio this is.";   // (perhaps only cut off: try again)
+        }
         s->cur = nullptr;
         s->dec.reset();
         if (s->cancelled()) return R_CANCEL;
         logf("stream: GET %.110s -> %d%s", cur.c_str(), status, redirect.empty() ? "" : " (redirect)");
         if (!redirect.empty()) { cur = stream_resolve_url(cur, redirect); continue; }
-        if (!s->fatal.empty() && (kind == K_OGG || kind == K_BAD || (kind == K_UNKNOWN && !sniff.empty()))) return R_FATAL;
+        if (decided && (kind == K_OGG || kind == K_BAD || kind == K_UNKNOWN)) return R_FATAL;
         if (status && status != 200 && status != 206) {
             if (status == 404 || status == 410) { s->fatal = strf("The station's server says %d: the stream is not there (any more).", status); return R_FATAL; }
             if (status == 403 || status == 401) { s->fatal = strf("The station's server refuses this connection (%d).", status); return R_FATAL; }
             s->fatal = strf("The station's server answered %d.", status);
             return R_RETRY;
         }
-        if (kind == K_PLAYLIST || (!text_body.empty())) {
+        if (kind == K_PLAYLIST) {
+            strip_bom(text_body);
             if (is_hls_text(text_body)) return play_hls(cur, text_body);
             std::string next = playlist_first_url(cur, text_body);
             if (next.empty()) { s->fatal = "The playlist for this station is empty."; return R_FATAL; }
@@ -838,7 +929,7 @@ Result play_url(const std::string& url, int depth)
             if (depth + hop > 6) { s->fatal = "Too many playlists."; return R_FATAL; }
             continue;
         }
-        if (!ok) { s->fatal = err.empty() ? "The connection failed." : err; return R_RETRY; }
+        if (!ok) { if (s->fatal.empty()) s->fatal = err.empty() ? "The connection failed." : err; return R_RETRY; }
         return R_ENDED;
     }
     s->fatal = "Too many redirects.";
@@ -859,6 +950,7 @@ void run_session(const Request& rq, int gen)
     audio_set_static(0.5f);
     {
         Guard g(g_mx);
+        if (g_gen != gen) { S = nullptr; return; }
         g_info = StreamInfo();
         g_info.state = ST_CONNECTING;
         g_info.generation = gen;
@@ -872,26 +964,22 @@ void run_session(const Request& rq, int gen)
         sess.rate_t0 = 0;
         sess.sink.in_rate = 0;
         sess.playing_since = 0;
-        Result r;
-        if (rq.hls) {
-            std::string body, final_url, err;
-            if (!fetch_text(rq.url, body, final_url, err, &sess)) r = sess.cancelled() ? R_CANCEL : (sess.fatal = err, R_RETRY);
-            else r = play_hls(final_url, body);
-        } else r = play_url(rq.url, 0);
+        // (HLS or not is read from the answer itself: the directory's flag is sometimes wrong)
+        Result r = play_url(rq.url, 0);
         if (r == R_CANCEL || sess.cancelled()) break;
-        if (r == R_FATAL) { logf("stream: %s", sess.fatal.c_str()); set_state(ST_ERROR, sess.fatal); audio_set_playing(false); audio_set_static(0.3f); break; }
+        if (r == R_FATAL) { logf("stream: %s", sess.fatal.c_str()); set_state(gen, ST_ERROR, sess.fatal); audio_set_playing(false); audio_set_static(0.3f); break; }
         // ended or failed: a long, good listen resets the count
         if (sess.playing_since > 0 && now_s() - sess.playing_since > 30) attempts = 0;
         attempts++;
         logf("stream: %s (attempt %d)", sess.fatal.empty() ? "ended" : sess.fatal.c_str(), attempts);
         if (attempts > 6) {
-            set_state(ST_ERROR, sess.fatal.empty() ? "The station stopped broadcasting." : sess.fatal);
+            set_state(gen, ST_ERROR, sess.fatal.empty() ? "The station stopped broadcasting." : sess.fatal);
             audio_set_playing(false);
             audio_set_static(0.3f);
             break;
         }
         if (audio_fill_frames() < 4800) { audio_set_playing(false); audio_set_static(0.35f); }
-        set_state(ST_RECONNECTING);
+        set_state(gen, ST_RECONNECTING);
         int wait_ms = attempts == 1 ? 600 : attempts * 1500;
         for (int w = 0; w < wait_ms && !sess.cancelled(); w += 50) { sess.update(); sleep_ms(50); }
         if (sess.cancelled()) break;
@@ -943,6 +1031,7 @@ void stream_play(const std::string& url, bool hls, int buffer_ms)
     g_req.hls = hls;
     g_req.buffer_ms = buffer_ms;
     g_req.stop = false;
+    audio_set_playing(false);   // the old station stops now, not when its thread gets round to it
     g_info = StreamInfo();
     g_info.state = ST_CONNECTING;
     g_gen = g_gen + 1;
@@ -953,6 +1042,7 @@ void stream_stop()
 {
     Guard g(g_mx);
     g_req.stop = true;
+    audio_set_playing(false);
     g_info = StreamInfo();
     g_gen = g_gen + 1;
     g_info.generation = g_gen;

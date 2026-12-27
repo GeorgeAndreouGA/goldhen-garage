@@ -170,6 +170,10 @@ std::string g_toast;
 double g_toast_until = 0;
 float g_eye = 0.1f, g_eye_glow = 1.0f;
 float g_key_press[KEY_N] = {0};
+int g_surprise_serial = 0;          // the "surprise me" still awaited (0: none, or overtaken by another choice)
+std::string g_startup_err;          // why the start-up list did not come
+double g_startup_retry_at = 0;      // > 0: ask for it again at this time
+int g_startup_fails = 0;
 int g_tune_streak = 0;
 double g_last_tune = 0;
 uint64_t g_frame = 0;
@@ -183,12 +187,13 @@ const Station& dial_station() { static Station none; return dial_valid() ? g_dia
 
 // ---------------------------------------------------------------- directory jobs (run on threads of their own)
 
-enum JobKind { J_STATIONS, J_COUNTRIES, J_TAGS };
+enum JobKind { J_STATIONS, J_COUNTRIES, J_TAGS, J_SURPRISE };
 struct JobArg { int serial; JobKind kind; Query q; bool append; };
 struct JobResult {
     int serial = 0;
     JobKind kind = J_STATIONS;
     bool append = false, ok = false, more = false;
+    int offset = 0;
     std::string err;
     std::vector<Station> st;
     std::vector<NamedCount> nc;
@@ -196,7 +201,7 @@ struct JobResult {
 Mutex g_jm;
 std::vector<JobResult> g_results;
 int g_next_serial = 10;
-const int SERIAL_STARTUP = 1, SERIAL_RANDOM = 2;
+const int SERIAL_STARTUP = 1;
 std::vector<NamedCount> g_countries, g_genres;
 bool g_countries_loaded = false, g_genres_loaded = false;
 
@@ -204,8 +209,8 @@ void* job_main(void* p)
 {
     JobArg* a = (JobArg*)p;
     JobResult r;
-    r.serial = a->serial; r.kind = a->kind; r.append = a->append;
-    if (a->kind == J_STATIONS) {
+    r.serial = a->serial; r.kind = a->kind; r.append = a->append; r.offset = a->q.offset;
+    if (a->kind == J_STATIONS || a->kind == J_SURPRISE) {
         std::vector<Station> raw;
         r.ok = rb_stations(a->q, raw, r.more, r.err);
         for (auto& s : raw) if (station_playable(s)) r.st.push_back(s);
@@ -235,6 +240,7 @@ void start_job(int serial, JobKind kind, const Query& q, bool append)
 
 void start_station(const Station& st)
 {
+    g_surprise_serial = 0;
     g_playing_uuid = st.uuid;
     g_have_played = true;
     g_pending_at = 0;
@@ -253,9 +259,12 @@ void settle_now()
 // Puts a new list on the dial. play: start the chosen station at once.
 void dial_set(const std::vector<Station>& list, int idx, const std::string& title, bool play)
 {
-    g_dial = list;
-    if (g_dial.size() > 500) g_dial.resize(500);
-    g_idx = idx < 0 ? 0 : idx >= (int)g_dial.size() ? (int)g_dial.size() - 1 : idx;
+    // the dial holds 500: from a longer list take the stretch around the chosen station, not the first 500
+    const int n = (int)list.size(), MAX_DIAL = 500;
+    idx = idx < 0 || n == 0 ? 0 : idx >= n ? n - 1 : idx;
+    int from = n > MAX_DIAL ? std::max(0, std::min(idx - MAX_DIAL / 2, n - MAX_DIAL)) : 0;
+    g_dial.assign(list.begin() + from, list.begin() + std::min(n, from + MAX_DIAL));
+    g_idx = idx - from;
     g_dial_title = title;
     g_dial_startup = false;
     g_dial_pos = (float)g_idx;
@@ -280,6 +289,7 @@ void power_set(bool on)
     if (!on) {
         stream_stop();
         g_pending_at = 0;
+        g_surprise_serial = 0;   // an answer that arrives later must not switch the set on again
         g_sleep_end = 0; g_sleep_idx = 0;
         audio_set_static(0);
         audio_set_master(1.0f);
@@ -302,22 +312,28 @@ void step_sleep()
     audio_click(0.8f);
 }
 
-// Left/right on the dial. The station starts once the needle rests.
-void tune_step(int dir)
+// Moves the needle. The station starts once it rests.
+void tune_by(int step)
 {
     if (g_dial.empty()) return;
-    double t = now_s();
-    g_tune_streak = (t - g_last_tune < 0.22) ? g_tune_streak + 1 : 0;
-    g_last_tune = t;
-    int step = g_tune_streak < 10 ? 1 : g_tune_streak < 26 ? 3 : 7;
-    int n = clampf((float)(g_idx + dir * step), 0, (float)g_dial.size() - 1);
+    int n = clampf((float)(g_idx + step), 0, (float)g_dial.size() - 1);
     if (n == g_idx) { audio_click(0.9f); return; }   // the end stop
     g_idx = n;
+    g_surprise_serial = 0;
     audio_click(0.35f);
     if (g_power) {
         if (g_pending_at == 0) stream_stop();
-        g_pending_at = t + 0.55;
+        g_pending_at = now_s() + 0.55;
     }
+}
+
+// Left/right on the dial: one station at a time, faster while the button is held.
+void tune_step(int dir)
+{
+    double t = now_s();
+    g_tune_streak = (t - g_last_tune < 0.22) ? g_tune_streak + 1 : 0;
+    g_last_tune = t;
+    tune_by(dir * (g_tune_streak < 10 ? 1 : g_tune_streak < 26 ? 3 : 7));
 }
 
 void step_preset(int dir)
@@ -333,6 +349,11 @@ void step_preset(int dir)
 
 void toggle_favourite(const Station& st)
 {
+    if (store_find(g_store.favs, st) < 0 && (int)g_store.favs.size() >= store_max_favs()) {
+        toast(strf("The shelf is full (%d): remove one first", store_max_favs()), 3.5);
+        audio_click(0.9f);
+        return;
+    }
     bool now_fav = store_toggle_fav(g_store, st);
     if (now_fav) {
         int i = store_find(g_store.favs, st);
@@ -508,7 +529,12 @@ void draw_nameplate(const StreamInfo& si, bool pending, double t)
     ui_text(nx, GL_Y + 28, ui_fit(g_dial_title, 15, F_LABEL, 460, 5), 15, INK_SOFT, F_LABEL, 0, 5);
     if (!g_dial.empty()) ui_text_right(GL_X + GL_W - 60, GL_Y + 22, strf("%d  /  %d", g_idx + 1, (int)g_dial.size()), 24, INK_SOFT, F_COND);
     if (g_dial.empty()) {
-        ui_text(nx, GL_Y + 320, "Opening the station list\xE2\x80\xA6", 44, INK_SOFT, F_COND_LIGHT);
+        if (g_startup_err.empty()) ui_text(nx, GL_Y + 320, "Opening the station list\xE2\x80\xA6", 44, INK_SOFT, F_COND_LIGHT);
+        else {
+            ui_text(nx, GL_Y + 296, "The station directory did not answer.", 44, RGB(0x9A, 0x22, 0x14), F_COND_LIGHT);
+            ui_text(nx, GL_Y + 350, ui_fit(g_startup_err, 26, F_COND_LIGHT, GL_W - 120), 26, INK_SOFT, F_COND_LIGHT);
+            ui_text(nx, GL_Y + 384, "Trying again by itself. Check the console's internet connection.", 26, INK_SOFT, F_COND_LIGHT);
+        }
         return;
     }
     const Station& st = dial_station();
@@ -523,10 +549,9 @@ void draw_nameplate(const StreamInfo& si, bool pending, double t)
     std::string fmt;
     int kb = shown_kbps(si, st);
     if (si.state == ST_PLAYING && !si.format.empty()) fmt = si.format + (kb > 0 ? strf("  \xC2\xB7  %d KBPS", kb) : "");
-    else {
-        std::string d = station_detail(st);
-        size_t p = d.find("\xC2\xB7");
-        fmt = p == std::string::npos ? "" : upper(trim(d.substr(p + 2)));
+    else {   // what the directory says about it
+        std::string c = st.hls ? "HLS" : st.codec == "UNKNOWN" ? "" : st.codec;
+        if (!c.empty()) fmt = upper(c) + (st.bitrate > 0 ? strf(" %d", st.bitrate) : "");
     }
     if (!fmt.empty()) ui_text_right(rx, GL_Y + 352, fmt, 15, INK_SOFT, F_LABEL, 3);
     std::string sl = state_line(si, pending, welcome);
@@ -563,11 +588,14 @@ void draw_nameplate(const StreamInfo& si, bool pending, double t)
     int lx = (bad || pending) ? nx : nx2;
     int w = ui_text_width(line, 32, F_COND_LIGHT);
     uint32_t col = bad ? RGB(0x9A, 0x22, 0x14) : INK;
+    static std::string ticker;
+    static double ticker_t0 = 0;
+    if (line != ticker) { ticker = line; ticker_t0 = t; }   // a new title starts from its first letter
     if (w <= nw) ui_text(lx, ny, line, 32, col, F_COND_LIGHT);
     else {   // a long title scrolls past like a ticker
         ui_clip(lx, ny - 4, nw, 48);
         double cyc = w + 140;
-        double off = fmod(std::max(0.0, t - 1.5) * 46.0, cyc);
+        double off = fmod(std::max(0.0, t - ticker_t0 - 1.5) * 46.0, cyc);
         ui_text(lx - (int)off, ny, line, 32, col, F_COND_LIGHT);
         ui_text(lx - (int)off + (int)cyc, ny, line, 32, col, F_COND_LIGHT);
         ui_unclip();
@@ -754,6 +782,17 @@ void request_stations(Page& p, bool append)
 
 void push_page(const Page& p) { g_pages.push_back(p); }
 
+// The next 200 from the directory. The page's offset only moves on when they arrive, so a failed request skips nothing.
+void load_more(Page& p)
+{
+    Query q = p.q;
+    q.offset += q.limit;
+    p.loading = true;
+    p.err.clear();
+    p.serial = g_next_serial++;
+    start_job(p.serial, J_STATIONS, q, true);
+}
+
 void open_stations_page(const std::string& crumb, const std::string& title, const Query& q)
 {
     Page p; p.kind = PG_STATIONS; p.crumb = crumb; p.title = title; p.q = q; p.q.limit = 200;
@@ -813,7 +852,8 @@ void surprise()
 {
     toast("Searching the airwaves\xE2\x80\xA6", 4);
     Query q; q.kind = Q_RANDOM; q.limit = 24;
-    start_job(SERIAL_RANDOM, J_STATIONS, q, false);
+    g_surprise_serial = g_next_serial++;
+    start_job(g_surprise_serial, J_SURPRISE, q, false);
 }
 
 // the stations of a page, as a dial list; returns where `row` sits in it
@@ -904,12 +944,14 @@ void book_move(int d)
     if (p.sel < p.top) p.top = p.sel;
     if (p.sel >= p.top + BK_VIS) p.top = p.sel - BK_VIS + 1;
     // the directory pages in 200 at a time
-    if (p.kind == PG_STATIONS && p.more && !p.loading && p.sel >= n - 4) {
-        p.q.offset += p.q.limit;
-        p.loading = true;
-        p.serial = g_next_serial++;
-        start_job(p.serial, J_STATIONS, p.q, true);
-    }
+    if (p.kind == PG_STATIONS && p.more && !p.loading && p.sel >= n - 4) load_more(p);
+}
+
+// The list the dial opens with: the most voted stations.
+void request_startup_list()
+{
+    Query q; q.kind = Q_VOTES; q.limit = 120;
+    start_job(SERIAL_STARTUP, J_STATIONS, q, false);
 }
 
 // results coming back from the directory
@@ -922,16 +964,24 @@ void take_results()
     }
     for (auto& r : got) {
         if (r.serial == SERIAL_STARTUP) {
-            if (r.ok && !r.st.empty() && g_dial_startup) {
+            if ((!r.ok || r.st.empty()) && g_dial_startup) {
+                g_startup_err = r.err.empty() ? "it sent no stations" : r.err;
+                g_startup_retry_at = now_s() + std::min(60, 5 << std::min(g_startup_fails, 4));
+                g_startup_fails++;
+                logf("startup list: %s", g_startup_err.c_str());
+            } else if (g_dial_startup) {
+                g_startup_err.clear();
                 if (g_dial.empty()) { g_dial = r.st; g_idx = 0; g_dial_pos = 0; g_dial_title = "POPULAR"; }
                 else {
                     for (auto& s : r.st) if (store_find(g_dial, s) < 0) g_dial.push_back(s);
                     g_dial_title = "POPULAR";
                 }
-            } else if (!r.ok) logf("startup list: %s", r.err.c_str());
+            }
             continue;
         }
-        if (r.serial == SERIAL_RANDOM) {
+        if (r.kind == J_SURPRISE) {
+            if (r.serial != g_surprise_serial) continue;   // something else was chosen meanwhile, or the set was switched off
+            g_surprise_serial = 0;
             if (!r.ok || r.st.empty()) { toast("The directory did not answer. Try again.", 3); continue; }
             // the best-voted of the batch keeps the dial from landing on dead air every time
             int best = 0;
@@ -960,8 +1010,10 @@ void take_results()
             }
         } else {
             for (auto& s : r.st) p->rows.push_back(station_row(s));
+            p->q.offset = r.offset;
             p->more = r.more;
             if (p->rows.empty() && !p->more) p->empty_note = "No stations found.";
+            if (p->rows.empty() && p->more) load_more(*p);   // a whole page of formats the radio cannot play: ask for the next
         }
     }
 }
@@ -1158,8 +1210,8 @@ void handle_tuner(uint32_t b)
     }
     if (b & BTN_LEFT) tune_step(-1);
     if (b & BTN_RIGHT) tune_step(+1);
-    if (b & BTN_L2) { for (int i = 0; i < 10; i++) tune_step(-1); }
-    if (b & BTN_R2) { for (int i = 0; i < 10; i++) tune_step(+1); }
+    if (b & BTN_L2) tune_by(-10);
+    if (b & BTN_R2) tune_by(+10);
     if (b & BTN_UP) { set_volume(g_store.volume + 0.05f); toast(strf("Volume %.1f", g_store.volume * 10), 1.1); }
     if (b & BTN_DOWN) { set_volume(g_store.volume - 0.05f); toast(strf("Volume %.1f", g_store.volume * 10), 1.1); }
     if (b & BTN_L1) step_preset(-1);
@@ -1236,13 +1288,14 @@ int main()
     if (const char* c = getenv("LONGWAVE_CA")) ca_ok = read_text_file(c, ca_pem);
 #endif
     if (!ca_ok) ca_ok = read_text_file(path_join(assets, "cacert.pem"), ca_pem);
+    log_init(path_join(platform_data_dir(), "log.txt"));   // first, so that the set-up's own complaints are in it
     bool ok = platform_init(err);
-    log_init(path_join(platform_data_dir(), "log.txt"));
     logf("Longwave %s starting", APP_VERSION);
     std::string uerr;
     if (!ui_init(path_join(assets, "fonts"), uerr)) {
         logf("UI init failed: %s", uerr.c_str());
         platform_notify("Longwave: " + uerr);
+        platform_close_app();
         return 1;
     }
     if (!ok) logf("Platform init: %s", err.c_str());
@@ -1269,7 +1322,7 @@ int main()
         else { dial_set(std::vector<Station>{g_store.last}, 0, "LAST HEARD", false); g_dial_startup = true; }
         start_station(dial_station());
     } else g_dial_startup = true;
-    if (g_dial_startup) { Query q; q.kind = Q_VOTES; q.limit = 120; start_job(SERIAL_STARTUP, J_STATIONS, q, false); }
+    if (g_dial_startup) request_startup_list();
 
     double t_prev = now_s();
     g_perf_t0 = t_prev;   // (it started at 0, so the first "frames:" line in the log showed the console's uptime / 600)
@@ -1308,8 +1361,13 @@ int main()
         }
 
         // things that happen with time
+        audio_set_static_enabled(g_store.tuning_noise);
+        if (g_startup_retry_at > 0 && t >= g_startup_retry_at) {
+            g_startup_retry_at = 0;
+            if (g_dial_startup) request_startup_list();
+        }
         if (g_pending_at > 0) {
-            audio_set_static(g_store.tuning_noise ? 0.45f : 0.0f);
+            audio_set_static(0.45f);
             if (t >= g_pending_at) settle_now();
         }
         if (g_sleep_end > 0) {

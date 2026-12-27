@@ -7,7 +7,7 @@
 #include <vector>
 
 #define APP_NAME    "Uplink"
-#define APP_VERSION "1.03"
+#define APP_VERSION "1.05"
 
 // Logging: goes to stdout (GoldHEN klog on console) and to the log file.
 void log_init(const std::string& path);
@@ -30,8 +30,10 @@ std::string timestamp_now();   // 2026-11-27_221500
 bool local_mkdirs(const std::string& path);
 bool local_is_dir(const std::string& path);
 bool local_exists(const std::string& path);
-struct LocalEntry { std::string name; bool dir; uint64_t size; };
-bool local_list(const std::string& path, std::vector<LocalEntry>& out);
+struct LocalEntry { std::string name; bool dir; uint64_t size; int64_t mtime; };
+// False when the folder cannot be opened. unreadable gets the name of an entry that is there but cannot be looked at (it is
+// left out of the list).
+bool local_list(const std::string& path, std::vector<LocalEntry>& out, std::string* unreadable = nullptr);
 bool local_copy_file(const std::string& src, const std::string& dst, std::string& err);
 bool read_text_file(const std::string& path, std::string& out);
 bool write_text_file(const std::string& path, const std::string& data);

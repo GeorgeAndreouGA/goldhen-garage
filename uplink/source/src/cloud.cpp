@@ -46,7 +46,7 @@ bool cloud_error_is_transient(const std::string& e)
 std::string safe_local_name(const std::string& name)
 {
     std::string o = safe_remote_name(name);   // no slashes, colons, control characters, trailing dots ("." and ".." become "file")
-    const size_t kMax = 150;                   // bytes; the console's file system allows 255 and we add " (2)" and ".part"
+    const size_t kMax = 150;                   // bytes; the console's file system allows 255 and we add " (2)" and ".uplink-part"
     if (o.size() > kMax) {
         size_t dot = o.rfind('.');
         std::string ext = (dot != std::string::npos && o.size() - dot <= 12) ? o.substr(dot) : "";
@@ -532,7 +532,7 @@ public:
     {
         if (!token(err)) return false;
         uc.say("Finding the PS4 Uplink folder...");
-        return ensure_folder(err);
+        return forget_trashed_folder(uc, err) && ensure_folder(err);
     }
 
     bool upload(const std::string& path, const std::string& name_in, UploadControl& uc, std::string& err) override
@@ -555,7 +555,7 @@ public:
     {
         if (!token(err)) return false;
         uc.say("Finding the PS4 Uplink folder...");
-        return ensure_folder(err, false);
+        return forget_trashed_folder(uc, err) && ensure_folder(err, false);
     }
     bool list(const std::string& folder_id, std::vector<CloudEntry>& out, UploadControl& uc, std::string& err) override
     {
@@ -636,6 +636,26 @@ private:
         std::string mail = jstr(u, "emailAddress");
         if (!mail.empty()) store_set(key("account"), mail);
         if (o) cJSON_Delete(o);
+    }
+
+    // The user can bin or delete the folder at any time, and Drive accepts uploads into a binned folder: they would land in
+    // the trash and be emptied with it. So the remembered id is checked before each batch.
+    bool forget_trashed_folder(UploadControl& uc, std::string& err)
+    {
+        std::string cached = store_get(key("folder"));
+        if (cached.empty()) return true;
+        HttpResponse rs;
+        if (!authed("GET", cloud_endpoints().google_api + "/drive/v3/files/" + url_encode(cached) + "?fields=trashed", Headers(), nullptr, 0, rs, err, uc)) return false;
+        if (rs.status == 200) {
+            cJSON* o = parse_json(rs.body);
+            bool binned = cJSON_IsTrue(o ? cJSON_GetObjectItem(o, "trashed") : nullptr);
+            if (o) cJSON_Delete(o);
+            if (binned) store_set(key("folder"), "");
+            return true;
+        }
+        if (rs.status == 404) { store_set(key("folder"), ""); return true; }
+        err = "Google Drive: " + api_error(rs);
+        return false;
     }
 
     // Finds the "PS4 Uplink" folder and remembers its id. With create = false it does not make the folder when it is missing
@@ -1179,6 +1199,15 @@ protected:
 private:
     std::string verifier_;
 
+    static std::string missing_write_scope()
+    {
+        return "Dropbox has not allowed uploading yet. Turn on files.content.write for the app, then sign out and in again (SETUP.md).";
+    }
+    static std::string refusal(const HttpResponse& rs)
+    {
+        return rs.status == 401 && rs.body.find("missing_scope") != std::string::npos ? missing_write_scope() : "Dropbox: " + api_error(rs);
+    }
+
     static std::string missing_read_scope()
     {
         return "Dropbox has not allowed reading yet. Turn on files.metadata.read and files.content.read for the app, then sign out and in again (SETUP.md).";
@@ -1233,6 +1262,8 @@ private:
     {
         cJSON* o = parse_json(rs.body);
         cJSON* e = o ? cJSON_GetObjectItem(o, "error") : nullptr;
+        cJSON* nested = e ? cJSON_GetObjectItem(e, "lookup_failed") : nullptr;   // how upload_session/finish words it
+        if (nested) e = nested;
         cJSON* c = e ? cJSON_GetObjectItem(e, "correct_offset") : nullptr;
         bool ok = cJSON_IsNumber(c);
         if (ok) off = (uint64_t)c->valuedouble;
@@ -1254,14 +1285,14 @@ private:
                 if (rs.status == 401) { access_.clear(); continue; }
                 break;
             }
-            if (rs.status != 200) { err = "Dropbox: " + api_error(rs); return false; }
+            if (rs.status != 200) { err = refusal(rs); return false; }
             if (uc.progress) uc.progress(size, size);
             return true;
         }
         // big file: upload session
         std::string sid;
         uint64_t off = 0;
-        int fails = 0;
+        int fails = 0, refused = 0;
         while (true) {
             if (uc.cancelled()) { err = "cancelled"; return false; }
             if (!token(err)) return false;
@@ -1279,13 +1310,13 @@ private:
                     if (o) cJSON_Delete(o);
                     if (sid.empty()) { err = "Dropbox gave no session"; return false; }
                     off += n;
-                    fails = 0;
+                    fails = refused = 0;
                     if (uc.progress) uc.progress(off, size);
                     continue;
                 }
             } else if (!last) {
                 got = call("POST", cloud_endpoints().dropbox_content + "/2/files/upload_session/append_v2", content_headers(session_arg(sid, off, false)), buf.data(), buf.size(), rs, err, uc.cancel, 1, 120000, prog);
-                if (got && rs.status == 200) { off += n; fails = 0; if (uc.progress) uc.progress(off, size); continue; }
+                if (got && rs.status == 200) { off += n; fails = refused = 0; if (uc.progress) uc.progress(off, size); continue; }
             } else {
                 cJSON* o = cJSON_CreateObject();
                 cJSON* c = cJSON_AddObjectToObject(o, "cursor");
@@ -1299,7 +1330,12 @@ private:
                 if (got && rs.status == 200) { if (uc.progress) uc.progress(size, size); return true; }
             }
             if (err == "cancelled") return false;
-            if (got && rs.status == 401) { access_.clear(); continue; }
+            if (got && rs.status == 401) {
+                // one refusal can be a token that ran out; a second with a new token is the service saying no
+                if (++refused > 1 || rs.body.find("missing_scope") != std::string::npos) { err = refusal(rs); return false; }
+                access_.clear();
+                continue;
+            }
             uint64_t fix;
             if (got && rs.status == 409 && correct_offset(rs, fix)) {
                 // the server already has more (or less) than we thought
@@ -1353,15 +1389,10 @@ public:
         base64url_decode(store_get("mega.master"), s.master);
         uc.say("Reconnecting to MEGA...");
         if (!mega_.resume(s, err)) {
-            if (err.find("expired") != std::string::npos) sign_out();
+            if (mega_.session_lost()) sign_out();
             return false;
         }
-        if (store_get("mega.folder").empty()) {
-            std::string h;
-            if (!mega_.find_or_create_folder("PS4 Uplink", h, err)) return false;
-            store_set("mega.folder", h);
-        }
-        return true;
+        return find_folder(err);
     }
 
     bool upload(const std::string& path, const std::string& name, UploadControl& uc, std::string& err) override
@@ -1371,10 +1402,10 @@ public:
         for (int attempt = 0; attempt < 3; attempt++) {
             // resume an interrupted upload of this same file if we have its state
             MegaUploadState st;
-            bool have = false;
-            if (store_get("mega.resume.path") == path) have = MegaUploadState::from_json(store_get("mega.resume.state"), st);
-            if (!have) { store_set("mega.resume.path", path); }
-            auto checkpoint = [&](const MegaUploadState& s) { store_set("mega.resume.state", s.to_json()); };
+            bool have = store_get("mega.resume.path") == path && MegaUploadState::from_json(store_get("mega.resume.state"), st);
+            // another file's state must never be left standing under this file's name
+            if (!have) store_remove_prefix("mega.resume.");
+            auto checkpoint = [&](const MegaUploadState& s) { store_set("mega.resume.path", path); store_set("mega.resume.state", s.to_json()); };
             auto prog = [&](uint64_t d, uint64_t t) { if (uc.progress) uc.progress(d, t); };
             if (mega_.upload_file(path, store_get("mega.folder"), safe_remote_name(name), prog, &st, checkpoint, nullptr, err)) {
                 store_remove_prefix("mega.resume.");
@@ -1385,15 +1416,13 @@ public:
             if (!refound_folder && (err.find("not found") != std::string::npos || err.find("access denied") != std::string::npos)) {
                 refound_folder = true;
                 store_remove_prefix("mega.resume.");
-                store_set("mega.folder", "");
-                std::string h;
-                if (!mega_.find_or_create_folder("PS4 Uplink", h, err)) return false;
-                store_set("mega.folder", h);
+                if (!find_folder(err)) return false;
                 continue;
             }
-            // A saved upload address can go stale. If this was a resume and the failure is not just a dropped connection,
-            // forget the saved state and send the file again from the start, once, so one bad address cannot block it for good.
-            if (have && !dropped_state && !cloud_error_is_transient(err)) {
+            // A saved upload address can go stale. If this was a resume and the failure is not one that will pass by itself
+            // (network, clock, a full or signed-out account), forget the saved state and send the file again from the start,
+            // once, so one bad address cannot block it for good.
+            if (have && !dropped_state && !cloud_error_is_transient(err) && !keeps_upload(err)) {
                 dropped_state = true;
                 logf("MEGA: the saved upload state did not work (%s), starting the file again", err.c_str());
                 store_remove_prefix("mega.resume.");
@@ -1416,7 +1445,7 @@ public:
         base64url_decode(store_get("mega.master"), s.master);
         uc.say("Reconnecting to MEGA...");
         if (!recv_.resume(s, err)) {
-            if (err.find("expired") != std::string::npos) sign_out();
+            if (recv_.session_lost()) sign_out();
             return false;
         }
         uc.say("Reading your MEGA files...");
@@ -1449,6 +1478,20 @@ private:
     Mega mega_;     // used for uploads
     Mega recv_;     // used for browsing and downloads
     Mega signin_;   // keeps a sign-in that is waiting for a two-factor code
+    // failures that say nothing against the saved upload: what was sent is still good once the cause is gone
+    static bool keeps_upload(const std::string& err)
+    {
+        static const char* words[] = {"Could not reach", "certificate", "storage full", "session expired", "blocked", "cannot open"};
+        for (const char* w : words) if (err.find(w) != std::string::npos) return true;
+        return false;
+    }
+    bool find_folder(std::string& err)
+    {
+        std::string h = store_get("mega.folder");
+        if (!mega_.find_or_create_folder("PS4 Uplink", h, err)) return false;
+        store_set("mega.folder", h);
+        return true;
+    }
     void hook(Mega& m, UploadControl& uc)
     {
         m.on_status = uc.status;

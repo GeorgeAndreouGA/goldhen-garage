@@ -163,12 +163,12 @@ bool wants_input(WantsState& w, uint32_t b, int* open_set, int* open_trophy, int
     int n[2] = {(int)rows.size(), (int)v.size()};
     int& sel = w.sel[w.col];
     int cnt = n[w.col];
+    sel = std::max(0, std::min(sel, cnt - 1));     // the list may have shrunk since the cursor was last moved
     if (b & BTN_DOWN) { if (cnt) sel = std::min(sel + 1, cnt - 1); return true; }
     if (b & BTN_UP) { if (cnt) sel = std::max(sel - 1, 0); return true; }
     if (b & BTN_RIGHT) { if (w.col == 0) { w.col = 1; return true; } return true; }
     if (b & BTN_LEFT) { if (w.col == 1) { w.col = 0; return true; } return true; }
     if (!cnt) return false;
-    sel = std::max(0, std::min(sel, cnt - 1));
     if (w.col == 0) {
         const WantRow& r = rows[sel];
         const TrophySet& s = g_app.book().sets[r.set];
