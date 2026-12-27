@@ -248,7 +248,7 @@ void start_station(const Station& st)
     store_note_played(g_store, st);
     save_soon();
     logf("tune: %s  %s", st.name.c_str(), st.url.c_str());
-    stream_play(st.url, st.hls != 0, store_buffer_ms(g_store.buffer_idx));
+    stream_play(st.url, st.hls != 0, store_buffer_ms(g_store.buffer_idx), st.cc);
 }
 
 void settle_now()
