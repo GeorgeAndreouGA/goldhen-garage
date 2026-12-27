@@ -30,8 +30,15 @@ std::string library_icon_path(const std::string& id)
 
 static bool wanted_category(const std::string& cat)
 {
-    // gp = patch, ac / gdac = add-on content, gdc = game data content: not games of their own
-    return !(cat == "gp" || cat == "ac" || cat == "gdac" || cat == "gdc");
+    // gp* = patches, ac / gdac = add-on content: not titles of their own
+    return !(cat.compare(0, 2, "gp") == 0 || cat == "ac" || cat == "gdac");
+}
+
+// Titles the console files as something other than a game: video apps (gde, gdk), big and background apps (gdc, gdd),
+// system apps (gda) and cloud betas (gdl). Netflix and friends have CUSA ids like any game.
+static bool app_category(const std::string& cat)
+{
+    return cat == "gda" || cat == "gdc" || cat == "gdd" || cat == "gde" || cat == "gdk" || cat == "gdl";
 }
 
 static bool is_playtime_column(const std::string& c)
@@ -81,6 +88,7 @@ static void add_game(std::vector<Game>& games, std::map<std::string, size_t>& in
     o.last_access = std::max(o.last_access, g.last_access);
     if (!o.bytes) o.bytes = g.bytes;
     if (!o.installed_at || (g.installed_at && g.installed_at < o.installed_at)) o.installed_at = g.installed_at;
+    o.app = o.app || g.app;
 }
 
 static void read_browse_table(const SqliteFile& db, const DbTable& t, const std::map<std::string, InfoRow>& info, std::vector<Game>& games, std::map<std::string, size_t>& index)
@@ -102,13 +110,16 @@ static void read_browse_table(const SqliteFile& db, const DbTable& t, const std:
         if (cInst >= 0) g.installed_at = parse_db_time(r[cInst].text());
         if (cSize >= 0 && r[cSize].integer() > 0) g.bytes = (uint64_t)r[cSize].integer();
         g.retail = is_retail_id(id);
+        std::string cat = cCat >= 0 ? trim(r[cCat].text()) : "";
+        if (cat.empty()) { auto n = info.find(id); if (n != info.end()) cat = n->second.category; }
+        g.app = app_category(cat);
         add_game(games, index, std::move(g));
         return true;
     });
 }
 
-// TITLE out of a param.sfo (PSF: header, key table, data table). "" if it is not one or has no TITLE.
-static std::string sfo_title(const std::string& d)
+// One text value out of a param.sfo (PSF: header, key table, data table). "" if it is not one or has no such key.
+static std::string sfo_value(const std::string& d, const char* key)
 {
     auto u16 = [&](size_t o) { return (uint32_t)((uint8_t)d[o] | ((uint8_t)d[o + 1] << 8)); };
     auto u32 = [&](size_t o) { return u16(o) | (u16(o + 2) << 16); };
@@ -117,7 +128,7 @@ static std::string sfo_title(const std::string& d)
     for (uint32_t i = 0; i < n && 20 + (size_t)i * 16 + 16 <= d.size(); i++) {
         size_t e = 20 + (size_t)i * 16;
         size_t k = (size_t)kt + u16(e);
-        if (k >= d.size() || strncmp(d.c_str() + k, "TITLE", 6) != 0) continue;
+        if (k >= d.size() || strncmp(d.c_str() + k, key, strlen(key) + 1) != 0) continue;
         size_t at = (size_t)dt + u32(e + 12), len = u32(e + 4);
         if (at >= d.size()) return "";
         len = std::min(len, d.size() - at);
@@ -145,7 +156,9 @@ static void read_install_folders(std::vector<Game>& games, std::map<std::string,
         for (const std::string& root : roots) {
             std::string sfo;
             if (read_binary_file(path_join(path_join(root, e.name), "param.sfo"), sfo)) {
-                g.name = sfo_title(sfo);
+                g.name = sfo_value(sfo, "TITLE");
+                const std::string cat = sfo_value(sfo, "CATEGORY");
+                if (!cat.empty()) g.app = app_category(cat);
                 if (!g.name.empty()) break;
             }
         }
@@ -192,6 +205,7 @@ std::vector<Game> library_load(ConsoleFacts& facts)
             g.id = kv.first;
             g.name = kv.second.title;
             g.retail = is_retail_id(g.id);
+            g.app = app_category(kv.second.category);
             add_game(games, index, std::move(g));
         }
         if (!games.empty()) facts.source = "tbl_appinfo";

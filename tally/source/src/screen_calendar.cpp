@@ -79,28 +79,34 @@ static void draw_day_panel(const CalState& c)
         ui_fill(px + 40, y - 14, pw - 80, 1, INK_GREY);
         std::vector<std::pair<std::string, int64_t>> games(di->by_game.begin(), di->by_game.end());
         std::sort(games.begin(), games.end(), [](auto& a, auto& b) { return a.second > b.second; });
-        for (size_t i = 0; i < games.size() && i < 5; i++) {
+        // as many rows as fit above the line with the count of sessions
+        const int foot = py + ph - 214;
+        const size_t shown = std::min<size_t>(games.size(), (size_t)std::max(1, (foot - y) / 60));
+        for (size_t i = 0; i < shown; i++) {
             const GameView* v = A.view_of(games[i].first);
             draw_thumb(games[i].first, px + 40, y, 56, 0);
             std::string nm = v ? game_title(*v->g) : A.ledger.name_of(games[i].first);
             ui_text(px + 116, y + 10, ui_fit(nm, 30, F_HEAD, pw - 116 - 200), 30, INK_BLACK, F_HEAD);
             ui_text_right(px + pw - 40, y + 14, fmt_hours(games[i].second, true), 26, INK_BLACK, F_TYPE_BOLD);
-            y += 68;
+            y += 60;
         }
-        if (games.size() > 5) ui_text(px + 40, y, strf("and %d more", (int)games.size() - 5), 22, INK_GREY, F_TYPE);
-        if (di->sessions > 0) ui_text(px + 40, py + ph - 214, strf("%d %s", di->sessions, di->sessions == 1 ? "session" : "sessions"), 22, INK_GREY, F_TYPE);
+        std::string tail = di->sessions > 0 ? plural(di->sessions, "session", "sessions") : "";
+        if (games.size() > shown) tail = strf("and %d more %s", (int)(games.size() - shown), games.size() - shown == 1 ? "game" : "games") + (tail.empty() ? "" : "  ·  " + tail);
+        if (!tail.empty()) ui_text(px + 40, foot, tail, 22, INK_GREY, F_TYPE);
     } else if (di && di->seen) {
         ui_text(px + 40, y - 10, "You opened", 40, INK_BLACK, F_HEAD_IT);
         y += 50;
         int i = 0;
         for (auto& id : di->seen_games) {
-            if (i++ >= 5) break;
+            if (i++ >= 4) break;
             const GameView* v = A.view_of(id);
             draw_thumb(id, px + 40, y, 56, 0);
             ui_text(px + 116, y + 10, ui_fit(v ? game_title(*v->g) : A.ledger.name_of(id), 30, F_HEAD, pw - 116 - 60), 30, INK_BLACK, F_HEAD);
             y += 68;
         }
-        ui_text(px + 40, y + 8, "The console showed a launch that day, but no time was counted.", 22, INK_GREY, F_TYPE, pw - 80);
+        std::string note = "The console showed a launch that day, but no time was counted.";
+        if (di->seen_games.size() > 4) note = strf("And %d more. ", (int)di->seen_games.size() - 4) + note;
+        ui_paragraph(px + 40, y + 8, pw - 80, note, 22, INK_GREY, F_TYPE, 30, 3);
     } else {
         ui_text(px + 40, y + 10, c.sel > A.today ? "not yet" : "nothing played", 54, INK_GREY, F_HEAD_IT);
         ui_marker_cross((float)px + pw * 0.5f, (float)y + 190, 80, 8, INK_PINK, 2210);
@@ -112,7 +118,7 @@ static void draw_day_panel(const CalState& c)
     ui_fill(px + 40, fy - 16, pw - 80, 2, INK_BLACK);
     ink_label(px + 40, fy, std::string(month_name(c.m)), INK_BLACK, 20);
     ui_text(px + 40, fy + 38, strf("%d of %d days played", mt.played, days_in_month(c.y, c.m)), 26, INK_BLACK, F_TYPE);
-    if (mt.secs > 0) ui_text(px + 40, fy + 76, strf("%s counted%s", A.hours(mt.secs).c_str(), mt.best_secs ? (", best day the " + std::to_string(civil_from_days(mt.best_day).d) + "th").c_str() : ""), 26, INK_BLACK, F_TYPE);
+    if (mt.secs > 0) ui_text(px + 40, fy + 76, strf("%s counted%s", A.hours(mt.secs).c_str(), mt.best_secs ? (", best day the " + ordinal(civil_from_days(mt.best_day).d)).c_str() : ""), 26, INK_BLACK, F_TYPE);
 }
 
 void draw_calendar(CalState& c)

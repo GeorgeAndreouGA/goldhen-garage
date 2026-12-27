@@ -4,10 +4,21 @@ A homebrew app for a jailbroken PS4 (GoldHEN) that shows how much you play: **ho
 
 It looks like a risograph-printed zine: pink and blue ink that did not quite line up, halftone dots for the game art, felt-pen circles and tally marks, bits of tape on newsprint.
 
-**Tested on a PS4: not yet for 1.02.** 1.01 was run on a console: it read the trophies and screenshots, but found **no games**, because the console keeps its game list in one table per user (`tbl_appbrowse_<user id>`) and Tally only looked for a plain `tbl_appbrowse`. 1.02 reads those tables (and falls back to the title list and the install folders if a console names them differently), which is checked against test databases shaped like the real thing but not yet on a console. Still unverified on a console: the time zone setting, the tracker plugin inside a real game and the speed of the drawing. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml). The **Notes** page has a card called "what the console said" that lists what Tally found; pasting it into an issue helps a lot.
+**Tested on a PS4: not yet for 1.03.** 1.01 was run on a console: it read the trophies and screenshots, but found **no games**, because the console keeps its game list in one table per user (`tbl_appbrowse_<user id>`). 1.02 reads those tables, which is checked against test databases shaped like the real thing but not yet on a console, and 1.03 is a round of bug fixes on top ([below](#new-in-103)). Still unverified on a console: the time zone setting, the tracker plugin inside a real game and the speed of the drawing. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml). The **Notes** page has a card called "what the console said" that lists what Tally found; pasting it into an issue helps a lot.
 
 ![today](screenshots/today.jpg)
 *Every picture on this page is from the desktop test build, with a made-up console: the games, the covers and the play history are invented. Nothing here is a console capture.*
+
+## New in 1.03
+
+A hunt through Tally's own bugs. If you had the hour counter installed, Tally 1.03 offers to update it when it starts.
+
+- **Rest mode:** play after waking the console was filed under the day the game had been started. The counter now starts a new session, and no longer loses seconds when a busy game makes it run late.
+- **Counter that never counts:** GoldHEN only loads plugins with **Enable Plugin Loader** switched on (GoldHEN menu, Plugin Settings). Tally now says so.
+- **Video apps** such as Netflix or YouTube were listed and counted as games. They are now left out with the homebrew, unless you switch them on.
+- **Quitting** could end in a PS4 error message instead of the home screen.
+- Wrong words: "most hours, last 30 days" over games not played for months, "-29.9 hours fewer", "1 days ago", "the 1th", a new game listed as gathering dust.
+- Pages where text or pictures ran over each other: long game names, days with many games, the bar charts, four screenshots in one month.
 
 ## The catch: the PS4 does not keep hours
 
@@ -28,9 +39,11 @@ If a console does keep a play time column in its database (a PS5 does, and some 
 
 The counter is a tiny GoldHEN plugin, `tally_tracker.prx`, that ships inside the package. You install it from the **Notes** page of the app (Tally asks first and tells you what it will do), restart the console once, and from then on it times every game you start.
 
+**GoldHEN only loads plugins when "Enable Plugin Loader" is on** (GoldHEN's menu, Plugin Settings). With it off, nothing is ever counted.
+
 What it does: when a game starts, it waits ten seconds (so the game's own start-up is left alone), then every fifteen seconds writes one line to `/data/tally/live.txt` saying which game is running and for how many seconds. When the game ends the line is moved to `/data/tally/sessions.tsv`.
 
-What it does not do: no hooks into the game, no audio, no network, no reading of anything but the game's title ID. It runs on one thread at the lowest priority with a 64 KB stack. Time is counted in one-second steps from the process clock, so rest mode or a stalled game is not counted as play. Runs shorter than a minute are dropped.
+What it does not do: no hooks into the game, no audio, no network, no reading of anything but the game's title ID. It runs on one thread at the lowest priority with a 64 KB stack. Time is counted from the process clock in steps of about a second, so rest mode or a stalled game is not counted as play; if the console slept for more than five minutes, what follows is filed as a new session. Runs shorter than a minute are dropped.
 
 To remove it, press the same row on the Notes page: it deletes the plugin and its line in `/data/GoldHEN/plugins.ini`. What it recorded stays in Tally. Or delete the line yourself.
 
@@ -70,7 +83,7 @@ L1 and R1 turn the pages. **OPTIONS** asks whether to quit.
 
 ![wrapped, the shape of the year](screenshots/wrapped-shape-of-the-year.jpg)
 
-**Notes.** The hour counter switch, decimal hours or hours and minutes, whether the week starts on Monday or Sunday, whether homebrew shows in the lists, the music, whether screenshots may appear in the month recap, an export to two CSV files (`tally-sessions.csv` and `tally-games.csv`, to `/data/tally/export/` and a USB drive), and "forget my history". Beside it, a card that says what the console told Tally.
+**Notes.** The hour counter switch, decimal hours or hours and minutes, whether the week starts on Monday or Sunday, whether video apps and homebrew count, the music, whether screenshots may appear in the month recap, an export to two CSV files (`tally-sessions.csv` and `tally-games.csv`, to `/data/tally/export/` and a USB drive), and "forget my history". Beside it, a card that says what the console told Tally.
 
 ![notes](screenshots/notes.jpg)
 
@@ -136,12 +149,12 @@ make tests         # the tests below
 ```
 
 - `tests/appdb_test.py` checks the database reader against Python's `sqlite3` on 4 KB, 64 KB and 1 KB pages, UTF-8, UTF-16, overflow pages, added columns and an unmerged write-ahead log.
-- `tests/logic_test.cpp` checks the ledger (midnight splits, duplicate records, streaks, the year in review), the `plugins.ini` editing and how the counter's live file is picked up.
-- `tests/plugin_test.c` runs the counter plugin's real source against a simulated clock: a ten-minute session, an hour of rest mode in the middle (not counted), a game that never said goodbye (recovered by the next one), and things that are not games (left alone).
+- `tests/logic_test.cpp` checks the ledger (midnight splits, duplicate records, streaks, the year in review), the `plugins.ini` editing, how the counter's live file is picked up, that video apps and homebrew stay out of the figures, when the installed counter needs updating, and the wording of counts.
+- `tests/plugin_test.c` runs the counter plugin's real source against a simulated clock: a ten-minute session, an hour and three days of rest mode in the middle (not counted, and filed as two sessions), a game busy enough to make it run late, a game that never said goodbye (recovered by the next one), and things that are not games (left alone).
 - `tests/capsule_test.cpp` reads the made-up console with the real code and compares it with what the generator says it put there: which game each trophy set and each picture is tied to (three ways of filing pictures, three ways of matching sets), and the number of trophies, grades, pictures and clips of every month. It also checks the date parsing.
 - `tools/gen_fake_console.py <folder>` builds the made-up console the screenshots come from, trophies and screenshots included. Run the host build against it with `TALLY_ROOT=<folder>`; `TALLY_NOW` sets the clock, `TALLY_TZ` the time zone, and `TALLY_SCRIPT="2 D X @name"` presses buttons (U D L R X O S T, 1 = L1, 2 = R1, P = options) and saves a screenshot.
 
-`tests/library_test.py` builds `app.db` files the way a real console does (one `tbl_appbrowse_<user id>` per user, with a second user, hidden titles, patches and add-ons) and checks that the right games come out, with fallbacks for the title list and the install folders. What the tests cannot tell is whether a real PS4's `app.db` looks exactly like that (the layout comes from other homebrew's source, not from a console of ours), whether its `trophy_local.db` and capture folders look like the ones Tally expects, whether `sys_sdk_proc_info` and the plugin loader behave as they do in other GoldHEN plugins, and how fast a PS4 draws these pages.
+`tests/library_test.py` builds `app.db` files the way a real console does (one `tbl_appbrowse_<user id>` per user, with a second user, hidden titles, patches, add-ons and video apps) and checks that the right games come out, with fallbacks for the title list and the install folders. What the tests cannot tell is whether a real PS4's `app.db` looks exactly like that (the layout comes from other homebrew's source, not from a console of ours), whether its `trophy_local.db` and capture folders look like the ones Tally expects, whether `sys_sdk_proc_info` and the plugin loader behave as they do in other GoldHEN plugins, and how fast a PS4 draws these pages.
 
 ## Build
 

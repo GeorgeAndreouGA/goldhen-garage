@@ -142,25 +142,24 @@ static void draw_page(ShelfState& s, const std::vector<int>& order)
 
     // left: the picture, taped on
     draw_art_card(g.id, 96, 198, 380, -1.6f, 7000 + s.sel, true, 18);
-    int ty = 198 + 380 + 36 + 28;
-    int th = ui_paragraph(96, ty, 440, game_title(g), 42, INK_BLACK, F_HEAD, 48, 3);
-    int y2 = ty + th + 10;
+    int ty = 198 + 380 + 36 + 18;
+    // the share of all play is printed lower down: with it there, the name gets two lines, not three
+    const GameStats* gs = v.gs;
+    int64_t total = 0;
+    for (const GameView& o : A.views) total += o.gs ? o.gs->secs : 0;
+    const bool share = gs && gs->secs > 0 && total > gs->secs;
+    int th = ui_paragraph(96, ty, 440, game_title(g), 42, INK_BLACK, F_HEAD, 48, share ? 2 : 3);
+    int y2 = ty + th + 6;
     ui_text(96, y2, g.id + (g.bytes ? "  ·  " + size_text(g.bytes) : ""), 22, INK_GREY, F_TYPE);
-    if (!g.present) ui_text(96, y2 + 32, "no longer installed", 22, INK_PINK, F_HAND);
-    else if (g.installed_at > 0) ui_text(96, y2 + 32, "installed " + fmt_date_short(day_of(g.installed_at)) + strf(" %d", civil_from_days(day_of(g.installed_at)).y), 22, INK_GREY, F_TYPE);
+    if (!g.present) ui_text(96, y2 + 28, "no longer installed", 22, INK_PINK, F_HAND);
+    else if (g.installed_at > 0) ui_text(96, y2 + 28, "installed " + fmt_date_short(day_of(g.installed_at)) + strf(" %d", civil_from_days(day_of(g.installed_at)).y), 22, INK_GREY, F_TYPE);
 
     // what share of everything this game is
-    const GameStats* gs = v.gs;
-    if (gs && gs->secs > 0) {
-        int64_t total = 0;
-        for (const GameView& o : A.views) total += o.gs ? o.gs->secs : 0;
-        if (total > gs->secs) {
-            int pct = (int)(100.0 * gs->secs / total + 0.5);
-            int bt = 0;
-            ink_label(96, 806, "OF ALL YOUR PLAY", INK_BLACK, 18);
-            int w2 = numeral(94, 840, strf("%d%%", std::max(1, pct)), 300, 190, bt, INK_YELLOW, INK_PINK);
-            (void)w2;
-        }
+    if (share) {
+        int pct = (int)(100.0 * gs->secs / total + 0.5);
+        int bt = 0;
+        ink_label(96, 806, "OF ALL YOUR PLAY", INK_BLACK, 18);
+        numeral(94, 840, strf("%d%%", std::max(1, pct)), 300, 190, bt, INK_YELLOW, INK_PINK);
     }
 
     // right: the figure
@@ -170,14 +169,14 @@ static void draw_page(ShelfState& s, const std::vector<int>& order)
         ink_label(rx, 178, "LAST PLAYED", INK_BLACK, 22);
         ui_marker_underline((float)rx, 214, 190, 5, INK_YELLOW, 14);
         int bottom = 0;
-        if (v.last_day > 0 && td - v.last_day >= 1) {
+        if (v.last_day > 0 && td - v.last_day >= 2) {
             std::string days = strf("%lld", (long long)(td - v.last_day));
             int w = numeral(rx - 4, 246, days, 420, 300, bottom);
             int t, b;
             ui_text_ink_box("days ago", 52, F_HEAD_IT, t, b);
             ui_text(rx + w + 22, bottom - b, "days ago", 52, INK_BLACK, F_HEAD_IT);
         } else {
-            ui_text(rx, 250, v.last_day > 0 ? "today" : "never opened", 110, INK_BLACK, F_HEAD_IT);
+            ui_text(rx, 250, v.last_day > 0 ? fmt_ago(v.last_day, td) : "never opened", 110, INK_BLACK, F_HEAD_IT);
             bottom = 250 + 120;
         }
         std::vector<std::pair<std::string, std::string>> st;
@@ -247,7 +246,7 @@ static void draw_page(ShelfState& s, const std::vector<int>& order)
         int cx = rx + 36 + k * pitch;
         if (msecs[k] > 0) {
             int h = std::max(10, (int)(maxh * (double)msecs[k] / mmax));
-            ui_marker_line((float)cx, (float)base, (float)cx + 0.5f, (float)(base - h), 40, k == 7 ? INK_BLUE : INK_PINK, 800 + k);
+            draw_column(cx, base, h, 40, k == 7 ? INK_BLUE : INK_PINK, 800 + k);
             ui_text_center(cx, base - h - 26, fmt_hours(msecs[k], false), 17, INK_BLACK, F_TYPE_BOLD);
         } else {
             ui_fill(cx - 10, base - 3, 20, 2, INK_GREY);

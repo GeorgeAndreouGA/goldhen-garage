@@ -27,8 +27,6 @@ std::string hm_text(int64_t secs)
 
 std::string upper(const std::string& s) { std::string o; for (char c : s) o += (char)toupper((unsigned char)c); return o; }
 
-std::string plural(int n, const char* one, const char* many) { return strf("%d %s", n, n == 1 ? one : many); }
-
 enum Kind { K_COVER, K_GAMES, K_TROPHIES, K_PICTURES, K_DAYS, K_EMPTY };
 
 std::vector<int> kinds_of(const MonthStory& m)
@@ -121,8 +119,8 @@ void poster_cover(const MonthStory& m)
     ui_text(92, bottom + 40, strf("%d, the time capsule", m.year), 64, INK_BLUE, F_HEAD_IT);
     ui_marker_underline(92, (float)bottom + 120, 520, 8, INK_YELLOW, 7100);
     std::string line;
-    if (m.secs > 0) line = strf("%s %s across %s, on %s.", m.secs < 3600 ? hm_text(m.secs).c_str() : fmt_hours(m.secs, false).c_str(), m.secs < 3600 ? "" : "hours",
-                                plural(m.games, "game", "games").c_str(), plural(m.days_played, "different day", "different days").c_str());
+    if (m.secs > 0) line = strf("%s across %s, on %s.", fmt_amount(m.secs).c_str(), plural(m.games, "game", "games").c_str(),
+                                plural(m.days_played, "different day", "different days").c_str());
     else if (m.days_played > 0) line = strf("The console showed games being opened on %s.", plural(m.days_played, "day", "days").c_str());
     else line = "A quiet month for the hour counter.";
     int lh = ui_paragraph(92, bottom + 168, 1080, line, 48, INK_BLACK, F_HEAD, 60, 3);
@@ -135,7 +133,7 @@ void poster_cover(const MonthStory& m)
     // three ticket stubs along the bottom: what the month held
     struct Stub { std::string num, label; };
     std::vector<Stub> stubs;
-    stubs.push_back({strf("%d", m.days_played), m.days_played == 1 ? "day played" : "days played"});
+    if (m.days_played > 0) stubs.push_back({strf("%d", m.days_played), m.days_played == 1 ? "day played" : "days played"});
     if (!m.trophies.empty()) stubs.push_back({strf("%d", (int)m.trophies.size()), m.trophies.size() == 1 ? "trophy" : "trophies"});
     if (m.photos > 0) stubs.push_back({strf("%d", m.photos), m.photos == 1 ? "picture" : "pictures"});
     if (stubs.size() < 3 && m.clips > 0) stubs.push_back({strf("%d", m.clips), m.clips == 1 ? "clip" : "clips"});
@@ -179,9 +177,9 @@ void poster_games(const MonthStory& m)
     // a note on how the month compared, and what was new on the shelf
     std::string head, body;
     if (m.prev_secs > 0 && m.secs > 0) {
-        int64_t d = m.secs - m.prev_secs;
         head = strf("vs %s", month_name(m.prev.m));
-        body = strf("%s%s hours %s than the month before.", d >= 0 ? "+" : "-", fmt_hours(d < 0 ? -d : d, false).c_str(), d >= 0 ? "more" : "fewer");
+        const Civil now = civil_from_days(g_app.today);
+        body = month_compare(m.secs, m.prev_secs, m.year == now.y && m.month == now.m);
     } else if (!m.newcomers.empty()) {
         head = "new on the shelf";
     }
@@ -250,7 +248,7 @@ void poster_pictures(const MonthStory& m)
     if (n == 1) { pw = 960; cols = 1; }
     else if (n == 2) { pw = 760; cols = 2; }
     else if (n == 3) { pw = 520; cols = 3; }
-    else if (n == 4) { pw = 500; cols = 2; }
+    else if (n == 4) { pw = 440; cols = 2; }   // two rows that stay clear of the controls at the bottom
     else { pw = 480; cols = 3; }
     ph = pw * 9 / 16;
     const int pad = 14, cap = 64;
@@ -338,7 +336,7 @@ void poster_days(const MonthStory& m)
     }
     if (m.streak.len > 1) {
         Civil a = civil_from_days(m.streak.start), b = civil_from_days(m.streak.end);
-        cards.push_back({"longest run", strf("%d days", m.streak.len), strf("%d %s to %d %s", a.d, month_short(a.m), b.d, month_short(b.m))});
+        cards.push_back({"longest run", plural(m.streak.len, "day", "days"), strf("%d %s to %d %s", a.d, month_short(a.m), b.d, month_short(b.m))});
     }
     cards.push_back({"days played", strf("%d", m.days_played), strf("of %d in %s", nd, month_name(m.month))});
     if (m.days_played > 0 && m.secs > 0) cards.push_back({"an average day", hm_text(m.secs / m.days_played), "on the days you played"});
