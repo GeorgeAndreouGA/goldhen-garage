@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "ui.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,8 @@ int sceNetCtlInit(void);
 }
 
 static int g_initial_user = -1;
+static struct jbc_cred g_own_cred;     // as the app was started: put back before leaving
+static bool g_escaped = false;
 
 bool platform_init(std::string& err)
 {
@@ -41,7 +44,9 @@ bool platform_init(std::string& err)
         err = "Could not read process credentials. Is GoldHEN (or another HEN) loaded?";
         return false;
     }
+    g_own_cred = cred;
     jbc_jailbreak_cred(&cred);
+    g_escaped = true;
     if (jbc_set_cred(&cred) != 0) {
         err = "Sandbox escape failed. Enable GoldHEN and start the app again.";
         return false;
@@ -63,7 +68,14 @@ bool platform_init(std::string& err)
     return true;
 }
 
-void platform_shutdown() {}
+void platform_shutdown()
+{
+    // An app that returns from main ends in an _exit the console refuses (it shows as a crash): ask the system to close it.
+    if (g_escaped) jbc_set_cred(&g_own_cred);
+    int rc = sceSystemServiceLoadExec("exit", NULL);
+    if (rc == 0) sleep(10);          // the system closes the app meanwhile
+    else logf("sceSystemServiceLoadExec failed: 0x%08x", rc);
+}
 
 std::string platform_path(const std::string& p) { return p; }
 std::string platform_data_dir() { return "/data/trophybook"; }
@@ -183,7 +195,7 @@ bool platform_text_input(const std::string& title, std::string& value, const std
     OrbisImeDialogSetting p;
     memset(&p, 0, sizeof(p));
     p.userId = (uint32_t)platform_initial_user();
-    p.type = ORBIS_TYPE_BASIC_LATIN;
+    p.type = ORBIS_TYPE_DEFAULT;      // every alphabet the keyboard has, not only Latin
     p.maxTextLength = MAXLEN;
     p.inputTextBuffer = (wchar_t*)buf;
     p.title = (const wchar_t*)t16.data();
@@ -212,6 +224,7 @@ bool platform_text_input(const std::string& title, std::string& value, const std
         pump();   // keep presenting so the system keyboard is drawn over our screen
     }
     sceImeDialogTerm();
+    ui_flush_input();          // what was typed on the keyboard is not meant for the page underneath
     if (ok) value = trim(from_utf16(buf));
     return ok;
 }

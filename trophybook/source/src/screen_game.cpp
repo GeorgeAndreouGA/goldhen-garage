@@ -115,7 +115,8 @@ static void draw_left(GameState& g, const TrophySet& s, bool poster)
     std::string head = "THE TROPHIES";
     if (s.multi_group() && sel) head = s.group_name(sel->group);
     for (auto& c : head) c = (char)toupper((unsigned char)c);
-    page_caps(X, 82, ui_fit(ui_printable(head, F_TITLE).empty() ? "THE TROPHIES" : head, 24, F_TITLE, W, 6), 24, C_IVORY_DIM, 6);
+    head = ui_printable(head, F_TITLE);
+    page_caps(X, 82, ui_fit(head.empty() ? "THE TROPHIES" : head, 24, F_TITLE, W, 6), 24, C_IVORY_DIM, 6);
     int th = foil_title(X, 108, W, s.name, 56);
     int dy = std::max(0, th - 64);
     int cur = 178 + dy;
@@ -365,7 +366,11 @@ bool game_input(GameState& g, uint32_t b, bool* back)
         m.want = !m.want;
         hunt_set(s->npwr, t->id, m);
         toast(m.want ? "Put on your want list." : "Taken off your want list.");
-        if (g.filter == 2) rebuild(g, t->id);
+        if (g.filter == 2) {      // it has left the page that is showing: stay where we were, not back at the start
+            int at = g.sel;
+            rebuild(g, -1);
+            g.sel = std::max(0, std::min(at, (int)g.view.size() - 1));
+        }
         return true;
     }
     return false;

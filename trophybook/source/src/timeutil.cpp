@@ -118,7 +118,7 @@ std::string fmt_ago(int64_t from_day, int64_t today)
     if (n <= 0) return "today";
     if (n == 1) return "yesterday";
     if (n < 14) return strf("%lld days ago", (long long)n);
-    if (n < 60) return strf("%lld weeks ago", (long long)(n / 7));
+    if (n < 61) return strf("%lld weeks ago", (long long)(n / 7));
     if (n < 700) return strf("%lld months ago", (long long)(n * 12 / 365));
     return strf("%.1f years ago", n / 365.25);
 }

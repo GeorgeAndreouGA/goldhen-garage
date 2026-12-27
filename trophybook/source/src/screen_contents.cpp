@@ -57,7 +57,10 @@ void draw_cover_thumb(const TrophySet& s, int x, int y, int size)
         uint32_t seed = ui_hash((uint32_t)s.dbid, 5);
         uint32_t c1 = 0xFF000000u | ((seed & 0x7F) + 0x30) << 16 | (((seed >> 8) & 0x7F) + 0x30) << 8 | (((seed >> 16) & 0x7F) + 0x50);
         ui_fill(x, y, size, size, c1);
-        ui_text_center(x + size / 2, y + size / 2 - 22, safe_title(s.name, F_BODY_B).substr(0, 1), 44, alpha_of(0xFFFFFFFFu, 170), F_TITLE);
+        std::string title = safe_title(s.name, F_BODY_B);
+        size_t first = 1;
+        while (first < title.size() && ((unsigned char)title[first] & 0xC0) == 0x80) first++;    // a whole letter, not its first byte
+        ui_text_center(x + size / 2, y + size / 2 - 22, title.substr(0, first), 44, alpha_of(0xFFFFFFFFu, 170), F_TITLE);
     }
     // little photo corners
     uint32_t pc = alpha_of(C_COVER_DK, 255);
@@ -108,7 +111,7 @@ static void draw_left(bool poster)
             if (t.earned && t.when > 0) latest.push_back({&s, &t});
     std::stable_sort(latest.begin(), latest.end(), [](const Item& a, const Item& c) { return a.t->when > c.t->when; });
     if (latest.empty()) {
-        ui_text(X, 710, "Nothing has been earned yet. The first trophy goes on the page that was waiting for it.", 26, C_IVORY_DIM, F_BODY_IT, W);
+        ui_paragraph(X, 710, W, "Nothing has been earned yet. The first trophy goes on the page that was waiting for it.", 26, C_IVORY_DIM, F_BODY_IT, 36, 3);
     }
     for (size_t i = 0; i < latest.size() && i < 4; i++) {
         int y = 692 + (int)i * 72;
@@ -132,7 +135,8 @@ static void draw_right(ContentsState& st, bool poster)
         ui_paragraph(X + 10, 246, W - 40, g_app.load_error.empty() ? "This console has no trophy list for this profile yet. Play a game that has trophies, then come back and they will be here." : g_app.load_error, 26, C_IVORY_DIM, F_BODY_IT, 36, 6);
         return;
     }
-    int page = std::min(st.sel, (int)ord.size() - 1) / ROWS;
+    st.sel = std::max(0, std::min(st.sel, (int)ord.size() - 1));
+    int page = st.sel / ROWS;
     int pages = ((int)ord.size() + ROWS - 1) / ROWS;
     for (int r = 0; r < ROWS; r++) {
         int pos = page * ROWS + r;

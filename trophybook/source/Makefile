@@ -1,11 +1,12 @@
 # Trophy Book - build with OpenOrbis v0.5.2
 #   make            PS4 package (IV0000-TRBK00001_00-TROPHYBOOK000000.pkg)
 #   make host       Linux test build (bin/trophybook-host) with a software screen
-#   make tests      host tests: the trophy reader against sqlite3, then a walk through every page, the want list and the picture page
+#   make tests      host tests: button presses, names and guide links, the trophy reader against sqlite3, the rarity reader,
+#                   then a walk through every page, the want list and the picture page
 # The only libraries besides the console's own are in third_party/: stb (images, text), qrcodegen (the guide codes), libjbc.
 
 TITLE       := Trophy Book
-VERSION     := 1.00
+VERSION     := 1.01
 TITLE_ID    := TRBK00001
 CONTENT_ID  := IV0000-TRBK00001_00-TROPHYBOOK000000
 
@@ -78,13 +79,26 @@ bin/trophybook-host: $(SRCS) third_party/qrcodegen.cpp src/*.h
 	@mkdir -p bin
 	clang++ $(HOSTFLAGS) -o $@ $(SRCS) third_party/qrcodegen.cpp -lpthread
 
+bin/input_test: tests/input_test.cpp src/padevents.h src/ui.h
+	@mkdir -p bin
+	clang++ $(HOSTFLAGS) -o $@ tests/input_test.cpp
+
+UNIT_SRCS   := $(filter-out src/main.cpp src/screen_%.cpp src/share.cpp src/music.cpp,$(SRCS)) third_party/qrcodegen.cpp
+
+bin/unit_test: tests/unit_test.cpp $(UNIT_SRCS) src/*.h
+	@mkdir -p bin
+	clang++ $(HOSTFLAGS) -o $@ tests/unit_test.cpp $(UNIT_SRCS) -lpthread
+
 bin/trophy_dump: tests/trophy_dump.cpp src/trophy.cpp src/appdb.cpp src/common.cpp src/timeutil.cpp src/ui.cpp src/platform.cpp src/*.h
 	@mkdir -p bin
 	clang++ $(HOSTFLAGS) -o $@ tests/trophy_dump.cpp src/trophy.cpp src/appdb.cpp src/common.cpp src/timeutil.cpp src/ui.cpp src/platform.cpp -lpthread
 
 # The tests need a made-up console: tools/gen_fake_console.py (a few minutes the first time)
-tests: bin/trophy_dump bin/trophybook-host
+tests: bin/trophy_dump bin/trophybook-host bin/input_test bin/unit_test
+	bin/input_test
+	bin/unit_test
 	python3 -I tests/trophy_test.py bin/trophy_dump $${TROPHYBOOK_FAKE_ROOT:-/tmp/tb-root}
+	python3 -I tests/rarity_test.py bin/trophy_dump $${TROPHYBOOK_FAKE_ROOT:-/tmp/tb-root}
 	tests/ui_test.sh $${TROPHYBOOK_FAKE_ROOT:-/tmp/tb-root}
 
 clean:

@@ -51,9 +51,7 @@ static void draw_current(Ui& u, bool poster)
 static std::string page_name(Ui& u)
 {
     if (u.scr == S_GAME) {
-        std::string n = sanitize_name(safe_title(g_app.book().sets[u.game.set].name, F_BODY));
-        if (n.size() > 30) n.resize(30);
-        return n;
+        return trim(utf8_cut(sanitize_name(safe_title(g_app.book().sets[u.game.set].name, F_BODY)), 40));
     }
     if (u.scr == S_COVER) return "cover";
     return u.tab == TAB_WANTS ? "want-list" : u.tab == TAB_NOTES ? "notes" : "contents";
@@ -118,11 +116,13 @@ int main()
     std::string uerr;
     bool fonts_ok = ui_load_fonts(path_join(assets, "fonts"), uerr);
     bool ok = platform_init(err);
+    time_set_utc_offset(platform_utc_offset());     // before the first log line: the console's clock runs on UTC
     log_init(path_join(platform_data_dir(), "log.txt"));
     if (!fonts_ok) logf("Font load before the sandbox escape failed: %s", uerr.c_str());
     if (!ui_init(path_join(assets, "fonts"), uerr)) {
         logf("UI init failed: %s", uerr.c_str());
         platform_notify("Trophy Book: " + uerr);
+        platform_shutdown();
         return 1;
     }
     ui_set_confirm_cross(platform_cross_confirms());
@@ -130,9 +130,12 @@ int main()
     if (!ok) {
         logf("Platform init failed: %s", err.c_str());
         message_dialog("Cannot start", err, [&] { draw_current(u, false); });
+        ui_shutdown();
+        platform_shutdown();
         return 1;
     }
-    logf("Trophy Book %s started", APP_VERSION);
+    int off = time_utc_offset();
+    logf("Trophy Book %s started. Time zone UTC%c%d:%02d", APP_VERSION, off < 0 ? '-' : '+', abs(off) / 3600, abs(off) / 60 % 60);
     local_mkdirs(platform_data_dir());
     settings_open(path_join(platform_data_dir(), "settings.ini"));
     hunt_load(path_join(platform_data_dir(), "hunt.tsv"));
@@ -188,7 +191,9 @@ int main()
                         used = wants_input(u.wants, b, &os, &ot, &of);
                         if (os >= 0) { game_open(u.game, os, of, ot); u.from_tab = TAB_WANTS; u.scr = S_GAME; }
                     } else {
+                        int who = g_app.user;
                         used = notes_input(u.notes, b);
+                        if (g_app.user != who) { u.contents.sel = 0; u.wants = WantsState(); }   // another book: the cursors start over
                         int a = u.notes.action;
                         u.notes.action = NA_NONE;
                         if (a == NA_SAVE) save_picture(u);
@@ -206,6 +211,7 @@ int main()
         }
         double t = ui_time();
         if (toast_active() || t - last_paint > 1.0) dirty = true;
+        if (dirty && ui_input_pending()) continue;   // answer every press first, then paint once
         if (dirty) {
             draw_current(u, false);
             ui_end_frame();

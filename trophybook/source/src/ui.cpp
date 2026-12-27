@@ -6,6 +6,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/time.h>
+#include <atomic>
 #include <map>
 #include <deque>
 
@@ -17,8 +18,10 @@
 
 #ifdef __PS4__
 #include <SDL2/SDL.h>
+#include <pthread.h>
 #include <orbis/Pad.h>
 #include <orbis/UserService.h>
+#include "padevents.h"
 #include "platform.h"
 #endif
 
@@ -87,15 +90,35 @@ struct Font {
     bool has_ellipsis = false;
 };
 static Font g_font[F_FACES];
+// None of the book's faces has Greek. GFS Didot, a Greek face of the same family of design, fills in whatever they lack.
+static Font g_alt;
 
 struct Glyph {
     int w = 0, h = 0, xoff = 0, yoff = 0, adv = 0, idx = 0;
+    bool alt = false;       // from the fallback face (no kerning against the book face)
     std::vector<unsigned char> bmp;
 };
 static std::map<uint64_t, Glyph> g_glyphs;
 
 int ui_face_ok(int face) { return face >= 0 && face < F_FACES && g_font[face].ok ? face : (int)F_BODY; }
 static int face_of(int face) { return ui_face_ok(face); }
+
+// How much to scale the fallback face so its small letters are as tall as those of the face it stands in for. The title face
+// draws small letters as small capitals and the pen face has a tiny x, so those two are matched on capitals.
+static float alt_scale(int face, int size)
+{
+    static float ratio[F_FACES] = {0};
+    if (ratio[face] == 0) {
+        const int probe = face == F_TITLE || face == F_HAND ? 'H' : 'x';
+        int x0, y0, x1, y1, a0, b0, a1, b1;
+        stbtt_GetCodepointBox(&g_font[face].info, probe, &x0, &y0, &x1, &y1);
+        stbtt_GetCodepointBox(&g_alt.info, probe, &a0, &b0, &a1, &b1);
+        ratio[face] = y1 > 0 && b1 > 0 ? (float)y1 / b1 : 1.0f;
+    }
+    return stbtt_ScaleForPixelHeight(&g_font[face].info, (float)size) * ratio[face];
+}
+
+static bool alt_has(uint32_t cp) { return cp > 127 && g_alt.ok && stbtt_FindGlyphIndex(&g_alt.info, (int)cp) != 0; }
 
 static const Glyph& glyph(uint32_t cp, int size, int face)
 {
@@ -107,22 +130,44 @@ static const Glyph& glyph(uint32_t cp, int size, int face)
     Glyph g;
     float sc = stbtt_ScaleForPixelHeight(&f.info, (float)size);
     int idx = stbtt_FindGlyphIndex(&f.info, (int)cp);
-    if (idx == 0 && cp > 127) idx = stbtt_FindGlyphIndex(&f.info, '?');
+    Font* from = &f;
+    float gsc = sc;
+    if (idx == 0 && cp > 127) {
+        if (alt_has(cp)) {
+            from = &g_alt;
+            gsc = alt_scale(face, size);
+            idx = stbtt_FindGlyphIndex(&g_alt.info, (int)cp);
+            g.alt = true;
+        } else
+            idx = stbtt_FindGlyphIndex(&f.info, '?');
+    }
     g.idx = idx;
     int adv, lsb;
-    stbtt_GetGlyphHMetrics(&f.info, idx, &adv, &lsb);
-    g.adv = (int)(adv * sc + 0.5f);
+    stbtt_GetGlyphHMetrics(&from->info, idx, &adv, &lsb);
+    g.adv = (int)(adv * gsc + 0.5f);
     int x0, y0, x1, y1;
-    stbtt_GetGlyphBitmapBox(&f.info, idx, sc, sc, &x0, &y0, &x1, &y1);
+    stbtt_GetGlyphBitmapBox(&from->info, idx, gsc, gsc, &x0, &y0, &x1, &y1);
     g.w = x1 - x0;
     g.h = y1 - y0;
     g.xoff = x0;
     int asc, desc, gap;
-    stbtt_GetFontVMetrics(&f.info, &asc, &desc, &gap);
+    stbtt_GetFontVMetrics(&f.info, &asc, &desc, &gap);   // the baseline stays the book face's
     g.yoff = (int)(asc * sc) + y0;
     if (g.w > 0 && g.h > 0) {
         g.bmp.resize((size_t)g.w * g.h);
-        stbtt_MakeGlyphBitmap(&f.info, g.bmp.data(), g.w, g.h, g.w, sc, sc, idx);
+        stbtt_MakeGlyphBitmap(&from->info, g.bmp.data(), g.w, g.h, g.w, gsc, gsc, idx);
+    }
+    if (g.alt && (face == F_BODY_B || face == F_TYPE_B) && g.w > 0 && g.h > 0) {
+        // the fallback face has one weight: for bold text each stroke is laid twice, a little apart
+        const int extra = std::max(1, size / 28), w = g.w + extra;
+        std::vector<unsigned char> heavy((size_t)w * g.h, 0);
+        for (int y = 0; y < g.h; y++)
+            for (int x = 0; x < w; x++)
+                for (int k = 0; k <= extra; k++)
+                    if (x - k >= 0 && x - k < g.w) heavy[(size_t)y * w + x] = std::max(heavy[(size_t)y * w + x], g.bmp[(size_t)y * g.w + x - k]);
+        g.bmp.swap(heavy);
+        g.w = w;
+        g.adv += extra;
     }
     return g_glyphs[key] = g;
 }
@@ -156,14 +201,14 @@ static int text_run(const std::string& s, int x, int y, int size, int face, int 
     int pen = x, prev = 0;
     for (size_t i = 0; i < s.size();) {
         const Glyph& g = glyph(next_cp(s, i), size, face);
-        if (prev) pen += (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[face].info, prev, g.idx) * sc + 0.5f);
+        if (prev && !g.alt) pen += (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[face].info, prev, g.idx) * sc + 0.5f);
         for (int gy = 0; gy < g.h; gy++)
             for (int gx = 0; gx < g.w; gx++) {
                 unsigned a = g.bmp[(size_t)gy * g.w + gx];
                 if (a) sink(pen + g.xoff + gx, y + g.yoff + gy, a);
             }
         pen += g.adv + tracking;
-        prev = g.idx;
+        prev = g.alt ? 0 : g.idx;
     }
     return pen - x - (s.empty() ? 0 : tracking);
 }
@@ -180,9 +225,9 @@ int ui_text_width(const std::string& s, int size, int face, int tracking)
     int w = 0, prev = 0;
     for (size_t i = 0; i < s.size();) {
         const Glyph& g = glyph(next_cp(s, i), size, face);
-        if (prev) w += (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[face].info, prev, g.idx) * sc + 0.5f);
+        if (prev && !g.alt) w += (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[face].info, prev, g.idx) * sc + 0.5f);
         w += g.adv + tracking;
-        prev = g.idx;
+        prev = g.alt ? 0 : g.idx;
     }
     return s.empty() ? 0 : w - tracking;
 }
@@ -213,7 +258,7 @@ std::string ui_printable(const std::string& s, int face)
         size_t j = i;
         uint32_t cp = next_cp(s, i);
         if (cp < 0x20) continue;
-        if (cp < 0x80 || stbtt_FindGlyphIndex(&g_font[face].info, (int)cp)) o.append(s, j, i - j);
+        if (cp < 0x80 || stbtt_FindGlyphIndex(&g_font[face].info, (int)cp) || alt_has(cp)) o.append(s, j, i - j);
     }
     // collapse the gaps left by removed glyphs
     std::string r;
@@ -455,8 +500,9 @@ std::string ui_fit(const std::string& s0, int size, int face, int max_w, int tra
     const char* dots = g_font[face_of(face)].has_ellipsis ? "\xE2\x80\xA6" : "...";
     int ell = ui_text_width(dots, size, face, tracking);
     while (!s.empty() && ui_text_width(s, size, face, tracking) + ell > max_w) {
-        s.pop_back();
+        // a whole letter at a time: its trailing bytes first, then the byte that starts it
         while (!s.empty() && ((unsigned char)s.back() & 0xC0) == 0x80) s.pop_back();
+        if (!s.empty()) s.pop_back();
     }
     while (!s.empty() && s.back() == ' ') s.pop_back();
     return s + dots;
@@ -483,9 +529,8 @@ void ui_text_right(int rx, int y, const std::string& s, int size, uint32_t color
     ui_text(rx - ui_text_width(s, size, face, tracking), y, s, size, color, face, 0, tracking);
 }
 
-int ui_paragraph(int x, int y, int w, const std::string& s, int size, uint32_t color, int face, int line_h, int max_lines)
+std::vector<std::string> ui_wrap(const std::string& s, int w, int size, int face)
 {
-    if (line_h <= 0) line_h = (int)(size * 1.3f);
     std::vector<std::string> lines;
     std::string cur;
     size_t i = 0;
@@ -498,10 +543,32 @@ int ui_paragraph(int x, int y, int w, const std::string& s, int size, uint32_t c
         std::string trial = cur.empty() ? word : cur + " " + word;
         if (!cur.empty() && ui_text_width(trial, size, face) > w) { flush(); cur = word; }
         else cur = trial;
+        // a single word wider than the line (a path, a list of column names) is cut, after a comma or slash when there is one
+        while (ui_text_width(cur, size, face) > w) {
+            size_t fit = 0;
+            for (size_t k = 0; k < cur.size();) {
+                size_t n = k;
+                next_cp(cur, n);
+                if (ui_text_width(cur.substr(0, n), size, face) > w) break;
+                fit = k = n;
+            }
+            if (!fit) break;
+            size_t at = cur.find_last_of(",/_", fit - 1);
+            if (at != std::string::npos && at + 1 > fit / 2) fit = at + 1;
+            lines.push_back(cur.substr(0, fit));
+            cur.erase(0, fit);
+        }
         if (nl) flush();
         i = j + 1;
     }
     if (!cur.empty()) flush();
+    return lines;
+}
+
+int ui_paragraph(int x, int y, int w, const std::string& s, int size, uint32_t color, int face, int line_h, int max_lines)
+{
+    if (line_h <= 0) line_h = (int)(size * 1.3f);
+    std::vector<std::string> lines = ui_wrap(s, w, size, face);
     bool cut = max_lines > 0 && (int)lines.size() > max_lines;
     if (cut) lines.resize((size_t)max_lines);
     for (size_t k = 0; k < lines.size(); k++) {
@@ -581,10 +648,6 @@ void ui_button_icon(int x, int y, int size, uint32_t btn, uint32_t color)
 
 // ---------------------------------------------------------------- input
 
-#ifdef __PS4__
-static uint32_t g_prev = 0;
-static int g_hold = 0;
-#endif
 static std::deque<uint32_t> g_injected;
 
 void ui_inject_buttons(uint32_t b) { g_injected.push_back(b); }
@@ -673,6 +736,53 @@ static uint32_t with_confirm(uint32_t b)
     return b;
 }
 
+#ifdef __PS4__
+// The pad is read by its own thread, 250 times a second, and every press is queued. A page takes a tenth of a second or more
+// to paint on the console and a tap lasts about as long: reading the pad once per frame lost many of them.
+namespace {
+const uint32_t kRepeatKeys = BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT;
+pthread_mutex_t g_in_lock;
+pthread_t g_in_th;
+std::deque<uint32_t> g_in_queue;
+bool g_in_thread = false;
+std::atomic<bool> g_in_stop{false}, g_in_reprime{false};
+uint32_t g_prev = 0;          // polling fallback
+int g_hold = 0;
+
+void* input_main(void*)
+{
+    PadEvents pe;
+    pe.repeat_keys = kRepeatKeys;
+    while (!g_in_stop) {
+        if (g_in_reprime.exchange(false)) pe.primed = false;
+        struct timeval tv;
+        gettimeofday(&tv, nullptr);
+        bool repeated = false;
+        uint32_t ev = pe.feed(read_raw(), tv.tv_sec + tv.tv_usec / 1e6, repeated);
+        if (ev) {
+            pthread_mutex_lock(&g_in_lock);
+            // a held direction must not pile up behind a slow frame: the cursor would run on after the finger has left
+            if (g_in_queue.size() < 64 && !(repeated && g_in_queue.size() >= 2)) g_in_queue.push_back(ev);
+            pthread_mutex_unlock(&g_in_lock);
+        }
+        usleep(4000);
+    }
+    return nullptr;
+}
+
+void input_start()
+{
+    pthread_mutex_init(&g_in_lock, nullptr);
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 256 * 1024);
+    g_in_thread = pthread_create(&g_in_th, &at, input_main, nullptr) == 0;
+    pthread_attr_destroy(&at);
+    if (!g_in_thread) logf("input thread did not start: the pad is read once per frame");
+}
+}
+#endif
+
 uint32_t ui_buttons()
 {
     if (!g_injected.empty()) {
@@ -683,29 +793,58 @@ uint32_t ui_buttons()
 #ifndef __PS4__
     return with_confirm(script_next());
 #else
+    if (g_in_thread) {
+        uint32_t b = 0;
+        pthread_mutex_lock(&g_in_lock);
+        if (!g_in_queue.empty()) { b = g_in_queue.front(); g_in_queue.pop_front(); }
+        pthread_mutex_unlock(&g_in_lock);
+        return with_confirm(b);
+    }
+    // no thread: read the pad here, once per call
     uint32_t cur = read_raw();
     uint32_t pressed = cur & ~g_prev;
-    const uint32_t rep = BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT;
-    if (cur & rep & g_prev) {
-        // Auto-repeat after ~0.4 s, then every 2 frames
-        if (++g_hold > 12 && (g_hold % 2) == 0) pressed |= cur & rep;
+    if (cur & kRepeatKeys & g_prev) {
+        if (++g_hold > 12 && (g_hold % 2) == 0) pressed |= cur & kRepeatKeys;
     } else g_hold = 0;
     g_prev = cur;
     return with_confirm(pressed);
 #endif
 }
 
+bool ui_input_pending()
+{
+    bool more = !g_injected.empty();
+#ifdef __PS4__
+    if (g_in_thread) {
+        pthread_mutex_lock(&g_in_lock);
+        more = more || !g_in_queue.empty();
+        pthread_mutex_unlock(&g_in_lock);
+    }
+#endif
+    return more;
+}
+
+void ui_flush_input()
+{
+    g_injected.clear();
+#ifdef __PS4__
+    if (g_in_thread) {
+        pthread_mutex_lock(&g_in_lock);
+        g_in_queue.clear();
+        pthread_mutex_unlock(&g_in_lock);
+        g_in_reprime = true;      // what is still held down is not a new press
+    }
+    g_prev = 0xFFFFFFFFu;
+#endif
+}
+
 // ---------------------------------------------------------------- frame
 
-#ifndef __PS4__
 static double g_frame_t0 = 0;
-#endif
 
 void ui_begin_frame()
 {
-#ifndef __PS4__
     g_frame_t0 = ui_time();
-#endif
     g_blend = BL_NORMAL;
     g_grain = false;
     const uint32_t* src = g_bgp ? g_bgp->data() : g_bg.data();
@@ -717,12 +856,22 @@ void ui_set_backdrop(const std::vector<uint32_t>* px)
     if (px && px->size() == (size_t)SCREEN_W * SCREEN_H) g_bgp = px;
 }
 
-void ui_idle() { usleep(33000); }
+void ui_idle()
+{
+#ifdef __PS4__
+    usleep(8000);      // short, so a press that arrived while nothing was drawn is answered at once
+#else
+    usleep(33000);
+#endif
+}
 
 void ui_end_frame()
 {
 #ifdef __PS4__
     SDL_UpdateWindowSurface(g_win);
+    // the time the frame took counts towards the pause: a slow frame must not be followed by another 33 ms of nothing
+    double spent = ui_time() - g_frame_t0;
+    if (spent < 0.016) usleep((unsigned)((0.016 - spent) * 1e6));
 #else
     if (getenv("TROPHYBOOK_PROFILE")) {
         static double sum = 0, worst = 0;
@@ -731,8 +880,8 @@ void ui_end_frame()
         sum += dt; if (dt > worst) worst = dt;
         if (++n == 60) { logf("frame draw: avg %.2f ms, worst %.2f ms", sum / n, worst); sum = worst = 0; n = 0; }
     }
-#endif
     usleep(33000);
+#endif
 }
 
 bool ui_load_fonts(const std::string& font_dir, std::string& err)
@@ -746,6 +895,7 @@ bool ui_load_fonts(const std::string& font_dir, std::string& err)
             return false;
         }
     }
+    load_font(g_alt, path_join(font_dir, "GFSDidot-Regular.ttf"));   // without it Greek is left out, as before
     return true;
 }
 
@@ -763,6 +913,8 @@ bool ui_init(const std::string& font_dir, std::string& err)
     scePadInit();
     g_pad = scePadOpen(platform_initial_user(), 0, 0, NULL);
     if (g_pad < 0) logf("scePadOpen failed: 0x%08x", g_pad);
+    ui_time();   // set the clock's zero before there is a second thread
+    if (g_pad >= 0) input_start();
 #else
     g_host_fb.assign((size_t)SCREEN_W * SCREEN_H, 0xFF22282Eu);
     g_px = g_host_fb.data();
@@ -776,6 +928,11 @@ bool ui_init(const std::string& font_dir, std::string& err)
 void ui_shutdown()
 {
 #ifdef __PS4__
+    if (g_in_thread) {
+        g_in_stop = true;
+        pthread_join(g_in_th, nullptr);
+        g_in_thread = false;
+    }
     if (g_pad >= 0) scePadClose(g_pad);
     if (g_win) SDL_DestroyWindow(g_win);
     SDL_Quit();

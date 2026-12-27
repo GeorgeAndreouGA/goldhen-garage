@@ -23,6 +23,9 @@ void App::load_user(int idx)
         logf("%s: %zu games, %d of %d trophies earned, %d with a rarity number", users[user].name.c_str(), users[user].sets.size(),
              users[user].tot.got[0], users[user].tot.n[0], users[user].rarity_found);
     }
+    // the whole of what the console said: the Notes page only has room for the start of it
+    for (const std::string* rep : {&users[user].local_report, &users[user].net_report})
+        for_lines(*rep, [](const std::string& l) { if (!l.empty()) logf("%s", l.c_str()); });
     trophy_pictures_clear();
 }
 
@@ -144,6 +147,13 @@ void draw_toast()
 
 // ---------------------------------------------------------------- dialogs
 
+// A card as tall as its text needs, never smaller than `least`.
+static int card_height(int w, const std::string& body, int least)
+{
+    int need = 124 + (int)ui_wrap(body, w - 108, 28, F_BODY).size() * 38 + 100;
+    return std::min(SCREEN_H - 60, std::max(least, need));
+}
+
 static void present(const std::function<void()>& behind, const std::function<void()>& card)
 {
     behind();
@@ -153,13 +163,15 @@ static void present(const std::function<void()>& behind, const std::function<voi
 
 bool confirm_dialog(const std::string& title, const std::string& body, const std::string& yes, const std::string& no, const std::function<void()>& behind)
 {
+    const int h = card_height(860, body, 330);
+    ui_flush_input();     // a second press meant for the last page must not answer this
     for (;;) {
         uint32_t b = ui_buttons();
         if (b & BTN_ACCEPT) return true;
         if (b & BTN_BACK) return false;
         present(behind, [&] {
-            draw_card(860, 330, title, body, 28);
-            int y = (SCREEN_H + 330) / 2 - 62;
+            draw_card(860, h, title, body, 28);
+            int y = (SCREEN_H + h) / 2 - 62;
             int x = (SCREEN_W - 860) / 2 + 60;
             ui_button_icon(x, y, 34, BTN_ACCEPT, C_INK);
             ui_text(x + 46, y + 2, yes, 28, C_INK, F_BODY_B);
@@ -173,12 +185,14 @@ bool confirm_dialog(const std::string& title, const std::string& body, const std
 
 void message_dialog(const std::string& title, const std::string& body, const std::function<void()>& behind)
 {
+    const int h = card_height(900, body, 380);
+    ui_flush_input();
     for (;;) {
         uint32_t b = ui_buttons();
         if (b & (BTN_ACCEPT | BTN_BACK)) return;
         present(behind, [&] {
-            draw_card(900, 380, title, body, 28);
-            int x = (SCREEN_W - 900) / 2 + 60, y = (SCREEN_H + 380) / 2 - 62;
+            draw_card(900, h, title, body, 28);
+            int x = (SCREEN_W - 900) / 2 + 60, y = (SCREEN_H + h) / 2 - 62;
             ui_button_icon(x, y, 34, BTN_ACCEPT, C_INK);
             ui_text(x + 46, y + 2, "ok", 28, C_INK, F_BODY_B);
         });
@@ -222,6 +236,7 @@ int menu_dialog(const std::string& title, const std::vector<std::string>& items,
 
 void qr_dialog(const std::string& title, const std::string& caption, const std::string& url, const std::function<void()>& behind)
 {
+    ui_flush_input();
     for (;;) {
         uint32_t b = ui_buttons();
         if (b & (BTN_ACCEPT | BTN_BACK | BTN_OPTIONS)) return;

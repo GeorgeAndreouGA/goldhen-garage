@@ -43,4 +43,8 @@ if os.path.exists(net):
 pics = [l for l in lines if l.startswith("PIC ")]
 missing = [l for l in pics if "cover=0" in l]
 print(f"{len(pics) - len(missing)}/{len(pics)} sets have pictures ({len(missing)} without a pack, expected 1)")
-sys.exit(1 if fails or len(missing) != 1 else 0)
+# a 320 x 176 cover in a 120 square fills 66 rows: it is not stretched to the full square
+wide = [l for l in pics if "cover=0" not in l]
+shaped = [l for l in wide if l.endswith("rows=66")]
+print(f"{len(shaped)}/{len(wide)} covers keep their wide shape")
+sys.exit(1 if fails or len(missing) != 1 or len(shaped) != len(wide) else 0)
