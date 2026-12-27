@@ -389,7 +389,7 @@ std::vector<std::string> pr_wrap(const std::string& raw, int max_w, int size, in
     if (!cur.empty() || lines.empty()) push();
     if ((int)lines.size() > max_lines) {
         lines.resize((size_t)max_lines);
-        lines.back() = pr_fit(lines.back() + " \xE2\x80\xA6 \xE2\x80\xA6", max_w, size, face);
+        lines.back() = pr_fit(lines.back() + " \xE2\x80\xA6", max_w, size, face);   // there was more: say so once
     }
     return lines;
 }

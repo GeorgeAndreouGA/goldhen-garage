@@ -6,10 +6,11 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
+#include <time.h>
 #include <arpa/inet.h>
 
 #ifdef __PS4__
+#include <sys/statfs.h>
 #include <orbis/libkernel.h>
 #include <orbis/Sysmodule.h>
 #include <orbis/UserService.h>
@@ -28,9 +29,12 @@ int jbc_jailbreak_cred(struct jbc_cred*);
 int jbc_set_cred(const struct jbc_cred*);
 int sceRandomGetRandomNumber(void* buf, size_t size);
 int sceNetCtlInit(void);
+int sceSystemServiceParamGetInt(int paramId, int* value);
+int sceSystemServiceLoadExec(const char* path, const char** argv);
 
-// libSceSystemService. The OpenOrbis header only declares it as void(); the layout below is the one the
-// system itself uses (idc/ps4-experiments-405 hostapp_launch, and PS4 homebrew that starts other titles).
+// libSceSystemService. The OpenOrbis header only declares it as void(). Two layouts are in use in PS4 homebrew: this
+// 24-byte one (idc/ps4-experiments-405 hostapp_launch) and a 32-byte one with its flags at offset 24 (LightningMods).
+// The struct is handed over inside 32 zeroed bytes, so that whichever the system reads, no flag is left to chance.
 struct LaunchAppParam {
     unsigned int size;
     int userId;
@@ -66,6 +70,7 @@ int sceBgftServiceDownloadStartTask(int taskId);
 int sceAppInstUtilInitialize(void);
 }
 #else
+#include <sys/statvfs.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <sys/random.h>
@@ -111,6 +116,7 @@ bool platform_init(std::string& err)
 }
 
 void platform_shutdown() {}
+void platform_exit() { sceSystemServiceLoadExec("exit", nullptr); }   // the kernel refuses an app's own _exit
 
 bool platform_net_info(NetInfo& out)
 {
@@ -130,8 +136,24 @@ bool platform_net_info(NetInfo& out)
     return out.ok;
 }
 
+// The CPU's tick counter. clock_gettime(CLOCK_MONOTONIC) is not usable: the headers say 1, and on this kernel clock 1 is
+// the processor time the app has used, which stands almost still while the app waits.
+double platform_monotonic() { return (double)sceKernelReadTsc() / (double)sceKernelGetTscFrequency(); }
+
+int platform_utc_offset_minutes()
+{
+    int zone = 0, summer = 0;
+    if (sceSystemServiceParamGetInt(4 /* time zone, minutes */, &zone) != 0 || zone < -24 * 60 || zone > 24 * 60) return 0;
+    if (sceSystemServiceParamGetInt(5 /* summer time */, &summer) != 0) summer = 0;
+    return zone + (summer ? 60 : 0);
+}
+
 std::string platform_path(const std::string& p) { return p; }
-std::vector<std::string> platform_appmeta_roots() { return {"/user/appmeta", "/system_data/priv/appmeta"}; }
+std::vector<std::string> platform_appmeta_roots()
+{
+    // the "external" ones hold the details of games installed on a USB extended storage drive
+    return {"/user/appmeta", "/system_data/priv/appmeta", "/user/appmeta/external", "/system_data/priv/appmeta/external"};
+}
 std::string platform_data_dir() { return "/data/handset"; }
 
 void platform_notify(const std::string& msg)
@@ -171,13 +193,17 @@ std::string platform_fw_version()
 bool platform_launch_app(const std::string& title_id, std::string& err)
 {
     const char* argv[] = {nullptr};
-    LaunchAppParam param;
-    memset(&param, 0, sizeof(param));
-    param.size = sizeof(param);
-    param.userId = g_initial_user >= 0 ? g_initial_user : -1;   // -1 = the foreground user
-    int ret = sceSystemServiceLaunchApp(title_id.c_str(), argv, &param);
+    union { LaunchAppParam p; unsigned char room[32]; } u;
+    memset(&u, 0, sizeof(u));
+    u.p.size = sizeof(u.p);
+    u.p.userId = g_initial_user >= 0 ? g_initial_user : -1;   // -1 = the foreground user
+    int ret = sceSystemServiceLaunchApp(title_id.c_str(), argv, &u.p);
     if (ret < 0) {
-        err = strf("the system refused (0x%08X)", (unsigned)ret);
+        // 0x80940010 / 11: another game or app is open and has to be closed or suspended first. That app is Handset.
+        if ((unsigned)ret == 0x80940010u || (unsigned)ret == 0x80940011u)
+            err = "The PS4 will not start it while Handset is open. Press the PS button and start it from the home screen.";
+        else
+            err = strf("the system refused (0x%08X)", (unsigned)ret);
         logf("launch %s -> 0x%08x", title_id.c_str(), (unsigned)ret);
         return false;
     }
@@ -329,6 +355,7 @@ static std::string host_root()
 
 bool platform_init(std::string& err) { (void)err; return true; }
 void platform_shutdown() {}
+void platform_exit() {}
 
 bool platform_net_info(NetInfo& out)
 {
@@ -357,8 +384,17 @@ bool platform_net_info(NetInfo& out)
     return out.ok;
 }
 
+double platform_monotonic()
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+int platform_utc_offset_minutes() { return 0; }
+
 std::string platform_path(const std::string& p) { return host_root() + p; }
-std::vector<std::string> platform_appmeta_roots() { return {host_root() + "/user/appmeta"}; }
+std::vector<std::string> platform_appmeta_roots() { return {host_root() + "/user/appmeta", host_root() + "/user/appmeta/external"}; }
 std::string platform_data_dir() { return host_root() + "/data/handset"; }
 void platform_notify(const std::string& msg) { printf("[notify] %s\n", msg.c_str()); }
 int platform_initial_user() { return 0x10000000; }
@@ -403,9 +439,20 @@ bool platform_text_input(const std::string& title, std::string& value, const std
 
 bool platform_disk_space(const std::string& path, uint64_t& free_b, uint64_t& total_b)
 {
+#ifdef __PS4__
+    // Not statvfs(): OpenOrbis' one returns success and never fills the answer. Its statfs() does fill it, but returns the
+    // descriptor it opened (and closed) whether or not the question worked, so only an empty answer tells.
+    struct statfs info;
+    memset(&info, 0, sizeof(info));
+    if (statfs(path.c_str(), &info) < 0 || info.f_bsize == 0 || info.f_blocks == 0) return false;
+    free_b = info.f_bavail > 0 ? (uint64_t)info.f_bavail * info.f_bsize : 0;
+    total_b = info.f_blocks * info.f_bsize;
+    return true;
+#else
     struct statvfs sv;
     if (statvfs(path.c_str(), &sv) != 0) return false;
     free_b = (uint64_t)sv.f_bavail * sv.f_frsize;
     total_b = (uint64_t)sv.f_blocks * sv.f_frsize;
     return true;
+#endif
 }

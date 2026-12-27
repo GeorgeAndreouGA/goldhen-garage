@@ -67,7 +67,7 @@ function picPump() {
 }
 
 // ---------------------------------------------------------------- talking to the console
-var appVersion = '1.05', KEY = '', typedKey = false, offline = false, authFail = '', state = {rev: 0, events: [], transfers: [], phones: 0, launching: '', games: 0, notes: 0};
+var appVersion = '1.06', KEY = '', typedKey = false, offline = false, authFail = '', state = {rev: 0, events: [], transfers: [], phones: 0, launching: '', games: 0, notes: 0};
 function loadKey() {
   var m = /^#?(\d{6})$/.exec(location.hash || '');
   if (m) { KEY = m[1]; typedKey = true; try { localStorage.setItem('hs.k', KEY); } catch (e) {} history.replaceState(null, '', location.pathname); }
@@ -80,10 +80,19 @@ function urlFor(path, params) {
   return path + '?' + q.join('&');
 }
 function setOffline(v) { if (offline === v) return; offline = v; sig.hidden = !v; }
+// Every question gets a time limit: a PS4 that has suspended Handset still takes the connection and then says nothing, for ever.
+function limit(o, ms) {
+  if (!window.AbortController) return function () {};
+  var c = new AbortController(), t = setTimeout(function () { c.abort(); }, ms);
+  o.signal = c.signal;
+  return function () { clearTimeout(t); };
+}
+function noAnswer() { setOffline(true); throw new Error('The PS4 did not answer.'); }
 function api(path, params, body) {
   var o = {cache: 'no-store'};
   if (body !== undefined) { o.method = 'POST'; o.body = typeof body === 'string' ? body : JSON.stringify(body); o.headers = {'Content-Type': 'application/json'}; }
-  return fetch(urlFor(path, params), o).then(function (r) {
+  var over = limit(o, path === '/api/state' ? 5000 : 60000);
+  var p = fetch(urlFor(path, params), o).then(function (r) {
     return r.json().catch(function () { return {ok: false, err: 'bad answer (' + r.status + ')'}; }).then(function (j) {
       setOffline(false);
       if (r.status === 401) { signedOut(typedKey ? 'That code is wrong.' : 'Handset was restarted, so there is a new code. Type the one on the TV.'); throw new Error('wrong code'); }
@@ -91,10 +100,15 @@ function api(path, params, body) {
       if (!j.ok) throw new Error(j.err || ('error ' + r.status));
       return j;
     });
-  }, function (e) { setOffline(true); throw e; });
+  }, noAnswer);
+  p.then(over, over);
+  return p;
 }
 function apiBin(path, params) {
-  return fetch(urlFor(path, params)).then(function (r) { setOffline(false); if (!r.ok) throw new Error('no picture'); return r.arrayBuffer(); }, function (e) { setOffline(true); throw e; });
+  var o = {}, over = limit(o, 60000);
+  var p = fetch(urlFor(path, params), o).then(function (r) { setOffline(false); if (!r.ok) throw new Error('no picture'); return r.arrayBuffer(); }, noAnswer);
+  p.then(over, over);
+  return p;
 }
 
 // ---------------------------------------------------------------- masthead, tabs, paging
@@ -287,10 +301,15 @@ function sendOne(u) {
   u.state = 'sending'; u.err = ''; u.samples = [[performance.now(), u.sent || 0]]; renderUploads();
   var off = u.sent || 0, fails = 0;
   function step() {
-    if (off >= u.size && u.size > 0) return Promise.resolve();
+    if (u.size > 0 && off >= u.size) off = Math.max(0, u.size - CHUNK);   // it all arrived but was never finished: the last piece goes again
     var end = Math.min(u.size, off + CHUNK);
     return xhrChunk(u, off, end).then(function (r) {
-      if (r.status === 200) { off = end; u.sent = off; fails = 0; if (r.j && r.j.path) u.path = r.j.path; if (u.size === 0) return; return step(); }
+      if (r.status === 200) {
+        off = end; u.sent = off;
+        if (r.j && r.j.path) u.path = r.j.path;
+        if (end >= u.size) return r.j && r.j.done ? undefined : resync('the PS4 did not finish the file');
+        fails = 0; return step();
+      }
       var msg = (r.j && r.j.err) || ('error ' + r.status);
       if (r.status === 409 || r.status >= 500 && r.status !== 507) return resync(msg);
       throw new Error(msg);
@@ -298,7 +317,7 @@ function sendOne(u) {
   }
   function resync(msg) {
     if (++fails > 6) throw new Error(msg);
-    return sleep(800 * fails).then(function () { return api('/api/put/status', {d: u.dest, n: u.name}); }).then(function (st) {
+    return sleep(800 * fails).then(function () { return api('/api/put/status', {d: u.dest, n: u.name, t: u.size}); }).then(function (st) {
       off = Math.min(st.have, u.size); if (off > (u.sent || 0) + CHUNK) off = u.sent || 0; u.sent = off; return step();
     }, function () { return resync(msg); });
   }
@@ -311,20 +330,32 @@ function pump() {
   upRunning = true;
   sendOne(next).then(function () { upRunning = false; renderUploads(); drawTabs(); pump(); });
 }
-function addFiles(files) {
-  var r = destRoot();
-  if (!r) return;
-  Array.prototype.forEach.call(files, function (f) {
-    uploads.push({id: ++upSeq, file: f, name: f.name, size: f.size, dest: r.path, destLabel: r.label, sent: 0, state: 'queued', err: '', samples: [], speed: 0, path: ''});
+// iPhones call many different pictures "image.jpg": each gets its own name, so that one does not take another's place.
+function nameFor(f, dest, batch) {
+  var m = /^(.*?)(\.[^.]*)?$/.exec(f.name), name = f.name, i = 2;
+  while (batch[name] || uploads.some(function (u) { return u.dest === dest && u.name === name && (u.size !== f.size || u.file.lastModified !== f.lastModified); })) name = m[1] + ' (' + (i++) + ')' + (m[2] || '');
+  batch[name] = true;
+  return name;
+}
+function addFiles(files, asked) {
+  var list = Array.prototype.slice.call(files), r = destRoot(), batch = {};
+  if (!r) {   // picked before the PS4 had said where files can go: ask, then carry on
+    if (asked) return flash('There is nowhere on the PS4 to put files.', true);
+    api('/api/roots').then(function (j) { roots = j.roots; addFiles(list, true); if (page === 310) renderSend(); }, function () { flash('The PS4 did not answer, so nothing was sent. Choose the files again.', true); });
+    return;
+  }
+  list.forEach(function (f) {
+    uploads.push({id: ++upSeq, file: f, name: nameFor(f, r.path, batch), size: f.size, dest: r.path, destLabel: r.label, sent: 0, state: 'queued', err: '', samples: [], speed: 0, path: ''});
   });
   renderUploads(); pump();
 }
 
 // ---------------------------------------------------------------- 320 pictures and clips
-var capKind = 'photo', caps = null, capErr = '';
+var capKind = 'photo', caps = null, capErr = '', capSeq = 0;
 function loadCaps() {
+  var n = ++capSeq;   // an answer that comes after another question has been asked is thrown away
   caps = null; capErr = '';
-  api('/api/captures', {kind: capKind}).then(function (j) { caps = j.items; if (page === 320) renderCaps(); }, function (e) { capErr = e.message; if (page === 320) renderCaps(); });
+  api('/api/captures', {kind: capKind}).then(function (j) { if (n !== capSeq) return; caps = j.items; if (page === 320) renderCaps(); }, function (e) { if (n !== capSeq) return; capErr = e.message; if (page === 320) renderCaps(); });
 }
 function capsPage() { return '<div id="cBody"></div>'; }
 function renderCaps() {
@@ -346,12 +377,13 @@ function renderCaps() {
 }
 
 // ---------------------------------------------------------------- 330 browse
-var browsePath = '', browseSel = '', browseDel = '', browseItems = null, browseMore = 0, browseErr = '';
+var browsePath = '', browseSel = '', browseDel = '', browseItems = null, browseMore = 0, browseErr = '', dirSeq = 0;
 function loadDir(p) {
+  var n = ++dirSeq;
   browsePath = p; browseSel = ''; browseDel = ''; browseItems = null; browseMore = 0; browseErr = '';
   renderBrowse();
   if (!p) { loadRoots(); return; }
-  api('/api/ls', {d: p}).then(function (j) { browseItems = j.items; browseMore = j.more || 0; if (page === 330) renderBrowse(); }, function (e) { browseErr = e.message; if (page === 330) renderBrowse(); });
+  api('/api/ls', {d: p}).then(function (j) { if (n !== dirSeq) return; browseItems = j.items; browseMore = j.more || 0; if (page === 330) renderBrowse(); }, function (e) { if (n !== dirSeq) return; browseErr = e.message; if (page === 330) renderBrowse(); });
 }
 function browsePage() { return '<div id="bBody"></div>'; }
 function deletable(p) { return p.indexOf('/data/handset/inbox/') === 0 || p.indexOf('/data/pkg/') === 0; }
@@ -558,7 +590,9 @@ function act(a) {
     case 'dest': destId = arg; renderSend(); return;
     case 'choose': pick.value = ''; pick.click(); return;
     case 'retry': uploads.forEach(function (u) { if (u.id === +arg) { u.state = 'queued'; u.err = ''; } }); renderUploads(); pump(); return;
-    case 'drop': uploads = uploads.filter(function (u) { return u.id !== +arg; }); renderUploads(); return;
+    case 'drop':
+      uploads.forEach(function (u) { if (u.id === +arg) api('/api/put/drop', {d: u.dest, n: u.name, t: u.size}, {}).then(null, function () {}); });
+      uploads = uploads.filter(function (u) { return u.id !== +arg; }); renderUploads(); return;
     case 'install': api('/api/install', {p: arg}, {}).then(function () { flash('Installing. Watch the PS4 for the progress.'); }, function (e) { flash('Install failed: ' + e.message, true); }); return;
     case 'kind': capKind = arg; loadCaps(); renderCaps(); return;
     case 'dir': if (page !== 330) go(330); loadDir(arg); return;
@@ -603,8 +637,11 @@ window.addEventListener('resize', fitFlag);
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitFlag);
 
 // ---------------------------------------------------------------- polling
+var polling = false;
 function poll() {
-  if (!KEY || document.hidden) return;
+  if (!KEY || document.hidden || polling) return;
+  polling = true;
+  var over = function () { polling = false; };
   api('/api/state').then(function (s) {
     var changed = s.rev !== state.rev;
     s.version = appVersion; state = s;
@@ -616,7 +653,7 @@ function poll() {
       if (page === 500) renderConsole();
     }
     if (page === 310) renderUploads();
-  }, function () {});
+  }, function () {}).then(over, over);
 }
 setInterval(poll, 1500);
 setInterval(function () { if (!document.hidden) drawMast(); }, 30000);

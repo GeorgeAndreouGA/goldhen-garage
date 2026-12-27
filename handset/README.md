@@ -1,6 +1,6 @@
 # Handset
 
-A homebrew app for a jailbroken PS4 (GoldHEN) that turns your **phone into a remote**. Open Handset on the console, scan the QR code on the TV, and your phone gets a page where you can start an installed game, send files to the PS4 (or pull screenshots and clips off it), install a PKG you just sent, and pass notes to the TV. An **Android and iPhone app** (new in 1.03, fixed up in 1.04 and 1.05) does the same and also keeps a copy of your game library on the phone, with versions and DLC, so you can see your games with the PS4 off.
+A homebrew app for a jailbroken PS4 (GoldHEN) that turns your **phone into a remote**. Open Handset on the console, scan the QR code on the TV, and your phone gets a page where you can start an installed game, send files to the PS4 (or pull screenshots and clips off it), install a PKG you just sent, and pass notes to the TV. An **Android and iPhone app** (new in 1.03, fixed up since) does the same and also keeps a copy of your game library on the phone, with versions and DLC, so you can see your games with the PS4 off.
 
 Both screens are drawn as one **printed programme guide**, the kind that used to come with the TV listings: newsprint with a bit of grain, double rules, League Gothic headlines, Newsreader text, one ink per section the way listings magazines colour their channels (games red, files blue, notes green), a yellow highlighter for what you have chosen, dotted leaders and hatched progress bars. Game icons and screenshots are printed as halftone dots. The phone page is sized for a thumb (tabs along the bottom, a contents list on the front page, a drop cap, tick-boxes, a ruled notepad); the TV page is the same paper at sofa distance (big type, a tab bar for L1 and R1, and keycaps that show which button does what).
 
@@ -27,8 +27,8 @@ Handset 1.03 brought an **app for your phone**. It is the same phone page you al
 
 | Phone | File | How |
 | --- | --- | --- |
-| Android 8 or newer | `Handset-1.05.apk` | Download it from the [release](https://github.com/GeorgeAndreouGA/goldhen-garage/releases/tag/handset-v1.05), open it, and allow your browser or Files app to install unknown apps when Android asks. A newer APK installs over an older one. |
-| iPhone / iPad, iOS 15 or newer | `Handset-1.05.ipa` | The IPA is **not signed**: Apple only runs signed apps, and this one is not on the App Store or TestFlight. Install it with a sideloading tool that signs it with your own Apple ID: [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io). With a free Apple ID the app stops opening after 7 days until it is signed again (AltStore and SideStore do that for you while they can reach your computer or a VPN); a paid developer account makes it last a year. |
+| Android 8 or newer | `Handset-1.06.apk` | Download it from the [release](https://github.com/GeorgeAndreouGA/goldhen-garage/releases/tag/handset-v1.06), open it, and allow your browser or Files app to install unknown apps when Android asks. A newer APK installs over an older one. |
+| iPhone / iPad, iOS 15 or newer | `Handset-1.06.ipa` | The IPA is **not signed**: Apple only runs signed apps, and this one is not on the App Store or TestFlight. Install it with a sideloading tool that signs it with your own Apple ID: [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io). With a free Apple ID the app stops opening after 7 days until it is signed again (AltStore and SideStore do that for you while they can reach your computer or a VPN); a paid developer account makes it last a year. |
 
 iPhone: the first time the app looks for the PS4 it asks to **find devices on your local network**. Say yes, or it can not see the console. Android: the APK is signed with a key whose password is in this repository ([`app/android/app/build.gradle`](app/android/app/build.gradle)). That key only makes updates install over each other; it protects nothing, so only install an APK you downloaded from this repository's releases.
 
@@ -44,6 +44,30 @@ iPhone: the first time the app looks for the PS4 it asks to **find devices on yo
 The phone pages were driven in a desktop browser against the desktop test build of Handset, with a stand-in for the app: first-run setup, the Wi-Fi search, the jump into the live page, the first copy, the shelf with the PS4 on and off (the pictures are printed from the copy), and a game removed and a DLC added on the console and then refreshed (`app/tests/e2e.js`). The Android app builds from a clean machine in CI, and its address check, Wi-Fi scan and file store have unit tests. The iPhone app builds on a GitHub Mac runner and starts in the iOS simulator, where CI takes a screenshot.
 
 **Not tested: on a real phone or in an emulator.** The bridge between the page and the phone (saving the copy, the Wi-Fi search, picking files to send, saving a picture), the Android and iOS web views, and sideloading itself have never run on a device. If something fails, please say which phone and what you saw.
+
+## What changed in 1.06
+
+Faults found by going back over the code, most of them ones only a real console or a real phone would show.
+
+On the PS4:
+
+- **The wrong clock.** Handset timed things with a clock that, on this console, only counts while the app is busy. So the "wait a minute" after eight wrong codes did not end, phones stayed listed after they had left, quiet connections were not cut, newly installed games took a long time to appear and finished notices stayed on the TV.
+- **Free space was made up.** The toolchain's `statvfs` returns "fine" without filling in the answer, so the free space on the TV and the phone was whatever happened to be in memory.
+- **Starting a game.** The one try on a real console was refused (`0x80940010`, the system wants Handset closed first). One field of the request could also hold rubbish; it is cleared now, and if the PS4 still refuses, the phone says to press the PS button and start the game from the home screen. **This is not known to be fixed.**
+- **Crash notes** read the wrong numbers for the fault address, and watched the wrong signal for a bus error.
+- The TV now shows local time before any phone has signed in. Games on a USB extended storage drive are listed. The press that closes the TV keyboard no longer also leaves the page, and cut-off text ends in one "…" instead of two.
+
+On the phone:
+
+- A second file with the same name no longer replaces the first: it is kept as `name (2)`. iPhones call many pictures `image.jpg`. Sending the same file again (same name and size) still replaces it.
+- A file is only marked **Received** once the PS4 has finished it. Files picked in the first moment of the Send page are no longer dropped. **Drop it** also removes the half that arrived.
+- A refused upload (wrong folder, disk full) says why, instead of "the connection dropped".
+- An upload the phone gave up on no longer shows as arriving for ever: after a minute without a byte it says so.
+- **Pictures** and **Clips** are no longer empty when there are hundreds of newer files of the other kind.
+- A PS4 that has stopped answering is noticed within a few seconds, and a slow answer no longer replaces the view you have moved on to.
+- **Android app:** choosing several files at once sent none of them.
+
+Checked on a desktop with new tests that failed on 1.05 and pass now. The PS4-only changes (clock, free space, game start, crash notes, time zone) and the Android file picker **have not been run on a console or a phone**.
 
 ## What changed in 1.05
 
@@ -108,7 +132,7 @@ Lists every installed game and homebrew app (not system apps, and not Handset it
 
 ### Files
 
-- **Send:** choose files on the phone. They go up in 2 MB pieces, so a flaky connection resumes instead of starting again, and several files can be queued. Pick where they land: the Handset inbox (`/data/handset/inbox`), the Package Installer folder (`/data/pkg`), a USB drive, or `/data`. A `.pkg` that arrives gets an **Install** button on the phone and an X on the TV.
+- **Send:** choose files on the phone. They go up in 2 MB pieces, so a flaky connection resumes instead of starting again, and several files can be queued. A different file with a name already there is kept beside it as `name (2)`. Pick where they land: the Handset inbox (`/data/handset/inbox`), the Package Installer folder (`/data/pkg`), a USB drive, or `/data`. A `.pkg` that arrives gets an **Install** button on the phone and an X on the TV.
 - **Pictures & clips:** your screenshots and video clips, newest first, as a contact sheet of halftone prints. **Save** downloads one to the phone, **View** opens it.
 - **Browse:** walk the folders Handset is allowed to reach, download, delete (with a "for good?" question first) and install.
 
@@ -135,7 +159,7 @@ The console's address, firmware, free space, which phones are connected, a log o
 Please read this before you install it.
 
 - **It can't type into other apps or games.** There is no way for a homebrew app on the PS4 to put text into another title's keyboard. The system's keyboard belongs to the app that opened it, and the official PlayStation App only manages it through a private protocol. What Handset does instead is the notes page: phone to TV, and TV to phone.
-- **It stops when you leave it.** The PS4 suspends an app that loses focus, and the network stops with it. So Handset only works while it is the app on screen. Starting a game from your phone closes Handset (the system runs one title at a time), and you cannot use the phone as a remote *during* a game. Reopen Handset from the home screen afterwards. Running in the background would need a system-level daemon or a GoldHEN plugin; both are possible in principle, neither is in this version, and a plugin from a sibling project here (a game-time music plugin) was dropped after it froze a game.
+- **It stops when you leave it.** The PS4 suspends an app that loses focus, and the network stops with it. So Handset only works while it is the app on screen. The system runs one title at a time, so a game started from your phone closes Handset; on the one console it has been tried on, the PS4 refused to start it while Handset was open, and you have to press the PS button and start it from the home screen, and you cannot use the phone as a remote *during* a game. Reopen Handset from the home screen afterwards. Running in the background would need a system-level daemon or a GoldHEN plugin; both are possible in principle, neither is in this version, and a plugin from a sibling project here (a game-time music plugin) was dropped after it froze a game.
 - **Installing a PKG uses the system installer, which has not been tried on a console.** It follows how other homebrew store apps do it. If it refuses, the file is still in `/data/pkg` and Settings > Debug Settings > Game > Package Installer installs it by hand. Handset reports the system's error code in its notice.
 - **It is not a controller.** It can't press buttons, move the cursor or stream the screen.
 - **Anyone on your network with the code can use it.** See below.

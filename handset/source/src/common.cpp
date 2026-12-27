@@ -163,12 +163,13 @@ int sceKernelRemoveExceptionHandler(int signum);
 static void on_exception(int sig, void* ctx)
 {
     crash_report("signal", sig, "");
-    // The system's context starts with the signal mask (16 bytes), then FreeBSD's mcontext: fault address at +152, rip at +176, rsp at +200.
+    // The context starts with the signal mask (16 bytes) and 48 bytes of padding; FreeBSD's mcontext starts at +64, so the
+    // fault address is at +200, rip at +224 and rsp at +248 (the layout shadPS4 gives the console's handlers).
     if (ctx) {
         const unsigned long long* c = (const unsigned long long*)ctx;
-        raw_out("!!!!   fault address 0x"); raw_num(c[19], 16);
-        raw_out(", rip 0x"); raw_num(c[22], 16);
-        raw_out(", rsp 0x"); raw_num(c[25], 16);
+        raw_out("!!!!   fault address 0x"); raw_num(c[25], 16);
+        raw_out(", rip 0x"); raw_num(c[28], 16);
+        raw_out(", rsp 0x"); raw_num(c[31], 16);
         raw_out(", crash_init is at 0x"); raw_num((unsigned long long)(uintptr_t)&crash_init, 16);
         raw_out("\n");
     }
@@ -187,7 +188,7 @@ void crash_init()
 {
     std::set_terminate(on_terminate);
 #ifdef __PS4__
-    const int sigs[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+    const int sigs[] = {SIGSEGV, 10 /* a bus error here is 10; the headers' SIGBUS is Linux's 7 */, SIGILL, SIGFPE, SIGABRT};
     for (int s : sigs) {
         int rc = sceKernelInstallExceptionHandler(s, on_exception);
         if (rc != 0) logf("crash notes: could not watch signal %d (0x%08x)", s, (unsigned)rc);

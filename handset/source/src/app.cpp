@@ -27,12 +27,8 @@ App g;
 
 double now_s()
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    static double t0 = 0;
-    double t = ts.tv_sec + ts.tv_nsec / 1e9;
-    if (t0 == 0) t0 = t;
-    return t - t0;
+    static const double t0 = platform_monotonic();
+    return platform_monotonic() - t0;
 }
 
 std::string clock_hhmm()
@@ -62,7 +58,11 @@ void ev_add(const std::string& text, int colour)
 std::string make_key()
 {
     uint8_t b[4] = {0};
-    platform_random(b, 4);
+    if (!platform_random(b, 4)) {   // without this every code would be 100000
+        logf("the system gave no random number, the code is made from the clock");
+        uint64_t t = (uint64_t)(platform_monotonic() * 1e9) ^ ((uint64_t)time(nullptr) << 20);
+        for (int i = 0; i < 4; i++) b[i] = (uint8_t)((t * 2654435761u) >> (24 + i * 8));
+    }
     uint32_t v = ((uint32_t)b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3]) % 900000u + 100000u;   // 100000..999999
     return strf("%06u", v);
 }
@@ -77,11 +77,18 @@ void app_new_key()
 
 void app_init(const std::string& ip, int port)
 {
-    g.started = now_s();
-    g.ip = ip;
-    g.port = port;
-    g.fw = platform_fw_version();
-    g.key = make_key();
+    std::string fw = platform_fw_version(), key = make_key();
+    int tz = platform_utc_offset_minutes();
+    double started = now_s();
+    {
+        Lock l(g.m);   // the web server is already answering
+        g.started = started;
+        g.ip = ip;
+        g.port = port;
+        g.fw = fw;
+        g.key = key;
+        if (!g.tz_known) g.tz_min = tz;   // a phone that signs in gives its own
+    }
     notes_load();
 }
 
@@ -151,6 +158,17 @@ static bool launchable_category(const std::string& c)
 
 static std::string lower(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
 
+// The folder of a title under <kind> ("app", "patch", "addcont"): on the console's own drive, or on USB extended
+// storage. "" if neither has it.
+static std::string title_dir(const char* kind, const std::string& id)
+{
+    for (const char* store : {"/user", "/mnt/ext0/user", "/mnt/ext1/user"}) {
+        std::string d = platform_path(path_join(path_join(store, kind), id));
+        if (local_is_dir(d)) return d;
+    }
+    return "";
+}
+
 void games_scan(bool force)
 {
     {
@@ -158,14 +176,13 @@ void games_scan(bool force)
         if (!force && g.games_scanned > 0 && now_s() - g.games_scanned < 30) return;
     }
     std::vector<Game> found;
-    std::string app_root = platform_path("/user/app");
-    bool have_app_root = local_is_dir(app_root);
+    bool have_app_root = local_is_dir(platform_path("/user/app"));
     for (auto& root : platform_appmeta_roots()) {
         std::vector<LocalEntry> ents;
         if (!local_list(root, ents)) continue;
         for (auto& e : ents) {
             if (!e.dir || !looks_like_title_id(e.name) || e.name == g.self_title) continue;
-            if (have_app_root && !local_is_dir(path_join(app_root, e.name))) continue;   // metadata of something that is no longer installed
+            if (have_app_root && title_dir("app", e.name).empty()) continue;   // metadata of something that is no longer installed
             bool dup = false;
             for (auto& f : found) if (f.id == e.name) { dup = true; break; }
             if (dup) continue;
@@ -257,7 +274,6 @@ static std::vector<LibEntry> library_scan_now()
         list = g.games;
     }
     std::vector<LibEntry> out;
-    std::string app_root = platform_path("/user/app"), patch_root = platform_path("/user/patch"), add_root = platform_path("/user/addcont");
     for (auto& gm : list) {
         LibEntry e;
         e.id = gm.id; e.name = gm.name; e.cat = gm.cat;
@@ -269,16 +285,17 @@ static std::vector<LibEntry> library_scan_now()
             uint32_t sv = 0;
             if (sfo_uint(sfo, "SYSTEM_VER", sv) && sv) e.sys_ver = strf("%x.%02x", (sv >> 24) & 0xff, (sv >> 16) & 0xff);
         }
-        e.size = files_size(path_join(app_root, gm.id));
-        std::string pd = path_join(patch_root, gm.id);
-        if (local_is_dir(pd)) {
+        std::string ap = title_dir("app", gm.id);
+        e.size = ap.empty() ? 0 : files_size(ap);
+        std::string pd = title_dir("patch", gm.id);
+        if (!pd.empty()) {
             e.patch = true;
             e.patch_size = files_size(pd);
             dump_layout_once("patch", pd);
         }
-        std::string ad = path_join(add_root, gm.id);
+        std::string ad = title_dir("addcont", gm.id);
         std::vector<LocalEntry> labels;
-        if (local_is_dir(ad) && local_list(ad, labels)) {
+        if (!ad.empty() && local_list(ad, labels)) {
             dump_layout_once("addcont", ad);
             std::sort(labels.begin(), labels.end(), [](const LocalEntry& a, const LocalEntry& b) { return a.name < b.name; });
             for (auto& lb : labels) {
@@ -604,12 +621,17 @@ static void walk_captures(const std::string& real, const std::string& console, i
     }
 }
 
-std::vector<Capture> captures_list(int max)
+std::vector<Capture> captures_list(int max, const std::string& kind)
 {
     std::vector<Capture> out;
     int budget = 30000;
-    walk_captures(platform_path("/user/av_contents/photo"), "/user/av_contents/photo", 0, out, budget);
-    walk_captures(platform_path("/user/av_contents/video"), "/user/av_contents/video", 0, out, budget);
+    const char* trees[] = {"/user/av_contents/photo", "/user/av_contents/video"};
+    for (int i = 0; i < 2; i++) {
+        const char* t = trees[kind == "video" ? 1 - i : i];   // the tree that holds what was asked for is walked first
+        walk_captures(platform_path(t), t, 0, out, budget);
+    }
+    // the kind is chosen before the list is cut to length: hundreds of newer clips must not crowd out the pictures
+    out.erase(std::remove_if(out.begin(), out.end(), [&](const Capture& c) { return (kind == "photo" && c.video) || (kind == "video" && !c.video); }), out.end());
     std::sort(out.begin(), out.end(), [](const Capture& a, const Capture& b) { return a.mtime > b.mtime; });
     if ((int)out.size() > max) out.resize((size_t)max);
     return out;
@@ -731,7 +753,25 @@ void transfer_progress(int id, uint64_t done)
 {
     Lock l(g.m);
     for (auto& t : g.transfers)
-        if (t.id == id) { t.done = done; t.t_last = now_s(); g.rev++; }
+        if (t.id == id) { t.done = done; t.failed = false; t.err.clear(); t.t_last = now_s(); g.rev++; }
+}
+
+// An upload the phone gave up on (page closed, Wi-Fi gone) sends nothing more: without this it "arrives" for ever.
+void transfers_expire()
+{
+    Lock l(g.m);
+    double t = now_s();
+    for (auto& x : g.transfers)
+        if (!x.finished && !x.failed && t - x.t_last > 60) { x.failed = true; x.err = "the phone stopped sending"; x.t_last = t; g.rev++; }
+}
+
+void transfer_forget(const std::string& name, const std::string& where, uint64_t total)
+{
+    Lock l(g.m);
+    for (size_t i = g.transfers.size(); i-- > 0;) {
+        const Transfer& x = g.transfers[i];
+        if (!x.finished && x.name == name && x.where == where && x.total == total) { g.transfers.erase(g.transfers.begin() + i); g.rev++; }
+    }
 }
 
 void transfer_end(int id, bool ok, const std::string& err, const std::string& final_path)

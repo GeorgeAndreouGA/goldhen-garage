@@ -38,8 +38,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKScriptMess
 
         #if DEBUG
         seedDemo()
-        #endif
+        loadShelf(stay: ProcessInfo.processInfo.environment["HANDSET_DEMO_STAY"] == "1")
+        #else
         loadShelf(stay: false)
+        #endif
     }
 
     private func loadShelf(stay: Bool) {
@@ -181,9 +183,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKScriptMess
     #if DEBUG
     /// With HANDSET_DEMO=1 in the environment, starts with a pretend console address and a small copy of the library, so the
     /// shelf can be seen without a PS4. Used by the simulator check in CI. Not part of a release build.
+    /// HANDSET_DEMO_IP names another address, and HANDSET_DEMO_STAY=1 opens the shelf the way "Open the shelf" does.
     private func seedDemo() {
         guard ProcessInfo.processInfo.environment["HANDSET_DEMO"] == "1" else { return }
-        defaults.set("192.168.1.24", forKey: "ip")
+        defaults.set(ProcessInfo.processInfo.environment["HANDSET_DEMO_IP"] ?? "192.168.1.24", forKey: "ip")
         defaults.set(7410, forKey: "port")
         let now = Int(Date().timeIntervalSince1970 * 1000)
         let lib = """

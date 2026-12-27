@@ -65,6 +65,7 @@ int main()
     if (!tv_init(verr)) {
         logf("TV init failed: %s", verr.c_str());
         platform_notify("Handset: " + verr);
+        platform_exit();
         return 1;
     }
     if (!ok) {
@@ -120,5 +121,6 @@ int main()
     }
     tv_shutdown();
     platform_shutdown();
+    platform_exit();
     return 0;
 }

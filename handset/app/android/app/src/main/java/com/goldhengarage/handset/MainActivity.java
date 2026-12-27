@@ -1,6 +1,7 @@
 package com.goldhengarage.handset;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -23,6 +24,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -183,11 +185,26 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         if (req == PICK && chooser != null) {
-            chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+            chooser.onReceiveValue(pickedFiles(res, data));
             chooser = null;
             return;
         }
         super.onActivityResult(req, res, data);
+    }
+
+    /** Several files picked at once come back as "clip data", which WebView's own parseResult does not read: it answered
+     *  nothing at all, so choosing two pictures sent neither. */
+    private static Uri[] pickedFiles(int res, Intent data) {
+        ClipData clip = res == RESULT_OK && data != null ? data.getClipData() : null;
+        if (clip != null) {
+            ArrayList<Uri> all = new ArrayList<>();
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) all.add(u);
+            }
+            if (!all.isEmpty()) return all.toArray(new Uri[0]);
+        }
+        return WebChromeClient.FileChooserParams.parseResult(res, data);
     }
 
     // ---------------------------------------------------------------- the bridge to the pages

@@ -729,12 +729,13 @@ void tv_present()
 static void compose_note()
 {
     std::string text;
-    if (!platform_text_input("Note for your phone", text, []() { tv_present(); })) return;
+    bool typed = platform_text_input("Note for your phone", text, []() { tv_present(); });
+    g_prev = read_raw();   // the press that closed the keyboard, sent or not, is not also a press on this page
+    if (!typed) return;
     text = trim(text);
     if (text.empty()) return;
     note_add(false, "PS4", text);
     ev_add("Note sent to the phone: " + ellipsize(text, 28), C);
-    g_prev = read_raw();
 }
 
 static void act(uint32_t b)
