@@ -4,10 +4,14 @@ A homebrew app for a jailbroken PS4 (GoldHEN) that shows how much you play: **ho
 
 It looks like a risograph-printed zine: pink and blue ink that did not quite line up, halftone dots for the game art, felt-pen circles and tally marks, bits of tape on newsprint.
 
-**Tested on a PS4: not yet for 1.03.** 1.01 was run on a console: it read the trophies and screenshots, but found **no games**, because the console keeps its game list in one table per user (`tbl_appbrowse_<user id>`). 1.02 reads those tables, which is checked against test databases shaped like the real thing but not yet on a console, and 1.03 is a round of bug fixes on top ([below](#new-in-103)). Still unverified on a console: the time zone setting, the tracker plugin inside a real game and the speed of the drawing. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml). The **Notes** page has a card called "what the console said" that lists what Tally found; pasting it into an issue helps a lot.
+**Tested on a PS4: not yet for 1.04.** 1.01 was run on a console: it read the trophies and screenshots, but found **no games**, because the console keeps its game list in one table per user (`tbl_appbrowse_<user id>`). 1.02 reads those tables, which is checked against test databases shaped like the real thing but not yet on a console, 1.03 is a round of bug fixes on top ([below](#new-in-103)) and 1.04 adds Greek ([below](#new-in-104)). Still unverified on a console: the time zone setting, the tracker plugin inside a real game and the speed of the drawing. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml). The **Notes** page has a card called "what the console said" that lists what Tally found; pasting it into an issue helps a lot.
 
 ![today](screenshots/today.jpg)
 *Every picture on this page is from the desktop test build, with a made-up console: the games, the covers and the play history are invented. Nothing here is a console capture.*
+
+## New in 1.04
+
+**Greek** game and trophy names were left blank, because none of Tally's fonts has Greek letters. They now show (in GFS Didot), sort without minding accents, find their trophies and pictures even when one side is written in capitals, and come out right when a spreadsheet opens the export. Japanese, Chinese, Korean and Cyrillic letters still do not show: a name written only in those appears as the game's code.
 
 ## New in 1.03
 
@@ -180,7 +184,7 @@ Tally's own code has no licence file yet, like Pad Tester, Ambient Frame and Upl
 
 - [stb_truetype, stb_image and stb_image_write](https://github.com/nothings/stb) (public domain)
 - libjbc, the sandbox escape that GoldHEN apps use
-- the Anton, DM Serif Display and Courier Prime fonts (SIL Open Font License) and Permanent Marker (Apache 2.0); the licence texts are in `source/assets/fonts/`
+- the Anton, DM Serif Display and Courier Prime fonts (SIL Open Font License) and Permanent Marker (Apache 2.0), and GFS Didot by the Greek Font Society for Greek text (SIL Open Font License); the licence texts are in `source/assets/fonts/`
 - `source/sce_module/` and `source/sce_sys/about/right.sprx`, from the OpenOrbis toolchain samples
 
 The counter plugin is built against the GoldHEN Plugins SDK. PlayStation and PS4 are trademarks of Sony Interactive Entertainment; this project is not affiliated with or endorsed by Sony.

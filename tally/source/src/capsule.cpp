@@ -231,8 +231,14 @@ void read_captures(const std::vector<Named>& names, const SessionIndex& sess, co
 
 std::string capsule_norm(const std::string& s)
 {
+    // letters and digits of any alphabet; spaces, punctuation and signs (the trademark ones too) fall away
+    const std::string f = text_fold(s);
     std::string o;
-    for (unsigned char c : s) if (isalnum(c)) o += (char)tolower(c);
+    for (size_t i = 0; i < f.size();) {
+        const uint32_t c = utf8_next(f, i);
+        const bool sign = c < 0xC0 || c == 0xD7 || c == 0xF7 || c == 0x37E || c == 0x387 || (c >= 0x2000 && c <= 0x2BFF) || (c >= 0x3000 && c <= 0x303F) || c >= 0x1F000;
+        if (c < 0x80 ? isalnum((int)c) != 0 : !sign) utf8_append(o, c);
+    }
     return o;
 }
 
@@ -242,7 +248,7 @@ int capsule_name_score(const std::string& a, const std::string& b)
     if (a == b) return 1000 + (int)a.size();
     const std::string& s = a.size() < b.size() ? a : b;
     const std::string& l = a.size() < b.size() ? b : a;
-    if (s.size() >= 6 && l.find(s) != std::string::npos) return (int)s.size();
+    if (utf8_length(s) >= 6 && l.find(s) != std::string::npos) return (int)s.size();
     return 0;
 }
 
