@@ -18,7 +18,10 @@ int main()
                 printf("T %s|%d|%d|%d|%d|%d|%lld|%s|%s|%.1f\n", s.npwr.c_str(), t.id, t.group, t.grade, t.hidden, t.earned, (long long)t.when, t.name.c_str(), t.desc.c_str(), t.rate);
             const Img* i0 = trophy_picture(s, -1, 120);
             const Img* i1 = trophy_picture(s, 1, 100);
-            printf("PIC %s cover=%d first=%d\n", s.npwr.c_str(), i0 ? i0->w : 0, i1 ? i1->w : 0);
+            int rows = 0;      // rows of the cover's square that the picture fills
+            for (int y = 0; i0 && y < i0->h; y++)
+                rows += (i0->px[(size_t)y * i0->w + i0->w / 2] >> 24) > 0;
+            printf("PIC %s cover=%d first=%d rows=%d\n", s.npwr.c_str(), i0 ? i0->w : 0, i1 ? i1->w : 0, rows);
         }
     }
     return 0;

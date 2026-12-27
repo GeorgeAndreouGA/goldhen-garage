@@ -13,7 +13,7 @@ struct NetInfo {
 
 // Escapes the app sandbox (GoldHEN kexec) and loads the system modules we use. Returns false and sets err on failure.
 bool platform_init(std::string& err);
-void platform_shutdown();
+void platform_shutdown();      // on the console this asks the system to close the app and does not come back
 
 // Maps a console path ("/user/home/10000000/trophy/db/trophy_local.db") to where it really is: the same on a PS4,
 // under TROPHYBOOK_ROOT in host tests.

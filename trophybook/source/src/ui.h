@@ -32,7 +32,9 @@ void ui_begin_frame();        // paints the backdrop (see ui_set_backdrop)
 void ui_set_backdrop(const std::vector<uint32_t>* px);
 void ui_end_frame();          // present and wait for the next frame
 void ui_idle();               // nothing changed: wait for the next frame without repainting
-uint32_t ui_buttons();        // buttons pressed this frame (d-pad auto-repeats while held)
+uint32_t ui_buttons();        // the next press waiting, or 0 (d-pad auto-repeats while held)
+bool ui_input_pending();      // more presses are waiting: no point painting yet
+void ui_flush_input();        // forget presses that are waiting (a new question is on screen, the keyboard has just closed)
 void ui_set_confirm_cross(bool cross_confirms);
 
 // ---- blending. Multiply is how inks behave: yellow over pink gives orange, and a second layer of the same ink does not darken twice.
@@ -66,6 +68,7 @@ void ui_text_ink_box(const std::string& s, int size, int face, int& top, int& bo
 // Cut a string to a width with an ellipsis, without drawing.
 std::string ui_fit(const std::string& s, int size, int face, int max_w, int tracking = 0);
 // Word-wrapped paragraph; returns the height used. max_lines 0 = unlimited (the last line gets an ellipsis when cut).
+std::vector<std::string> ui_wrap(const std::string& s, int w, int size, int face);   // the lines ui_paragraph would draw
 int ui_paragraph(int x, int y, int w, const std::string& s, int size, uint32_t color, int face = F_TYPE, int line_h = 0, int max_lines = 0);
 // A glyph the fonts lack is shown as '?'. Strip them from a name so a title in kana does not turn into a row of question marks.
 std::string ui_printable(const std::string& s, int face);
