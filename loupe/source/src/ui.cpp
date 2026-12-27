@@ -91,9 +91,11 @@ struct Font {
     bool has_ellipsis = false;
 };
 static Font g_font[F_FACES];
+static Font g_more;   // letters the faces above do not have (Greek, Cyrillic): game titles and file names come in them too
 
 struct Glyph {
     int w = 0, h = 0, xoff = 0, yoff = 0, adv = 0, idx = 0;
+    bool more = false;   // drawn from g_more, so its index means nothing to the face's kerning
     std::vector<unsigned char> bmp;
 };
 static std::map<uint64_t, Glyph> g_glyphs;
@@ -110,23 +112,37 @@ static const Glyph& glyph(uint32_t cp, int size, int face)
     Font& f = g_font[face];
     Glyph g;
     float sc = stbtt_ScaleForPixelHeight(&f.info, (float)size);
-    int idx = stbtt_FindGlyphIndex(&f.info, (int)cp);
-    if (idx == 0 && cp > 127) idx = stbtt_FindGlyphIndex(&f.info, '?');
+    int asc, desc, gap;
+    stbtt_GetFontVMetrics(&f.info, &asc, &desc, &gap);
+    const int baseline = (int)(asc * sc);   // of the face, whichever font the letter comes from
+    const stbtt_fontinfo* from = &f.info;
+    int idx = stbtt_FindGlyphIndex(from, (int)cp);
+    if (idx == 0 && cp > 127) {
+        int other = g_more.ok ? stbtt_FindGlyphIndex(&g_more.info, (int)cp) : 0;
+        if (other) {
+            // sized so that its capitals stand as tall as the face's
+            int x0, y0, x1, mine = 0, theirs = 0;
+            stbtt_GetCodepointBox(&f.info, 'H', &x0, &y0, &x1, &mine);
+            stbtt_GetCodepointBox(&g_more.info, 'H', &x0, &y0, &x1, &theirs);
+            if (mine > 0 && theirs > 0) sc = sc * mine / theirs;
+            from = &g_more.info;
+            idx = other;
+            g.more = true;
+        } else idx = stbtt_FindGlyphIndex(from, '?');
+    }
     g.idx = idx;
     int adv, lsb;
-    stbtt_GetGlyphHMetrics(&f.info, idx, &adv, &lsb);
+    stbtt_GetGlyphHMetrics(from, idx, &adv, &lsb);
     g.adv = (int)(adv * sc + 0.5f);
     int x0, y0, x1, y1;
-    stbtt_GetGlyphBitmapBox(&f.info, idx, sc, sc, &x0, &y0, &x1, &y1);
+    stbtt_GetGlyphBitmapBox(from, idx, sc, sc, &x0, &y0, &x1, &y1);
     g.w = x1 - x0;
     g.h = y1 - y0;
     g.xoff = x0;
-    int asc, desc, gap;
-    stbtt_GetFontVMetrics(&f.info, &asc, &desc, &gap);
-    g.yoff = (int)(asc * sc) + y0;
+    g.yoff = baseline + y0;
     if (g.w > 0 && g.h > 0) {
         g.bmp.resize((size_t)g.w * g.h);
-        stbtt_MakeGlyphBitmap(&f.info, g.bmp.data(), g.w, g.h, g.w, sc, sc, idx);
+        stbtt_MakeGlyphBitmap(from, g.bmp.data(), g.w, g.h, g.w, sc, sc, idx);
     }
     return g_glyphs[key] = g;
 }
@@ -160,14 +176,14 @@ static int text_run(const std::string& s, int x, int y, int size, int face, int 
     int pen = x, prev = 0;
     for (size_t i = 0; i < s.size();) {
         const Glyph& g = glyph(next_cp(s, i), size, face);
-        if (prev) pen += (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[face].info, prev, g.idx) * sc + 0.5f);
+        if (prev && !g.more) pen += (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[face].info, prev, g.idx) * sc + 0.5f);
         for (int gy = 0; gy < g.h; gy++)
             for (int gx = 0; gx < g.w; gx++) {
                 unsigned a = g.bmp[(size_t)gy * g.w + gx];
                 if (a) sink(pen + g.xoff + gx, y + g.yoff + gy, a);
             }
         pen += g.adv + tracking;
-        prev = g.idx;
+        prev = g.more ? 0 : g.idx;
     }
     return pen - x - (s.empty() ? 0 : tracking);
 }
@@ -184,9 +200,9 @@ int ui_text_width(const std::string& s, int size, int face, int tracking)
     int w = 0, prev = 0;
     for (size_t i = 0; i < s.size();) {
         const Glyph& g = glyph(next_cp(s, i), size, face);
-        if (prev) w += (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[face].info, prev, g.idx) * sc + 0.5f);
+        if (prev && !g.more) w += (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[face].info, prev, g.idx) * sc + 0.5f);
         w += g.adv + tracking;
-        prev = g.idx;
+        prev = g.more ? 0 : g.idx;
     }
     return s.empty() ? 0 : w - tracking;
 }
@@ -217,7 +233,7 @@ std::string ui_printable(const std::string& s, int face)
         size_t j = i;
         uint32_t cp = next_cp(s, i);
         if (cp < 0x20) continue;
-        if (cp < 0x80 || stbtt_FindGlyphIndex(&g_font[face].info, (int)cp)) o.append(s, j, i - j);
+        if (cp < 0x80 || stbtt_FindGlyphIndex(&g_font[face].info, (int)cp) || (g_more.ok && stbtt_FindGlyphIndex(&g_more.info, (int)cp))) o.append(s, j, i - j);
     }
     // collapse the gaps left by removed glyphs
     std::string r;
@@ -867,6 +883,7 @@ bool ui_load_fonts(const std::string& font_dir, std::string& err)
             return false;
         }
     }
+    load_font(g_more, path_join(font_dir, "FiraSansExtraCondensed-Medium.ttf"));   // without it those letters show as "?"
     return true;
 }
 

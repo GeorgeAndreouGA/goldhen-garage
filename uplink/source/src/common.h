@@ -7,7 +7,7 @@
 #include <vector>
 
 #define APP_NAME    "Uplink"
-#define APP_VERSION "1.04"
+#define APP_VERSION "1.05"
 
 // Logging: goes to stdout (GoldHEN klog on console) and to the log file.
 void log_init(const std::string& path);

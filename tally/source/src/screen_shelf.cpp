@@ -24,13 +24,6 @@ std::vector<int> sort_modes()
     return m;
 }
 
-std::string lower(const std::string& s)
-{
-    std::string o;
-    for (char c : s) o += (char)tolower((unsigned char)c);
-    return o;
-}
-
 std::vector<int> make_order(int sort_index)
 {
     auto modes = sort_modes();
@@ -38,7 +31,7 @@ std::vector<int> make_order(int sort_index)
     const auto& v = g_app.views;
     std::vector<int> idx(v.size());
     for (size_t i = 0; i < v.size(); i++) idx[i] = (int)i;
-    auto name_less = [&](int a, int b) { return lower(v[a].g->name) < lower(v[b].g->name); };
+    auto name_less = [&](int a, int b) { return text_fold(v[a].g->name) < text_fold(v[b].g->name); };
     std::stable_sort(idx.begin(), idx.end(), name_less);   // the tie-break for everything
     switch (mode) {
     case SORT_HOURS: std::stable_sort(idx.begin(), idx.end(), [&](int a, int b) { return v[a].secs != v[b].secs ? v[a].secs > v[b].secs : v[a].last_day > v[b].last_day; }); break;

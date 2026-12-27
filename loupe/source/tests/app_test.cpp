@@ -2,6 +2,7 @@
 //   LOUPE_ROOT=<fake console>  LOUPE_ASSETS=<assets>  bin/app_test
 #include "../src/app.h"
 #include "../src/platform.h"
+#include "../src/ui_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,14 @@ static bool whole_utf8(const std::string& s)
         i += n;
     }
     return true;
+}
+
+// The pixels a piece of text paints in one of the faces.
+static std::string inked(const std::string& s, int face)
+{
+    std::string out;
+    ui_glyph_run(s, 0, 0, 40, face, 0, [&](int x, int y, unsigned a) { if (a > 127) out += std::to_string(x) + "," + std::to_string(y) + ";"; });
+    return out;
 }
 
 static void wait_worker()
@@ -83,6 +92,32 @@ int main()
     g_app.reload();
     jobs_start();
     size_t own_loose = g_app.loose.size();
+
+    // ---- Greek (and Cyrillic) names are drawn, in every face
+    {
+        const std::string greek = "\xCE\x9F\xCE\xB4\xCF\x8D\xCF\x83\xCF\x83\xCE\xB5\xCE\xB9\xCE\xB1";   // Odysseia, in Greek letters
+        const std::string cyrillic = "\xD0\x9C\xD0\xB8\xD1\x80";
+        int dropped = 0, question = 0;
+        for (int face = 0; face < F_FACES; face++) {
+            if (ui_printable(greek, face) != greek || ui_printable(cyrillic, face) != cyrillic) dropped++;
+            for (const char* letter : {"\xCE\x9F", "\xCE\xB4", "\xCF\x8D", "\xCE\xA9", "\xD0\x9C"})
+                if (inked(letter, face).empty() || inked(letter, face) == inked("?", face)) question++;
+        }
+        CHECK(dropped == 0, "no face drops Greek or Cyrillic letters from a name (%d do)", dropped);
+        CHECK(question == 0, "and none paints a question mark or nothing for them (%d did)", question);
+        Title t;
+        t.id = "CUSA99999";
+        t.name = greek;
+        CHECK(shown_name(t, F_EDGE_B) == greek, "a Greek game title is shown, not its ID");
+    }
+
+    // ---- names in capitals: accented and Greek letters too (Greek capitals carry no accent)
+    {
+        CHECK(upper("Pok\xC3\xA9mon") == "POK\xC3\x89MON", "an accented letter is capitalised: %s", upper("Pok\xC3\xA9mon").c_str());
+        CHECK(upper("\xCE\x9F\xCE\xB4\xCF\x8D\xCF\x83\xCF\x83\xCE\xB5\xCE\xB9\xCE\xB1 \xCF\x82") == "\xCE\x9F\xCE\x94\xCE\xA5\xCE\xA3\xCE\xA3\xCE\x95\xCE\x99\xCE\x91 \xCE\xA3",
+              "Greek goes to capitals without its accents");
+        CHECK(upper("\xD0\xBC\xD0\xB8\xD1\x80 12:05") == "\xD0\x9C\xD0\x98\xD0\xA0 12:05", "Cyrillic too, and digits are left alone");
+    }
 
     // ---- a long name is cut between letters, never through one
     {

@@ -522,10 +522,44 @@ int menu_dialog(const std::string& title, const std::vector<std::string>& items,
 
 // ---------------------------------------------------------------- names
 
+// The capital of a letter: Latin with its accents, Greek (which loses its accent in capitals) and Cyrillic.
+static uint32_t capital(uint32_t c)
+{
+    switch (c) {
+    case 0xFF: return 0x178;
+    case 0x131: return 'I';
+    case 0x386: case 0x3AC: return 0x391;
+    case 0x388: case 0x3AD: return 0x395;
+    case 0x389: case 0x3AE: return 0x397;
+    case 0x38A: case 0x3AF: return 0x399;
+    case 0x38C: case 0x3CC: return 0x39F;
+    case 0x38E: case 0x3CD: return 0x3A5;
+    case 0x38F: case 0x3CE: return 0x3A9;
+    case 0x390: case 0x3CA: return 0x3AA;
+    case 0x3B0: case 0x3CB: return 0x3AB;
+    case 0x3C2: return 0x3A3;
+    default: break;
+    }
+    if ((c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7) || (c >= 0x3B1 && c <= 0x3C9) || (c >= 0x430 && c <= 0x44F)) return c - 32;
+    if (c >= 0x450 && c <= 0x45F) return c - 80;
+    if ((c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177)) return c & ~1u;           // pairs: capital even, small odd
+    if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) return (c & 1) ? c : c - 1;   // pairs: capital odd, small even
+    return c;
+}
+
 std::string upper(const std::string& s)
 {
-    std::string r = s;
-    for (auto& c : r) if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+    std::string r;
+    r.reserve(s.size());
+    for (size_t i = 0; i < s.size(); i++) {
+        unsigned char a = (unsigned char)s[i];
+        // every letter with a capital here is one or two bytes long; anything longer is passed through as it is
+        if (a >= 0xC2 && a <= 0xDF && i + 1 < s.size() && ((unsigned char)s[i + 1] & 0xC0) == 0x80) {
+            uint32_t c = capital((uint32_t)((a & 0x1F) << 6) | ((unsigned char)s[++i] & 0x3F));
+            if (c < 0x80) r += (char)c;
+            else { r += (char)(0xC0 | (c >> 6)); r += (char)(0x80 | (c & 0x3F)); }
+        } else r += a < 0x80 ? (char)capital(a) : (char)a;
+    }
     return r;
 }
 

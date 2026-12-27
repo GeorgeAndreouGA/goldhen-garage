@@ -133,6 +133,59 @@ void utf8_pop_back(std::string& s)
     if (!s.empty()) s.pop_back();
 }
 
+uint32_t utf8_next(const std::string& s, size_t& i)
+{
+    unsigned char c = (unsigned char)s[i++];
+    if (c < 0x80) return c;
+    int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+    uint32_t cp = c & (0x3F >> extra);
+    for (int k = 0; k < extra && i < s.size(); k++) cp = (cp << 6) | ((unsigned char)s[i++] & 0x3F);
+    return cp;
+}
+
+void utf8_append(std::string& s, uint32_t cp)
+{
+    if (cp < 0x80) { s += (char)cp; return; }
+    int extra = cp >= 0x10000 ? 3 : cp >= 0x800 ? 2 : 1;
+    s += (char)(((0xF00 >> (extra + 1)) & 0xFF) | (cp >> (6 * extra)));
+    while (extra-- > 0) s += (char)(0x80 | ((cp >> (6 * extra)) & 0x3F));
+}
+
+size_t utf8_length(const std::string& s)
+{
+    size_t n = 0;
+    for (unsigned char c : s) if ((c & 0xC0) != 0x80) n++;
+    return n;
+}
+
+// Greek letters to their lower case, accents and the final form of sigma removed.
+static uint32_t fold_greek(uint32_t c)
+{
+    if (c >= 0x391 && c <= 0x3A9) return c + 0x20;
+    switch (c) {
+    case 0x386: case 0x3AC: return 0x3B1;                             // alpha
+    case 0x388: case 0x3AD: return 0x3B5;                             // epsilon
+    case 0x389: case 0x3AE: return 0x3B7;                             // eta
+    case 0x38A: case 0x3AF: case 0x3AA: case 0x3CA: case 0x390: return 0x3B9;   // iota
+    case 0x38C: case 0x3CC: return 0x3BF;                             // omicron
+    case 0x38E: case 0x3CD: case 0x3AB: case 0x3CB: case 0x3B0: return 0x3C5;   // upsilon
+    case 0x38F: case 0x3CE: return 0x3C9;                             // omega
+    case 0x3C2: return 0x3C3;                                         // final sigma
+    default: return c;
+    }
+}
+
+std::string text_fold(const std::string& s)
+{
+    std::string o;
+    for (size_t i = 0; i < s.size();) {
+        uint32_t c = utf8_next(s, i);
+        if (c >= 0x300 && c <= 0x36F) continue;   // an accent written as a mark of its own
+        utf8_append(o, c < 0x80 ? (uint32_t)tolower((int)c) : fold_greek(c));
+    }
+    return o;
+}
+
 std::string plural(int64_t n, const char* one, const char* many) { return strf("%lld %s", (long long)n, n == 1 ? one : many); }
 
 std::string ordinal(int n)

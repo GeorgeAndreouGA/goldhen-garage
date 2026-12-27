@@ -72,7 +72,7 @@ void poster_top(const Wrapped& w)
     draw_art_card(id, 110, 170, 540, -2.2f, 6200, true, 22);
     ui_text_tilted(1040, 220, "your game of the year", 54, F_HAND, INK_PINK, -3);
     std::string name = name_for(id);
-    int size = name.size() <= 14 ? 124 : name.size() <= 26 ? 98 : 78;
+    int size = utf8_length(name) <= 14 ? 124 : utf8_length(name) <= 26 ? 98 : 78;
     int th = ui_paragraph(760, 290, 1060, name, size, INK_BLACK, F_HEAD, size + 8, 3);
     ui_marker_underline(764, (float)(290 + th + 10), 360, 8, INK_PINK, 6210);
     int bottom = 0;
