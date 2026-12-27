@@ -27,4 +27,5 @@ void store_save(const Store& s);
 // Favourites and recents
 int store_find(const std::vector<Station>& v, const Station& st);   // index or -1
 bool store_toggle_fav(Store& s, const Station& st);                 // returns true if it is now a favourite
+int store_max_favs();
 void store_note_played(Store& s, const Station& st);

@@ -5,7 +5,7 @@
 # First run ./deps/build-deps.sh (mbedTLS) and ./deps/build-fdk.sh ps4 once; set OO_PS4_TOOLCHAIN.
 
 TITLE       := Longwave
-VERSION     := 1.01
+VERSION     := 1.02
 TITLE_ID    := LWAV00001
 CONTENT_ID  := IV0000-LWAV00001_00-LONGWAVEPS400000
 
@@ -88,7 +88,29 @@ bin/longwave: $(SRCS) src/*.h bin/cJSON.o
 	@mkdir -p bin
 	clang++ $(HOSTFLAGS) -o $@ $(SRCS) bin/cJSON.o $(HOSTLIBS)
 
+# ---- tests (desktop): need ffmpeg for the sample sounds
+
+TEST_SRCS   := src/stream.cpp src/audio.cpp src/net.cpp src/dns.cpp src/common.cpp src/platform.cpp
+
+bin/stream_test: tests/stream_test.cpp $(TEST_SRCS) src/*.h
+	@mkdir -p bin
+	clang++ $(HOSTFLAGS) -o $@ tests/stream_test.cpp $(TEST_SRCS) $(HOSTLIBS)
+
+bin/dns_test: tests/dns_test.cpp src/dns.cpp src/common.cpp src/platform.cpp src/*.h
+	@mkdir -p bin
+	clang++ $(HOSTFLAGS) -o $@ tests/dns_test.cpp src/dns.cpp src/common.cpp src/platform.cpp -lpthread
+
+bin/ui_test: tests/ui_test.cpp src/ui.cpp src/common.cpp src/platform.cpp src/*.h
+	@mkdir -p bin
+	clang++ $(HOSTFLAGS) -o $@ tests/ui_test.cpp src/ui.cpp src/common.cpp src/platform.cpp -lpthread
+
+test: bin/longwave bin/stream_test bin/dns_test bin/ui_test assets/cacert.pem
+	bin/ui_test
+	python3 tests/mock_dns.py bin/dns_test
+	bin/dns_test --fuzz
+	python3 tests/run_tests.py
+
 clean:
 	rm -rf build bin eboot.bin pkg.gp4 sce_sys/param.sfo *.pkg
 
-.PHONY: all host clean art
+.PHONY: all host test clean art

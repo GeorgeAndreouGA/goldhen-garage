@@ -155,13 +155,13 @@ uint32_t parse_ip(const char* s)
     return s && s[0] && inet_pton(AF_INET, s, &a) == 1 ? a.s_addr : 0;
 }
 
-const Servers& servers()
+Servers servers()
 {
     static Servers sv;
     static bool done = false;
     Guard g(g_mx);
     if (done) return sv;
-    done = true;
+    sv = Servers();
 #ifdef __PS4__
     std::string said;
     LwDnsInfo di = {0, 0};
@@ -195,6 +195,7 @@ const Servers& servers()
         add_server(sv.configured, parse_ip(s.c_str()));
     }
 #endif
+    done = !sv.configured.empty();   // none named (the console was not online yet): ask again at the next lookup
     return sv;
 }
 
@@ -359,7 +360,7 @@ bool dns_lookup(const std::string& host_in, std::vector<uint32_t>& addrs, std::s
     std::string key = lower(host);
     if (cache_get(key, kFreshSeconds, addrs)) return true;
 
-    const Servers& sv = servers();
+    const Servers sv = servers();
     double t0 = now_s();
     std::string note, via;
     Res r = RS_FAIL;

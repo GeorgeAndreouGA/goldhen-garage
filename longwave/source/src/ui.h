@@ -30,8 +30,12 @@ void ui_shutdown();
 Layer ui_new_layer();
 void ui_target(Layer* layer);                    // draw into this layer; nullptr = the screen
 void ui_begin_frame(const Layer& background);    // the screen starts as a copy of the layer
-void ui_end_frame();                             // present and wait for the next frame (~30 fps)
+void ui_end_frame();                             // present and wait for the next frame (60 a second on the console, 30 on the desktop)
 uint32_t ui_buttons();                           // buttons pressed this frame (d-pad and left stick auto-repeat while held)
+// The two rules behind ui_buttons(), on their own for the tests. ui_stick_buttons: the d-pad direction a stick position (0..255 each
+// way, 128 = centre) stands for. ui_auto_repeat: what counts as pressed this frame, given what is held now and was held before.
+uint32_t ui_stick_buttons(int x, int y);
+uint32_t ui_auto_repeat(uint32_t cur, uint32_t prev, double now, double& repeat_at);
 uint32_t ui_held();                              // buttons down now
 void ui_sticks(float& lx, float& ly, float& rx, float& ry);   // -1..1
 void ui_clip(int x, int y, int w, int h);        // everything after is cut to this box
