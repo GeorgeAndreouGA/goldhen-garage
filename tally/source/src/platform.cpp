@@ -29,6 +29,11 @@ static int g_initial_user = -1;
 
 bool platform_init(std::string& err)
 {
+    // the controller first: a "cannot start" card has to be closable with it
+    OrbisUserServiceInitializeParams p;
+    p.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
+    sceUserServiceInitialize(&p);
+    sceUserServiceGetInitialUser(&g_initial_user);
     // Sandbox escape. Needs a HEN that provides kexec (syscall 11): GoldHEN, Mira, etc.
     struct jbc_cred cred;
     memset(&cred, 0, sizeof(cred));
@@ -45,14 +50,16 @@ bool platform_init(std::string& err)
         err = "Jailbreak ran, but the console's folders are not visible.";
         return false;
     }
-    OrbisUserServiceInitializeParams p;
-    p.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
-    sceUserServiceInitialize(&p);
-    sceUserServiceGetInitialUser(&g_initial_user);
     return true;
 }
 
-void platform_shutdown() {}
+void platform_shutdown()
+{
+    // Returning from main() ends in an exit call the console refuses to apps (it shows a crash instead of the home screen),
+    // so the system is asked to close us. Should that fail, return after all.
+    sceSystemServiceLoadExec("exit", NULL);
+    for (int i = 0; i < 100; i++) sceKernelUsleep(100000);
+}
 
 std::string platform_path(const std::string& p) { return p; }
 std::string platform_data_dir() { return "/data/tally"; }

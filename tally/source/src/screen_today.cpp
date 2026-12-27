@@ -10,7 +10,8 @@ namespace {
 struct Pick { const GameView* v; int64_t secs; };
 
 // The games to put on the table: most hours over the last 30 days; without hours, whatever was opened most recently.
-std::vector<Pick> picks_for_table(bool hours)
+// `by_hours` comes back false when nothing was counted in those 30 days and the list is the recent launches instead.
+std::vector<Pick> picks_for_table(bool hours, bool& by_hours)
 {
     App& A = g_app;
     std::vector<Pick> out;
@@ -20,12 +21,12 @@ std::vector<Pick> picks_for_table(bool hours)
             if (v) out.push_back({v, kv.second});
         }
     }
-    if (out.empty() || !hours) {
+    by_hours = !out.empty();
+    if (out.empty()) {
         std::vector<const GameView*> v;
         for (const GameView& g : A.views)
             if (g.g->present && g.last_day > 0) v.push_back(&g);
         std::stable_sort(v.begin(), v.end(), [](const GameView* a, const GameView* b) { return a->last_day > b->last_day; });
-        out.clear();
         for (size_t i = 0; i < v.size() && i < 3; i++) out.push_back({v[i], v[i]->secs});
     }
     return out;
@@ -85,7 +86,7 @@ void draw_today()
     ink_label(88, 178, label, INK_BLACK, 22);
     ui_marker_underline(88, 214, (float)ui_text_width(label, 22, F_TYPE_BOLD, 3) + 6, 5, INK_YELLOW, 11);
     int bottom = 0;
-    int w = numeral(84, 246, fig, 640, 420, bottom);
+    int w = numeral(84, 246, fig, 600, 420, bottom);   // room to its right for the remark
     if (!unit.empty()) {
         int ub = bottom;
         int t, b;
@@ -99,9 +100,14 @@ void draw_today()
         if (h >= 48) { a1 = "that's about"; a2 = strf("%.0f days awake", h / 16); }
         else if (h >= 4) { a1 = "that's about"; a2 = strf("%.0f films", h / 2); }
         if (!a1.empty()) {
-            ui_text_tilted(770, 300, a1, 30, F_HAND, INK_BLUE, -5);
-            ui_text_tilted(770, 342, a2, 38, F_HAND, INK_BLUE, -5);
-            ui_marker_arrow(690, 360, 630, 400, 5, INK_BLUE, 23);
+            // (the text is centred on nx, which moves right when the figure is wide)
+            const int half = std::max(ui_text_width(a1, 30, F_HAND), ui_text_width(a2, 38, F_HAND)) / 2;
+            const float nx = (float)std::max(770, 84 + w + 26 + half);
+            ui_text_tilted(nx, 300, a1, 30, F_HAND, INK_BLUE, -5);
+            ui_text_tilted(nx, 342, a2, 38, F_HAND, INK_BLUE, -5);
+            // the arrow points at the figure from its right edge, and is left out when the figure is too wide for one
+            const int tip = std::max(630, 84 + w + 14);
+            if (tip <= 700) ui_marker_arrow((float)tip + 60, 360, (float)tip, 400, 5, INK_BLUE, 23);
         }
     }
     int vy = bottom + 30;
@@ -128,7 +134,7 @@ void draw_today()
         ui_text(tx, sy + 40, days, 46, INK_BLACK, F_HEAD);
         if (st.len > 15) ui_text(tx, sy + 98, strf("(only the last 15 are tallied)"), 19, INK_GREY, F_TYPE);
         else if (best.len > st.len) ui_text(tx, sy + 98, strf("best run: %d days", best.len), 22, INK_GREY, F_TYPE);
-        else if (st.len >= 2) ui_text(tx, sy + 98, "your longest yet", 22, INK_BLUE, F_HAND);
+        else if (st.len >= 2) ui_text(tx, sy + 94, "your longest yet", 22, INK_BLUE, F_HAND);
     } else {
         ui_text(92, sy + 38, "no run going. play something today.", 34, INK_GREY, F_HEAD_IT);
         if (best.len > 1) ui_text(92, sy + 86, strf("best run so far: %d days", best.len), 22, INK_GREY, F_TYPE);
@@ -139,7 +145,8 @@ void draw_today()
     uint64_t dust_bytes = 0;
     for (const GameView& v : A.views) {
         if (!v.g->present || !v.g->bytes) continue;
-        int64_t idle = v.last_day > 0 ? td - v.last_day : 9999;
+        // never opened: it has been gathering dust since it was installed
+        int64_t idle = v.last_day > 0 ? td - v.last_day : v.g->installed_at > 0 ? td - day_of(v.g->installed_at) : 9999;
         if (idle < 60) continue;
         dust.push_back({&v, idle});
         dust_bytes += v.g->bytes;
@@ -160,7 +167,7 @@ void draw_today()
                 const Dust& d = dust[i];
                 ui_text(cx + 30, ry, ui_fit(game_title(*d.v->g), 28, F_HEAD, 400), 28, INK_BLACK, F_HEAD);
                 ui_text_right(cx + 560, ry + 6, size_text(d.v->g->bytes), 22, INK_BLACK, F_TYPE_BOLD);
-                ui_text_right(cx + cw - 30, ry + 6, d.idle >= 9999 ? "never opened" : strf("idle %lld days", (long long)d.idle), 22, INK_GREY, F_TYPE);
+                ui_text_right(cx + cw - 30, ry + 6, d.v->last_day <= 0 ? "never opened" : strf("idle %lld days", (long long)d.idle), 22, INK_GREY, F_TYPE);
                 ry += 38;
             }
             ui_fill(cx + 30, cy + ch - 52, cw - 60, 1, INK_GREY);
@@ -171,9 +178,11 @@ void draw_today()
 
     // ------------------------------------------------------------ right: on the table
     const int rx = 960;
-    std::vector<Pick> table = picks_for_table(hours);
-    ink_label(rx, 178, hours ? "ON THE TABLE" : "JUST PLAYED", INK_BLACK, 22);
-    ui_text(rx + ui_text_width(hours ? "ON THE TABLE" : "JUST PLAYED", 22, F_TYPE_BOLD, 3) + 22, 177, hours ? "most hours, last 30 days" : "last opened", 24, INK_GREY, F_HEAD_IT);
+    bool by_hours = false;
+    std::vector<Pick> table = picks_for_table(hours, by_hours);
+    const char* what = by_hours ? "ON THE TABLE" : "JUST PLAYED";
+    ink_label(rx, 178, what, INK_BLACK, 22);
+    ui_text(rx + ui_text_width(what, 22, F_TYPE_BOLD, 3) + 22, 177, by_hours ? "most hours, last 30 days" : "last opened", 24, INK_GREY, F_HEAD_IT);
     ui_marker_underline((float)rx, 214, 220, 5, INK_YELLOW, 12);
     if (!table.empty()) {
         const GameView* v = table[0].v;
@@ -181,7 +190,7 @@ void draw_today()
         draw_art_card(v->g->id, rx, 246, art, -2.0f, 4101, true, 16);
         int ty = 246 + art + 32 + 22;
         ui_text(rx, ty, ui_fit(game_title(*v->g), 40, F_HEAD, 430), 40, INK_BLACK, F_HEAD);
-        std::string sub = hours ? A.hours(table[0].secs) + " in thirty days" : (v->last_day > 0 ? "played " + fmt_ago(v->last_day, td) : "");
+        std::string sub = by_hours ? A.hours(table[0].secs) + " in thirty days" : (v->last_day > 0 ? "played " + fmt_ago(v->last_day, td) : "");
         ui_text(rx, ty + 52, sub, 24, INK_GREY, F_TYPE);
         // a sticker for first place
         ui_blend(BL_NORMAL);
@@ -199,7 +208,7 @@ void draw_today()
         int tx = bx + 134 + 28 + 18;
         ui_text(tx, by + 10, strf("no. %d", i + 1), 30, INK_BLUE, F_HAND);
         int hh = ui_paragraph(tx, by + 56, SCREEN_W - 88 - tx, game_title(*v->g), 28, INK_BLACK, F_HEAD, 32, 2);
-        std::string sub = hours ? A.hours(table[i].secs) : (v->last_day > 0 ? fmt_ago(v->last_day, td) : "");
+        std::string sub = by_hours ? A.hours(table[i].secs) : (v->last_day > 0 ? fmt_ago(v->last_day, td) : "");
         ui_text(tx, by + 56 + hh + 6, sub, 22, INK_GREY, F_TYPE);
     }
 
@@ -217,7 +226,7 @@ void draw_today()
             bool today = (i == 13);
             if (secs > 0) {
                 int h = std::max(10, (int)(maxh * (double)secs / mx));
-                ui_marker_line((float)cx, (float)base, (float)cx + 0.5f, (float)(base - h), (float)bw, today ? INK_BLUE : INK_PINK, 70 + i);
+                draw_column(cx, base, h, bw, today ? INK_BLUE : INK_PINK, 70 + i);
                 if (secs == mx || today) ui_text_center(cx, base - h - 28, fmt_hours(secs, false), 17, INK_BLACK, F_TYPE_BOLD);
             } else if (d && d->seen) {
                 ui_circle((float)cx, (float)base - 8, 6, INK_GREY);
@@ -230,7 +239,7 @@ void draw_today()
         ui_fill(rx - 6, base + 2, 14 * pitch - 6, 2, INK_BLACK);
     } else {
         std::string body = A.tracker.installed()
-            ? "The tracker is switched on. Start a game, play for a minute or two, and come back: hours and days show up here."
+            ? "The tracker is installed. Play a game for a few minutes and come back. Still nothing? Switch on \"Enable Plugin Loader\" in GoldHEN's Plugin Settings."
             : "This console keeps no hours counter. Switch the tracker on from the Notes page and every game you start from then on is timed. Until then you get launch dates only.";
         draw_note(rx, 726, 872, A.tracker.installed() ? "waiting for a game" : "no hours yet", body, 0.5f, 33);
     }

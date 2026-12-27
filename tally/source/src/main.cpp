@@ -37,6 +37,7 @@ int main()
     if (!ui_init(path_join(assets, "fonts"), uerr)) {
         logf("UI init failed: %s", uerr.c_str());
         platform_notify("Tally: " + uerr);
+        platform_shutdown();
         return 1;
     }
     ui_set_confirm_cross(platform_cross_confirms());
@@ -44,6 +45,8 @@ int main()
     if (!ok) {
         logf("Platform init failed: %s", err.c_str());
         message_dialog("Cannot start", err, [] { draw_chrome(TAB_TODAY, false); });
+        ui_shutdown();
+        platform_shutdown();
         return 1;
     }
     logf("Tally %s started", APP_VERSION);
@@ -96,11 +99,17 @@ int main()
         return 0;
     }
 #endif
+    if (g_app.tracker.outdated && !g_app.prx.empty())
+        offer_tracker_update([&] { draw_current(shelf, cal, notes, wrapped); });
+
     bool dirty = true;
     double last_paint = -10;
     for (;;) {
+        // left open (or asleep) past midnight: "today" moved on, and there may be new sessions
+        if (day_of(platform_now()) != g_app.today) { g_app.reload(); dirty = true; }
         uint32_t b = ui_buttons();
         bool used = false;
+        const int tab_was = g_tab;
         switch (g_tab) {
         case TAB_SHELF: used = shelf_input(shelf, b); break;
         case TAB_CALENDAR: calendar_input(cal, b); break;
@@ -116,6 +125,7 @@ int main()
                 dirty = true;
             }
         }
+        if (g_tab != tab_was) notes.toast_t = wrapped.toast_t = 0;   // a toast belongs to the page that raised it
         if (b) dirty = true;
         double t = ui_time();
         if (notes.toast_t > 0 || wrapped.toast_t > 0 || (g_tab != TAB_WRAPPED && t - last_paint > 1.0)) dirty = true;   // toasts fade; the clock-ish bits refresh (the posters have none, and the picture page is slow to draw)

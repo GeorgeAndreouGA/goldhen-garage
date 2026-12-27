@@ -6,7 +6,7 @@
 # Tally has no third-party libraries besides the ones in third_party/ (stb, libjbc).
 
 TITLE       := Tally
-VERSION     := 1.02
+VERSION     := 1.03
 TITLE_ID    := TALY00001
 CONTENT_ID  := IV0000-TALY00001_00-TALLYPS400000000
 
