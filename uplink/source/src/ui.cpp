@@ -59,6 +59,7 @@ static Font g_font[F_FACES];
 
 struct Glyph {
     int w = 0, h = 0, xoff = 0, yoff = 0, adv = 0, idx = 0;
+    int from = 0;   // the face the shape was taken from (not the one asked for, when that one lacks the letter)
     std::vector<unsigned char> bmp;
 };
 static std::map<uint64_t, Glyph> g_glyphs;
@@ -71,11 +72,19 @@ static const Glyph& glyph(uint32_t cp, int size, int face)
     uint64_t key = ((uint64_t)face << 40) | ((uint64_t)size << 24) | cp;
     auto it = g_glyphs.find(key);
     if (it != g_glyphs.end()) return it->second;
-    Font& f = g_font[face];
     Glyph g;
+    g.from = face;
+    int idx = stbtt_FindGlyphIndex(&g_font[face].info, (int)cp);
+    if (idx == 0 && cp > 127) {
+        // Letters a face does not have (Greek in the typewriter face, say) are borrowed from the upright serif, which has
+        // Latin, Greek and Cyrillic. File and account names must not turn into rows of "?".
+        int other = face_of(face == F_SERIF_BOLD || face == F_MONO_BOLD ? F_SERIF_BOLD : F_SERIF);
+        int borrowed = stbtt_FindGlyphIndex(&g_font[other].info, (int)cp);
+        if (borrowed) { g.from = other; idx = borrowed; }
+        else idx = stbtt_FindGlyphIndex(&g_font[face].info, '?');
+    }
+    Font& f = g_font[g.from];
     float sc = stbtt_ScaleForPixelHeight(&f.info, (float)size);
-    int idx = stbtt_FindGlyphIndex(&f.info, (int)cp);
-    if (idx == 0 && cp > 127) idx = stbtt_FindGlyphIndex(&f.info, '?');
     g.idx = idx;
     int adv, lsb;
     stbtt_GetGlyphHMetrics(&f.info, idx, &adv, &lsb);
@@ -86,8 +95,8 @@ static const Glyph& glyph(uint32_t cp, int size, int face)
     g.h = y1 - y0;
     g.xoff = x0;
     int asc, desc, gap;
-    stbtt_GetFontVMetrics(&f.info, &asc, &desc, &gap);
-    g.yoff = (int)(asc * sc) + y0;
+    stbtt_GetFontVMetrics(&g_font[face].info, &asc, &desc, &gap);   // the baseline of the face asked for
+    g.yoff = (int)(asc * stbtt_ScaleForPixelHeight(&g_font[face].info, (float)size)) + y0;
     if (g.w > 0 && g.h > 0) {
         g.bmp.resize((size_t)g.w * g.h);
         stbtt_MakeGlyphBitmap(&f.info, g.bmp.data(), g.w, g.h, g.w, sc, sc, idx);
@@ -114,23 +123,31 @@ static bool load_font(Font& f, const std::string& path)
     return f.ok;
 }
 
+// Space adjustment between two letters; only letters of the same font have one.
+static int kerning(const Glyph* prev, const Glyph& g, int size)
+{
+    if (!prev || prev->from != g.from || !prev->idx) return 0;
+    float sc = stbtt_ScaleForPixelHeight(&g_font[g.from].info, (float)size);
+    return (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[g.from].info, prev->idx, g.idx) * sc + 0.5f);
+}
+
 // Walks the glyphs of a string, calling sink(x, y, coverage) for every lit pixel. Returns the advance.
 template <class Sink>
 static int text_run(const std::string& s, int x, int y, int size, int face, int tracking, Sink sink)
 {
     face = face_of(face);
-    float sc = stbtt_ScaleForPixelHeight(&g_font[face].info, (float)size);
-    int pen = x, prev = 0;
+    int pen = x;
+    const Glyph* prev = nullptr;   // entries of the glyph cache stay where they are
     for (size_t i = 0; i < s.size();) {
         const Glyph& g = glyph(next_cp(s, i), size, face);
-        if (prev) pen += (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[face].info, prev, g.idx) * sc + 0.5f);
+        pen += kerning(prev, g, size);
         for (int gy = 0; gy < g.h; gy++)
             for (int gx = 0; gx < g.w; gx++) {
                 unsigned a = g.bmp[(size_t)gy * g.w + gx];
                 if (a) sink(pen + g.xoff + gx, y + g.yoff + gy, a);
             }
         pen += g.adv + tracking;
-        prev = g.idx;
+        prev = &g;
     }
     return pen - x - (s.empty() ? 0 : tracking);
 }
@@ -138,13 +155,12 @@ static int text_run(const std::string& s, int x, int y, int size, int face, int 
 int ui_text_width(const std::string& s, int size, int face, int tracking)
 {
     face = face_of(face);
-    float sc = stbtt_ScaleForPixelHeight(&g_font[face].info, (float)size);
-    int w = 0, prev = 0;
+    int w = 0;
+    const Glyph* prev = nullptr;
     for (size_t i = 0; i < s.size();) {
         const Glyph& g = glyph(next_cp(s, i), size, face);
-        if (prev) w += (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[face].info, prev, g.idx) * sc + 0.5f);
-        w += g.adv + tracking;
-        prev = g.idx;
+        w += kerning(prev, g, size) + g.adv + tracking;
+        prev = &g;
     }
     return s.empty() ? 0 : w - tracking;
 }
