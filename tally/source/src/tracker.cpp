@@ -96,13 +96,15 @@ std::string ini_without_plugin(const std::string& ini, const std::string& needle
     return changed ? join_lines(o, crlf) : ini;
 }
 
-TrackerStatus tracker_status()
+TrackerStatus tracker_status(const std::string& bundled)
 {
     TrackerStatus s;
     s.goldhen_dir = local_is_dir(platform_path("/data/GoldHEN"));
     s.prx_present = local_exists(plugin_path());
     std::string ini;
     if (read_text_file(ini_path(), ini)) s.ini_enabled = ini_has_plugin(ini, PLUGIN_NAME);
+    std::string have;
+    if (s.installed() && !bundled.empty() && read_binary_file(plugin_path(), have)) s.outdated = have != bundled;
     return s;
 }
 

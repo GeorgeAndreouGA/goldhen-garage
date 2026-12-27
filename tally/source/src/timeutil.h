@@ -28,3 +28,6 @@ std::string fmt_date_short(int64_t day);                // "12 Dec"
 std::string fmt_date_long(int64_t day);                 // "Saturday 12 December 2026"
 std::string fmt_hours(int64_t secs, bool hm);           // "14.5" or "14h 30m"; under an hour "42m"
 std::string fmt_ago(int64_t from_day, int64_t today);   // "today", "yesterday", "5 days ago", "3 weeks ago", "8 months ago"
+std::string fmt_amount(int64_t secs);                   // "42m" or "1.5 hours", for use inside a sentence
+// How a month compares with the one before it. `partial`: the month is not over yet.
+std::string month_compare(int64_t secs, int64_t before, bool partial);

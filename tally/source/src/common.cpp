@@ -126,6 +126,22 @@ std::string sanitize_name(const std::string& s)
     return o.empty() ? "_" : o;
 }
 
+void utf8_pop_back(std::string& s)
+{
+    // continuation bytes (10xxxxxx) first, then the byte that began the character
+    while (!s.empty() && ((unsigned char)s.back() & 0xC0) == 0x80) s.pop_back();
+    if (!s.empty()) s.pop_back();
+}
+
+std::string plural(int64_t n, const char* one, const char* many) { return strf("%lld %s", (long long)n, n == 1 ? one : many); }
+
+std::string ordinal(int n)
+{
+    const char* end = "th";
+    if (n % 100 < 11 || n % 100 > 13) end = n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
+    return strf("%d%s", n, end);
+}
+
 std::string trim(const std::string& s)
 {
     size_t a = 0, b = s.size();

@@ -30,9 +30,9 @@ def browse_row(con, table, tid, name, cat="gd", last="2026-12-01 20:00:00.000", 
 def appinfo(con, tid, **kv):
     for k, v in kv.items(): con.execute("insert into tbl_appinfo (titleId, key, val) values (?,?,?)", (tid, k, v))
 
-def sfo(title, tid):
-    keys, vals = [b"TITLE", b"TITLE_ID"], [title.encode() + b"\0", tid.encode() + b"\0"]
-    ktab = b"".join(k + b"\0" for k in keys); koffs = [0, len(keys[0]) + 1]
+def sfo(title, tid, cat="gd"):
+    keys, vals = [b"CATEGORY", b"TITLE", b"TITLE_ID"], [cat.encode() + b"\0", title.encode() + b"\0", tid.encode() + b"\0"]
+    ktab = b"".join(k + b"\0" for k in keys); koffs = [0, len(keys[0]) + 1, len(keys[0]) + len(keys[1]) + 2]
     while len(ktab) % 4: ktab += b"\0"
     ent, data = b"", b""
     for i, v in enumerate(vals):
@@ -60,11 +60,13 @@ def make(root, kind):
         browse_row(con, a, "CUSA00004", "Hidden Thing", visible=0)                     # hidden from the home screen: left out
         browse_row(con, a, "CUSA00005", "Season Pass", cat="ac")                        # add-on: left out
         browse_row(con, a, "CUSA00006", "Patch Only", cat="gp")                         # patch: left out
+        browse_row(con, a, "CUSA00007", "TubeView", cat="gde")                           # a video app, not a game
+        browse_row(con, b, "CUSA00008", "Web Telly", cat="gdk")                          # a web video app
         for t, n in (("CUSA00001", "Lanternfall"), ("CUSA00002", "Salt Road"), ("CUSA00003", "Gravel & Gold (only user two)")):
             appinfo(con, t, TITLE=n, CATEGORY="gd")
         con.execute("create table tbl_iconinfo_0279637799 (id INTEGER PRIMARY KEY, titleId TEXT, lastPlayedDate TEXT)")   # no play time column, as on a real PS4
         want = {"CUSA00001": ("Lanternfall", "2026-12-18 09:30:00"), "CUSA00002": ("Salt Road", "2026-11-02 18:00:00"),
-                "CUSA00003": ("Gravel & Gold (only user two)", None), "EMBR00001": ("emby_ps4", None)}
+                "CUSA00003": ("Gravel & Gold (only user two)", None), "EMBR00001": ("emby_ps4", None), "CUSA00007": ("TubeView", None), "CUSA00008": ("Web Telly", None)}
     elif kind == "legacy":
         con.execute(f"create table tbl_appbrowse ({COLS})")
         browse_row(con, "tbl_appbrowse", "CUSA00001", "Lanternfall", last="2026-12-10 21:00:00.000")
@@ -73,17 +75,17 @@ def make(root, kind):
     elif kind == "appinfo_only":
         # a firmware whose browse table is called something we have never seen: the title list in tbl_appinfo still tells the games
         con.execute("create table tbl_somethingelse (a TEXT, b TEXT)")
-        for t, n, c in (("CUSA00001", "Lanternfall", "gd"), ("CUSA00002", "Salt Road", "gd"), ("CUSA00009", "Update", "gp"), ("CUSA00008", "DLC", "ac"), ("NPXS20001", "Browser", "gda")):
+        for t, n, c in (("CUSA00001", "Lanternfall", "gd"), ("CUSA00002", "Salt Road", "gd"), ("CUSA00009", "Update", "gp"), ("CUSA00008", "DLC", "ac"), ("NPXS20001", "Browser", "gda"), ("CUSA00007", "TubeView", "gde")):
             appinfo(con, t, TITLE=n, CATEGORY=c)
-        want = {"CUSA00001": ("Lanternfall", None), "CUSA00002": ("Salt Road", None)}
+        want = {"CUSA00001": ("Lanternfall", None), "CUSA00002": ("Salt Road", None), "CUSA00007": ("TubeView", None)}
     elif kind == "folders_only":
         # no game list in the database at all: the installed folders and their param.sfo name the games
         con.execute("create table tbl_somethingelse (a TEXT, b TEXT)")
-        for t, n in (("CUSA00001", "Lanternfall"), ("CUSA00002", "Salt Road")):
+        for t, n, c in (("CUSA00001", "Lanternfall", "gd"), ("CUSA00002", "Salt Road", "gd"), ("CUSA00007", "TubeView", "gde")):
             os.makedirs(f"{root}/user/app/{t}"); open(f"{root}/user/app/{t}/app.pkg", "wb").write(b"x" * 1000)
-            os.makedirs(f"{root}/system_data/priv/appmeta/{t}"); open(f"{root}/system_data/priv/appmeta/{t}/param.sfo", "wb").write(sfo(n, t))
+            os.makedirs(f"{root}/system_data/priv/appmeta/{t}"); open(f"{root}/system_data/priv/appmeta/{t}/param.sfo", "wb").write(sfo(n, t, c))
         os.makedirs(f"{root}/user/app/NPXS20001")
-        want = {"CUSA00001": ("Lanternfall", None), "CUSA00002": ("Salt Road", None)}
+        want = {"CUSA00001": ("Lanternfall", None), "CUSA00002": ("Salt Road", None), "CUSA00007": ("TubeView", None)}
     con.commit(); con.close()
     return want
 
@@ -102,9 +104,12 @@ def run(kind):
         head = next((l for l in out if l.startswith("db_ok=")), "")
         for l in out:
             if l.startswith("game\t"):
-                f = l.split("\t"); got[f[1]] = (f[2], int(f[3]), int(f[4]), int(f[5]))
+                f = l.split("\t"); got[f[1]] = (f[2], int(f[3]), int(f[4]), int(f[5]), f[8])
         check(head.startswith("db_ok=1"), f"{kind}: database opened")
         check(set(got) == set(want), f"{kind}: games are exactly {sorted(want)} (found {sorted(got)})")
+        apps = {t for t in got if got[t][4] == "1"}
+        want_apps = {t for t in want if t in ("CUSA00007", "CUSA00008")}
+        check(apps == want_apps, f"{kind}: video apps are marked as apps, games are not (marked {sorted(apps)})")
         for tid, (name, last) in want.items():
             if tid in got:
                 check(got[tid][0] == name, f"{kind}: {tid} is called '{name}' (found '{got[tid][0]}')")

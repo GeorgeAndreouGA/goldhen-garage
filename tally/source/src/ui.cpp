@@ -387,8 +387,7 @@ std::string ui_fit(const std::string& s0, int size, int face, int max_w, int tra
     const char* dots = g_font[face_of(face)].has_ellipsis ? "\xE2\x80\xA6" : "...";
     int ell = ui_text_width(dots, size, face, tracking);
     while (!s.empty() && ui_text_width(s, size, face, tracking) + ell > max_w) {
-        s.pop_back();
-        while (!s.empty() && ((unsigned char)s.back() & 0xC0) == 0x80) s.pop_back();
+        utf8_pop_back(s);
     }
     while (!s.empty() && s.back() == ' ') s.pop_back();
     return s + dots;

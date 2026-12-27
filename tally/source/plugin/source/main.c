@@ -9,7 +9,8 @@
 //
 // Everything runs on a thread of its own, started after a delay, with the lowest priority: plugin_load itself
 // returns at once (work done there can stall the game's start). Time is counted from the process clock in small
-// steps, so a console in rest mode or a game stalled for a while is not counted as play.
+// steps, so a console in rest mode or a game stalled for a while is not counted as play. When the wall clock shows
+// that the console slept, the session is filed and a new one begins, so later play lands on its own day and hour.
 
 #include <stdio.h>
 #include <string.h>
@@ -22,7 +23,7 @@
 attr_public const char* g_pluginName = "tally_tracker";
 attr_public const char* g_pluginDesc = "Counts play time for the Tally app";
 attr_public const char* g_pluginAuth = "Tally";
-attr_public uint32_t g_pluginVersion = 0x00000100;  // 1.00
+attr_public uint32_t g_pluginVersion = 0x00000101;  // 1.01
 
 // The defaults are the real ones; the host test (tests/plugin_test.c) overrides them to run a session in a moment.
 #ifndef TALLY_DATA_DIR
@@ -43,6 +44,7 @@ attr_public uint32_t g_pluginVersion = 0x00000100;  // 1.00
 #define STEP_MS 1000       // how often the unloading flag is looked at
 #define WRITE_EVERY_S 15   // how often the running session is written down
 #define MAX_STEP_S 8       // a step longer than this was not play (rest mode, a stall): it counts as one second
+#define ASLEEP_S 300       // the wall clock moved this far in one step: the console slept, what follows is a new session
 
 static volatile int unloading = 0;
 static void* worker = NULL;
@@ -122,26 +124,40 @@ static void* track(void* arg) {
     sceKernelMkdir(DIR_PATH, 0777);
     finish_previous();
     long long last = mono_ms();
-    long long active = (last - loaded_at) / 1000;   // the delay counts: the game was running
-    const long long start = epoch_now() - active;
-    long long since_write = WRITE_EVERY_S;          // write at once, then every WRITE_EVERY_S
+    long long active_ms = last - loaded_at;         // the delay counts: the game was running
+    long long last_wall = epoch_now();
+    long long start = last_wall - active_ms / 1000;
+    long long since_write = WRITE_EVERY_S * 1000;   // write at once, then every WRITE_EVERY_S
     tlog("counting");
     while (!unloading) {
         sceKernelUsleep(STEP_MS * 1000);
         const long long now = mono_ms();
-        long long step = (now - last + 500) / 1000;
+        long long step = now - last;                // in ms: a busy game makes the sleeps overrun
         last = now;
         if (step < 0) {
             step = 0;
         }
-        active += step > MAX_STEP_S ? 1 : step;
-        since_write += step > MAX_STEP_S ? 1 : step;
-        if (since_write >= WRITE_EVERY_S) {
-            write_live(start, active);
+        if (step > MAX_STEP_S * 1000) {
+            step = STEP_MS;
+        }
+        const long long wall = epoch_now();
+        if (wall > 0) {
+            if (last_wall > 0 && wall - last_wall > ASLEEP_S) {
+                close_session(start, active_ms / 1000);
+                start = wall;
+                active_ms = 0;
+                since_write = WRITE_EVERY_S * 1000;
+            }
+            last_wall = wall;
+        }
+        active_ms += step;
+        since_write += step;
+        if (since_write >= WRITE_EVERY_S * 1000) {
+            write_live(start, active_ms / 1000);
             since_write = 0;
         }
     }
-    close_session(start, active);
+    close_session(start, active_ms / 1000);
     tlog("closed");
     return NULL;
 }

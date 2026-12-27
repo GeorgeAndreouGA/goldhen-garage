@@ -16,13 +16,14 @@ std::vector<Row> rows()
 {
     App& A = g_app;
     std::vector<Row> r(N_COUNT);
-    r[N_TRACKER] = {"Hour counter", A.tracker.installed() ? "A small GoldHEN plugin times every game you start. Press to remove it."
+    r[N_TRACKER] = {"Hour counter", A.tracker.outdated ? "An older counter is installed. Press to update it."
+                                   : A.tracker.installed() ? "A small GoldHEN plugin times every game you start. Press to remove it."
                                    : A.tracker.prx_present || A.tracker.ini_enabled ? "Half installed (plugin file or plugins.ini line is missing). Press to repair."
                                                                                      : "The PS4 keeps no hours. This adds a plugin that counts them.",
                     A.tracker.installed() ? "on" : "off", 1};
     r[N_HOURS] = {"Show time as", "Decimal hours or hours and minutes.", A.hm ? "14h 30m" : "14.5 h", 0};
     r[N_WEEK] = {"Week starts on", "For the calendar page.", A.week_sun ? "Sunday" : "Monday", 0};
-    r[N_HOMEBREW] = {"Show homebrew", "Apps like this one are left off the lists unless you ask.", A.homebrew ? "on" : "off", 1};
+    r[N_HOMEBREW] = {"Show apps and homebrew", "Video apps and homebrew are left out of lists and totals otherwise.", A.homebrew ? "on" : "off", 1};
     r[N_MUSIC] = {"Background music", music_available() ? "A quiet loop made up for this app." : "The console would not open a sound output.", A.music ? "on" : "off", 1};
     r[N_PICS] = {"Pictures in the month recap", "Screenshots from the console can be printed on the time capsule posters.", A.capsule_pics ? "on" : "off", 1};
     r[N_EXPORT] = {"Export to spreadsheet", "Two CSV files in /data/tally/export, and on a USB stick if one is in.", "", 2};
@@ -68,8 +69,10 @@ void draw_notes(NotesState& n)
     if (f.db_ok) ln.push_back(strf("app.db       %s%s", human_size(f.db_bytes).c_str(), f.wal ? ", log replayed" : ""));
     ln.push_back(f.console_playtime ? "hours        kept by the console" : "hours        not kept by this console");
     if (f.console_playtime) ln.push_back("             " + f.console_playtime_col);
-    std::string tr = !A.tracker.goldhen_dir ? "GoldHEN folder not found" : A.tracker.installed() ? "installed (restart to load)" : "not installed";
+    const bool silent = A.tracker.installed() && !A.ledger.has_tracked();
+    std::string tr = !A.tracker.goldhen_dir ? "GoldHEN folder not found" : A.tracker.outdated ? "installed, an older one" : silent ? "installed, nothing counted yet" : A.tracker.installed() ? "installed" : "not installed";
     ln.push_back("tracker      " + tr);
+    if (silent) ln.push_back("             is Plugin Loader on in GoldHEN?");
     if (A.ledger.has_tracked()) ln.push_back(strf("history      %d sessions since %s", (int)A.ledger.sessions().size(), fmt_date_short(day_of(A.ledger.tracked_since())).c_str()));
     else ln.push_back("history      nothing counted yet");
     const CapsuleFacts& cf = capsule_facts();
@@ -105,10 +108,25 @@ void draw_notes(NotesState& n)
     draw_hints({{BTN_UP | BTN_DOWN, "choose"}, {BTN_ACCEPT, "change"}, {BTN_L1, "previous page"}, {BTN_R1, "next page"}, {BTN_OPTIONS, "quit"}});
 }
 
+// GoldHEN ships with plugin loading off; without it the counter is never started and nothing is counted.
+static const char* LOADER_HINT = "In GoldHEN's menu, under Plugin Settings, \"Enable Plugin Loader\" must be on.";
+
+void offer_tracker_update(const std::function<void()>& behind)
+{
+    App& A = g_app;
+    if (!confirm_dialog("Update the hour counter?", "This version of Tally has a better counter than the one installed: play after rest mode now lands on the day it happened. "
+                        "Nothing already counted changes.", "update", "not now", behind)) return;
+    std::string msg;
+    bool ok = tracker_install(A.prx, msg);
+    message_dialog(ok ? "Counter updated" : "Could not update it", ok ? "The new counter is in place. Restart the console so GoldHEN picks it up." : msg, behind);
+    A.reload();
+}
+
 static void toggle_tracker(NotesState& n)
 {
     App& A = g_app;
     auto behind = [&] { draw_notes(n); };
+    if (A.tracker.outdated) { offer_tracker_update(behind); return; }
     if (A.tracker.installed()) {
         if (!confirm_dialog("Turn the hour counter off?", "This deletes tally_tracker.prx from GoldHEN's plugin folder and takes its line out of plugins.ini. The hours already counted stay.", "turn off", "keep it", behind)) return;
         std::string msg;
@@ -124,7 +142,7 @@ static void toggle_tracker(NotesState& n)
         if (!confirm_dialog("Turn the hour counter on?", body, "turn on", "not now", behind)) return;
         std::string msg;
         bool ok = tracker_install(A.prx, msg);
-        message_dialog(ok ? "Counter installed" : "Could not install it", ok ? msg + "\nRestart the console now. Games you start after that are timed, and the hours show up here." : msg, behind);
+        message_dialog(ok ? "Counter installed" : "Could not install it", ok ? msg + "\nRestart the console now. " + LOADER_HINT + " Games you start after that are timed." : msg, behind);
     }
     A.reload();
 }
@@ -140,7 +158,7 @@ void notes_input(NotesState& n, uint32_t b)
     case N_TRACKER: toggle_tracker(n); break;
     case N_HOURS: A.hm = !A.hm; setting_set("hm", A.hm ? "1" : "0"); break;
     case N_WEEK: A.week_sun = !A.week_sun; setting_set("week_sun", A.week_sun ? "1" : "0"); break;
-    case N_HOMEBREW: A.homebrew = !A.homebrew; setting_set("homebrew", A.homebrew ? "1" : "0"); A.build_views(); break;
+    case N_HOMEBREW: A.homebrew = !A.homebrew; setting_set("homebrew", A.homebrew ? "1" : "0"); A.reload(); break;
     case N_PICS: A.capsule_pics = !A.capsule_pics; setting_set("capsule_pics", A.capsule_pics ? "1" : "0"); break;
     case N_MUSIC: A.music = !A.music; setting_set("music", A.music ? "1" : "0"); music_set_enabled(A.music); break;
     case N_EXPORT: {

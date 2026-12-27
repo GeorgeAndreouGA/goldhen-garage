@@ -116,6 +116,16 @@ std::string fmt_ago(int64_t from_day, int64_t today)
     if (n == 1) return "yesterday";
     if (n < 14) return strf("%lld days ago", (long long)n);
     if (n < 60) return strf("%lld weeks ago", (long long)(n / 7));
-    if (n < 700) return strf("%lld months ago", (long long)(n * 12 / 365));
+    if (n < 700) return strf("%lld months ago", (long long)((n + 1) * 12 / 365));
     return strf("%.1f years ago", n / 365.25);
+}
+
+std::string fmt_amount(int64_t secs) { return secs < 3600 ? fmt_hours(secs, false) : fmt_hours(secs, false) + " hours"; }
+
+std::string month_compare(int64_t secs, int64_t before, bool partial)
+{
+    const int64_t d = secs - before, a = d < 0 ? -d : d;
+    if (a < 60) return "About the same as the month before.";
+    std::string s = fmt_amount(a) + (d > 0 ? " more" : " fewer");
+    return partial ? "So far " + s + " than the whole month before." : s + " than the month before.";
 }
