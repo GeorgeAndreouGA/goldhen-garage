@@ -86,9 +86,12 @@ struct Font {
     bool has_ellipsis = false;
 };
 static Font g_font[F_FACES];
+// None of the faces has Greek (a few carry a stray omega or pi): GFS Didot draws all of it, so a word is in one face.
+static Font g_greek;
 
 struct Glyph {
     int w = 0, h = 0, xoff = 0, yoff = 0, adv = 0, idx = 0;
+    bool greek = false;   // from the Greek face: no kerning against the page face
     std::vector<unsigned char> bmp;
 };
 static std::map<uint64_t, Glyph> g_glyphs;
@@ -96,15 +99,34 @@ static std::map<uint64_t, Glyph> g_glyphs;
 int ui_face_ok(int face) { return face >= 0 && face < F_FACES && g_font[face].ok ? face : (int)F_TYPE; }
 static int face_of(int face) { return ui_face_ok(face); }
 
+static bool is_greek(uint32_t cp) { return (cp >= 0x370 && cp <= 0x3FF) || (cp >= 0x1F00 && cp <= 0x1FFF); }
+
+// How much to scale the Greek face so that its small letters stand as tall as the page face's (the felt pen has a tiny x,
+// so that one is matched on capitals).
+static float greek_scale(int face)
+{
+    const int probe = face == F_HAND ? 'H' : 'x';
+    int x0, y0, x1, y1, a0, b0, a1, b1;
+    stbtt_GetCodepointBox(&g_font[face].info, probe, &x0, &y0, &x1, &y1);
+    stbtt_GetCodepointBox(&g_greek.info, probe, &a0, &b0, &a1, &b1);
+    return y1 > 0 && b1 > 0 ? (float)y1 / b1 : 1.0f;   // multiplies the page face's pixel scale (units to pixels)
+}
+
 static const Glyph& glyph(uint32_t cp, int size, int face)
 {
     face = face_of(face);
     uint64_t key = ((uint64_t)face << 40) | ((uint64_t)size << 24) | cp;
     auto it = g_glyphs.find(key);
     if (it != g_glyphs.end()) return it->second;
-    Font& f = g_font[face];
+    Font& page = g_font[face];
     Glyph g;
-    float sc = stbtt_ScaleForPixelHeight(&f.info, (float)size);
+    float sc = stbtt_ScaleForPixelHeight(&page.info, (float)size);
+    int asc, desc, gap;
+    stbtt_GetFontVMetrics(&page.info, &asc, &desc, &gap);
+    const int baseline = (int)(asc * sc);
+    g.greek = is_greek(cp) && g_greek.ok && stbtt_FindGlyphIndex(&g_greek.info, (int)cp) != 0;
+    Font& f = g.greek ? g_greek : page;
+    if (g.greek) sc *= greek_scale(face);
     int idx = stbtt_FindGlyphIndex(&f.info, (int)cp);
     if (idx == 0 && cp > 127) idx = stbtt_FindGlyphIndex(&f.info, '?');
     g.idx = idx;
@@ -116,24 +138,24 @@ static const Glyph& glyph(uint32_t cp, int size, int face)
     g.w = x1 - x0;
     g.h = y1 - y0;
     g.xoff = x0;
-    int asc, desc, gap;
-    stbtt_GetFontVMetrics(&f.info, &asc, &desc, &gap);
-    g.yoff = (int)(asc * sc) + y0;
+    g.yoff = baseline + y0;   // both faces stand on the page face's baseline
     if (g.w > 0 && g.h > 0) {
         g.bmp.resize((size_t)g.w * g.h);
         stbtt_MakeGlyphBitmap(&f.info, g.bmp.data(), g.w, g.h, g.w, sc, sc, idx);
     }
+    if (g.greek && face != F_TYPE && g.w > 0 && g.h > 0) {
+        // the Greek face is light next to the headline, bold and felt-pen faces: each stroke is laid twice, a little apart
+        const int extra = std::max(1, size / 32), w = g.w + extra;
+        std::vector<unsigned char> heavy((size_t)w * g.h, 0);
+        for (int y = 0; y < g.h; y++)
+            for (int x = 0; x < w; x++)
+                for (int k = 0; k <= extra; k++)
+                    if (x - k >= 0 && x - k < g.w) heavy[(size_t)y * w + x] = std::max(heavy[(size_t)y * w + x], g.bmp[(size_t)y * g.w + x - k]);
+        g.bmp.swap(heavy);
+        g.w = w;
+        g.adv += extra;
+    }
     return g_glyphs[key] = g;
-}
-
-static uint32_t next_cp(const std::string& s, size_t& i)
-{
-    unsigned char c = (unsigned char)s[i++];
-    if (c < 0x80) return c;
-    int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
-    uint32_t cp = c & (0x3F >> extra);
-    for (int k = 0; k < extra && i < s.size(); k++) cp = (cp << 6) | ((unsigned char)s[i++] & 0x3F);
-    return cp;
 }
 
 static bool load_font(Font& f, const std::string& path)
@@ -154,15 +176,15 @@ static int text_run(const std::string& s, int x, int y, int size, int face, int 
     float sc = stbtt_ScaleForPixelHeight(&g_font[face].info, (float)size);
     int pen = x, prev = 0;
     for (size_t i = 0; i < s.size();) {
-        const Glyph& g = glyph(next_cp(s, i), size, face);
-        if (prev) pen += (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[face].info, prev, g.idx) * sc + 0.5f);
+        const Glyph& g = glyph(utf8_next(s, i), size, face);
+        if (prev && !g.greek) pen += (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[face].info, prev, g.idx) * sc + 0.5f);
         for (int gy = 0; gy < g.h; gy++)
             for (int gx = 0; gx < g.w; gx++) {
                 unsigned a = g.bmp[(size_t)gy * g.w + gx];
                 if (a) sink(pen + g.xoff + gx, y + g.yoff + gy, a);
             }
         pen += g.adv + tracking;
-        prev = g.idx;
+        prev = g.greek ? 0 : g.idx;
     }
     return pen - x - (s.empty() ? 0 : tracking);
 }
@@ -178,10 +200,10 @@ int ui_text_width(const std::string& s, int size, int face, int tracking)
     float sc = stbtt_ScaleForPixelHeight(&g_font[face].info, (float)size);
     int w = 0, prev = 0;
     for (size_t i = 0; i < s.size();) {
-        const Glyph& g = glyph(next_cp(s, i), size, face);
-        if (prev) w += (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[face].info, prev, g.idx) * sc + 0.5f);
+        const Glyph& g = glyph(utf8_next(s, i), size, face);
+        if (prev && !g.greek) w += (int)floorf(stbtt_GetGlyphKernAdvance(&g_font[face].info, prev, g.idx) * sc + 0.5f);
         w += g.adv + tracking;
-        prev = g.idx;
+        prev = g.greek ? 0 : g.idx;
     }
     return s.empty() ? 0 : w - tracking;
 }
@@ -210,9 +232,10 @@ std::string ui_printable(const std::string& s, int face)
     std::string o;
     for (size_t i = 0; i < s.size();) {
         size_t j = i;
-        uint32_t cp = next_cp(s, i);
+        uint32_t cp = utf8_next(s, i);
         if (cp < 0x20) continue;
-        if (cp < 0x80 || stbtt_FindGlyphIndex(&g_font[face].info, (int)cp)) o.append(s, j, i - j);
+        if (cp < 0x80 || stbtt_FindGlyphIndex(&g_font[face].info, (int)cp) || (is_greek(cp) && g_greek.ok && stbtt_FindGlyphIndex(&g_greek.info, (int)cp)))
+            o.append(s, j, i - j);
     }
     // collapse the gaps left by removed glyphs
     std::string r;
@@ -699,6 +722,7 @@ bool ui_load_fonts(const std::string& font_dir, std::string& err)
             return false;
         }
     }
+    load_font(g_greek, path_join(font_dir, "GFSDidot-Regular.ttf"));   // without it Greek is left out
     return true;
 }
 

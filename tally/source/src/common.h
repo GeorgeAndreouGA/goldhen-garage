@@ -7,7 +7,7 @@
 #include <vector>
 
 #define APP_NAME    "Tally"
-#define APP_VERSION "1.03"
+#define APP_VERSION "1.04"
 
 // Logging: goes to stdout (GoldHEN klog on console) and to the log file.
 void log_init(const std::string& path);
@@ -23,6 +23,11 @@ std::string path_dirname(const std::string& p);
 std::string sanitize_name(const std::string& s);
 std::string trim(const std::string& s);
 void utf8_pop_back(std::string& s);   // drops the last character, all of its bytes
+uint32_t utf8_next(const std::string& s, size_t& i);   // the code point at i, and i moved past it
+void utf8_append(std::string& s, uint32_t cp);
+size_t utf8_length(const std::string& s);              // characters, not bytes
+// For sorting and matching names: lower case, and Greek without its accents (capitals are often written without them).
+std::string text_fold(const std::string& s);
 std::string plural(int64_t n, const char* one, const char* many);   // "1 day", "3 days"
 std::string ordinal(int n);                                        // "1st", "2nd", "23rd"
 const char* sys_err(int e);   // strerror() that is correct on PS4

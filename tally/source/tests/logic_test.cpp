@@ -5,6 +5,8 @@
 #include "platform.h"
 #include "timeutil.h"
 #include "tracker.h"
+#include "ui.h"
+#include "ui_internal.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -163,6 +165,25 @@ static void test_words()
     CHECK(month_compare(3600, 9000, true) == "So far 1.5 hours fewer than the whole month before.");
 }
 
+// Greek game and trophy names are drawn with real letters in every face that prints a name (run from tally/source).
+static void test_greek()
+{
+    std::string err;
+    CHECK(ui_load_fonts("assets/fonts", err));
+    const std::string name = "Ο Άρχοντας των Ωκεανών ΙΙ";
+    const std::string trophy = "Πρώτο βήμα: όλες οι ψυχές, ΐ ΰ Ϊ";
+    auto picture = [](const std::string& s, int face) {
+        std::set<std::pair<int, int>> px;
+        ui_glyph_run(s, 0, 0, 48, face, 0, [&](int x, int y, unsigned a) { if (a > 128) px.insert({x, y}); });
+        return px;
+    };
+    for (int face : {F_HEAD, F_HEAD_IT, F_TYPE, F_TYPE_BOLD, F_HAND}) {
+        CHECK(ui_printable(name, face) == name);
+        CHECK(ui_printable(trophy, face) == trophy);
+        CHECK(!picture("Ψ", face).empty() && picture("Ψ", face) != picture("?", face) && picture("Ω", face) != picture("?", face));
+    }
+}
+
 static void test_apps()
 {
     std::string dir = "/tmp/tally-logic-test/apps";
@@ -217,6 +238,7 @@ int main()
     test_ledger();
     test_live();
     test_words();
+    test_greek();
     test_apps();
     test_tracker_update();
     if (g_fail) { printf("%d check(s) failed\n", g_fail); return 1; }

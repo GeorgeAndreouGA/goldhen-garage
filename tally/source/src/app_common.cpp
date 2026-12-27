@@ -285,7 +285,8 @@ static std::string csv_field(const std::string& s)
 
 std::string export_csv(bool& ok)
 {
-    std::string sessions = "date,start_time,title_id,title,minutes\n", games = "title_id,title,installed,hours,sessions,days_played,last_played,size_gb\n";
+    // the byte order mark tells a spreadsheet the file is UTF-8; without it Greek and accented names come out as gibberish
+    std::string sessions = "\xEF\xBB\xBF" "date,start_time,title_id,title,minutes\n", games = "\xEF\xBB\xBF" "title_id,title,installed,hours,sessions,days_played,last_played,size_gb\n";
     for (const Session& s : g_app.ledger.sessions()) {
         int64_t d = day_of(s.start);
         Civil c = civil_from_days(d);
