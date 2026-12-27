@@ -5,7 +5,7 @@
 # First run ./deps/build-deps.sh (mbedTLS) and ./deps/build-fdk.sh ps4 once; set OO_PS4_TOOLCHAIN.
 
 TITLE       := Longwave
-VERSION     := 1.02
+VERSION     := 1.03
 TITLE_ID    := LWAV00001
 CONTENT_ID  := IV0000-LWAV00001_00-LONGWAVEPS400000
 

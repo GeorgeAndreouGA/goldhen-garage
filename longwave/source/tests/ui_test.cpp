@@ -65,6 +65,23 @@ int main()
         snprintf(what, sizeof(what), "a long name is cut between letters: %s (%d of %d widths broken)", n, broken, cuts);
         check(what, cuts > 5 && broken == 0);
     }
+    // song titles arrive in whatever the broadcaster's software writes; (bytes, station's country, what the screen should get)
+    const struct { const char* what; const char* in; const char* cc; const char* want; } text[] = {
+        {"UTF-8 stays as it is", "\xCE\x91 - b", "GR", "\xCE\x91 - b"},
+        {"a Greek station's Windows-1253 title", "\xC4\xC5\xCD \xC5\xD7\xD9 \xD0\xCF\xCB\xCB\xC1", "GR", "ΔΕΝ ΕΧΩ ΠΟΛΛΑ"},
+        {"the same with accents, from Cyprus", "\xA2\xF3\xF4\xE1 \xFC\xEB\xE1", "CY", "Άστα όλα"},
+        {"a Russian station's Windows-1251 title", "\xCC\xE0\xFF\xEA - \xB8\xEB\xEA\xE0", "RU", "Маяк - ёлка"},
+        {"a Latin title on a Greek station stays Latin", "Bj\xF6rk - Caf\xE9", "GR", "Björk - Café"},
+        {"Latin-1 elsewhere", "Caf\xE9 Cr\xE9\xE9" "e", "FR", "Café Créée"},
+        {"a Windows apostrophe and dash are kept", "Don\x92t Stop \x96 Now", "GB", "Don’t Stop – Now"},
+        {"UTF-8 cut off in the middle of a letter", "\xCE\x9C\xCE\xB1\xCF", "GR", "Μα"},
+    };
+    for (const auto& c : text) {
+        const std::string got = to_utf8(c.in, c.cc);
+        char what[200];
+        snprintf(what, sizeof(what), "%s: \"%s\"", c.what, got.c_str());
+        check(what, got == c.want);
+    }
     check("the stick at rest is nothing", ui_stick_buttons(128, 128) == 0 && ui_stick_buttons(150, 90) == 0);
     check("the stick pushed straight", ui_stick_buttons(0, 128) == BTN_LEFT && ui_stick_buttons(255, 128) == BTN_RIGHT &&
                                        ui_stick_buttons(128, 0) == BTN_UP && ui_stick_buttons(128, 255) == BTN_DOWN);

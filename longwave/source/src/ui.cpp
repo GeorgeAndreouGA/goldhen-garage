@@ -82,7 +82,10 @@ static const Glyph& glyph(uint32_t cp, int size, int face)
     Font* fp = &g_font[face];
     Glyph g;
     int idx = stbtt_FindGlyphIndex(&fp->info, (int)cp);
-    if (idx == 0 && cp > 127 && g_fallback.ok) {
+    // The set's faces carry a few Greek letters as signs (Delta, Omega, mu, pi), so a Greek word would be set in two typefaces:
+    // all of Greek comes from the fallback.
+    const bool greek = cp >= 0x370 && cp < 0x400;
+    if ((idx == 0 || greek) && cp > 127 && g_fallback.ok) {
         int fi = stbtt_FindGlyphIndex(&g_fallback.info, (int)cp);
         if (fi) { fp = &g_fallback; idx = fi; g.fb = true; }
     }
