@@ -41,6 +41,13 @@ std::string platform_system_data_root();
 // Writable app data folder. "/data/uplink" on PS4.
 std::string platform_data_dir();
 
+// Free bytes on the drive that holds path (a folder that exists). False when the system cannot say.
+bool platform_free_space(const std::string& path, uint64_t& out);
+
+// Closes the app. Use instead of returning from main(): the console's kernel refuses a plain exit from an app and shows a
+// crash message, so the system is asked to close it. On the host it just returns code.
+int platform_exit(int code);
+
 // Pop-up notification in the PS4 corner (stdout on host).
 void platform_notify(const std::string& msg);
 

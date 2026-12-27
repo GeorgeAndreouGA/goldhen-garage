@@ -24,6 +24,7 @@ struct MegaUploadState {
     uint64_t offset = 0;             // bytes the server has accepted so far (always at a MAC chunk boundary)
     uint64_t size = 0;
     int64_t mtime = 0;
+    std::string completion;          // MEGA's receipt for the last chunk: with it, only the final step is left to do
     bool valid() const { return !url.empty() && key.size() == 16 && nonce.size() == 8 && file_mac.size() == 16; }
     std::string to_json() const;
     static bool from_json(const std::string& s, MegaUploadState& out);
@@ -59,8 +60,12 @@ public:
     MegaLogin login_2fa(const std::string& mfa, std::string& err);
     bool resume(const MegaSession& s, std::string& err);  // checks that the stored session still works
     const MegaSession& session() const { return sess_; }
+    // True after resume() failed because MEGA no longer accepts the session (not for network or certificate trouble).
+    bool session_lost() const { return session_lost_; }
 
-    // Finds (or creates) a folder with this name directly under the Cloud Drive root. Returns its handle.
+    // The upload folder. handle may hold the one used last time: it is kept while that folder is still somewhere in the Cloud
+    // Drive (renamed or moved is fine; deleted to the Rubbish Bin is not). Otherwise a folder of this name directly under the
+    // Cloud Drive is found, or made.
     bool find_or_create_folder(const std::string& name, std::string& handle, std::string& err);
 
     // Uploads one file as <parent>/<name>. progress(bytes_done, bytes_total).
@@ -98,6 +103,8 @@ public:
 
 private:
     MegaSession sess_;
+    std::string user_;               // our own user handle, to pick our key on shared folders
+    bool session_lost_ = false;
     uint32_t seq_ = 0;
     int last_api_code_ = 0;
 
@@ -109,11 +116,12 @@ private:
     std::vector<uint8_t> pend_pw_key_;
     std::string pend_uh_;
     bool finish_login(cJSON* reply, const std::vector<uint8_t>& pw_key, std::string& err);
-    bool list_top_folders(std::string& root, std::vector<std::pair<std::string, std::string>>& named, std::string& err);
+    struct Folder { std::string h, p, k, a, u; int t; };
+    bool list_folders(std::vector<Folder>& out, std::string& err);
     // Streams the "f" node listing and hands every node object (as JSON text) to on_object.
     bool fetch_nodes(const std::function<void(const std::string&)>& on_object, std::string& err);
     struct TreeNode {
-        std::string h, p, k, a;   // handle, parent, key as sent (owner:key), attributes as sent
+        std::string h, p, k, a, u;   // handle, parent, key as sent (owner:key), attributes as sent, owner
         int t = 0;                // 0 file, 1 folder, 2 Cloud Drive, 3 inbox, 4 rubbish
         uint64_t s = 0;
         int64_t ts = 0;
@@ -125,3 +133,6 @@ private:
 };
 
 constexpr int kMegaLocalError = -1000;
+
+// Where the API lives. Only the tests change it (tests/mock_mega.py).
+std::string& mega_api_url();

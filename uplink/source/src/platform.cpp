@@ -9,11 +9,13 @@
 #include <arpa/inet.h>
 
 #ifdef __PS4__
+#include <sys/statfs.h>
 #include <orbis/libkernel.h>
 #include <orbis/Sysmodule.h>
 #include <orbis/UserService.h>
 #include <orbis/NetCtl.h>
 #include <orbis/CommonDialog.h>
+#include <orbis/SystemService.h>
 extern "C" {
 // From third_party/libjbc/jailbreak.h (that header brings its own libc typedefs, so it is not included here).
 struct jbc_cred {
@@ -32,6 +34,7 @@ int sceNetInit(void);
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <sys/random.h>
+#include <sys/statvfs.h>
 #endif
 
 // mbedTLS entropy source (MBEDTLS_ENTROPY_HARDWARE_ALT): the console has no /dev/urandom we can rely on.
@@ -100,6 +103,13 @@ bool platform_init(std::string& err)
 
 void platform_shutdown() {}
 
+int platform_exit(int code)
+{
+    sceSystemServiceLoadExec("exit", nullptr);
+    for (int i = 0; i < 50; i++) usleep(100000);   // the system takes a moment to close us
+    return code;
+}
+
 bool platform_net_info(NetInfo& out)
 {
     out = NetInfo();   // a failed read must not leave the last answer ("online") standing
@@ -124,6 +134,17 @@ std::string platform_display_path(const std::string& p) { return p; }
 std::string platform_home_root() { return "/user/home"; }
 std::vector<std::string> platform_appmeta_roots() { return {"/user/appmeta", "/system_data/priv/appmeta"}; }
 std::string platform_data_dir() { return "/data/uplink"; }
+
+// OpenOrbis' statvfs() is a stub: it reports success and never fills in the caller's struct. statfs() is real. It returns
+// the number of the descriptor it opened and closed again, so only a negative value means failure.
+bool platform_free_space(const std::string& path, uint64_t& out)
+{
+    struct statfs s;
+    memset(&s, 0, sizeof(s));
+    if (statfs(path.c_str(), &s) < 0 || s.f_bsize == 0 || s.f_blocks == 0 || s.f_bavail <= 0) return false;
+    out = (uint64_t)s.f_bavail * s.f_bsize;
+    return true;
+}
 std::string platform_system_data_root() { return "/system_data"; }
 
 void platform_notify(const std::string& msg)
@@ -155,6 +176,7 @@ static std::string host_root()
 
 bool platform_init(std::string& err) { (void)err; return true; }
 void platform_shutdown() {}
+int platform_exit(int code) { return code; }
 std::string platform_net_status() { return "host build"; }
 
 bool platform_net_info(NetInfo& out)
@@ -194,6 +216,13 @@ std::string platform_display_path(const std::string& p)   // what the console wo
 std::string platform_home_root() { return host_root() + "/user/home"; }
 std::vector<std::string> platform_appmeta_roots() { return {host_root() + "/user/appmeta"}; }
 std::string platform_data_dir() { return host_root() + "/data/uplink"; }
+bool platform_free_space(const std::string& path, uint64_t& out)
+{
+    struct statvfs s;
+    if (statvfs(path.c_str(), &s) != 0 || s.f_frsize == 0) return false;
+    out = (uint64_t)s.f_bavail * s.f_frsize;
+    return true;
+}
 std::string platform_system_data_root() { return host_root() + "/system_data"; }
 void platform_notify(const std::string& msg) { printf("[notify] %s\n", msg.c_str()); }
 int platform_initial_user() { return 0x10000000; }

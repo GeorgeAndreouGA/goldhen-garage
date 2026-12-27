@@ -2,7 +2,6 @@
 #include "platform.h"
 
 #include <sys/time.h>
-#include <sys/statvfs.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -12,6 +11,7 @@ namespace {
 
 const int kMaxDepth = 8;
 const size_t kMaxFiles = 20000;
+const char kPart[] = ".uplink-part";   // a name of our own: a received "something.part" is an ordinary file
 
 pthread_t g_thread;
 bool g_running = false;
@@ -113,8 +113,22 @@ void* run(void* arg)
 
     set_stage(st, "connecting", p->title());
     std::string err;
-    bool ready = p->browse_open(uc, err);
-    if (!ready) { add_error(st, err.empty() ? "could not connect" : err); }
+    bool ready = false;
+    for (int attempt = 0; attempt < 3 && !st->cancel; attempt++) {
+        if (attempt > 0) {
+            logf("could not connect (%s), trying again", err.c_str());
+            for (int w = 0; w < 12 && !st->cancel; w++) usleep(250000);
+        }
+        err.clear();
+        ready = p->browse_open(uc, err);
+        if (ready || !cloud_error_is_transient(err)) break;
+    }
+    if (!ready && !st->cancel) add_error(st, err.empty() ? "could not connect" : err);
+    // made once: if it disappears later (a USB drive pulled out) it is not made again on whatever is there instead
+    if (ready && !local_mkdirs(j->dest)) {
+        add_error(st, "cannot make the folder " + platform_display_path(j->dest) + " (" + sys_err(errno) + ")");
+        ready = false;
+    }
 
     for (size_t i = 0; ready && i < j->items.size() && !st->cancel; i++) {
         RecvItem& it = j->items[i];
@@ -125,6 +139,10 @@ void* run(void* arg)
         st->note.clear();
         pthread_mutex_unlock(&st->lock);
         set_stage(st, "downloading", it.rel);
+        if (!local_is_dir(j->dest)) {
+            add_error(st, "The destination folder is gone (was the USB drive pulled out?), so the rest was not received.");
+            break;
+        }
 
         std::string target = path_join(j->dest, it.rel);
         std::string dir = path_dirname(target);
@@ -134,10 +152,9 @@ void* run(void* arg)
             pthread_mutex_lock(&st->lock); st->done = finished_bytes; pthread_mutex_unlock(&st->lock);
             continue;
         }
-        // Room for it? statvfs on the console can say nothing useful; a zero answer counts as "unknown".
-        struct statvfs sv;
-        if (it.e.size > 0 && statvfs(dir.c_str(), &sv) == 0 && sv.f_frsize != 0 && sv.f_bavail != 0) {
-            uint64_t freeb = (uint64_t)sv.f_bavail * sv.f_frsize;
+        // Room for it? When the console cannot say, the write itself fails if it must.
+        uint64_t freeb = 0;
+        if (it.e.size > 0 && platform_free_space(dir, freeb)) {
             if (freeb < it.e.size + (16u << 20)) {
                 add_error(st, strf("%s: not enough free space (%s needed, %s free)", it.rel.c_str(), human_size(it.e.size).c_str(), human_size(freeb).c_str()));
                 finished_bytes += it.e.size;
@@ -146,7 +163,7 @@ void* run(void* arg)
             }
         }
 
-        std::string part = target + ".part";
+        std::string part = target + kPart;
         unlink(part.c_str());   // a leftover from an earlier run is not trusted; retries inside this run do carry on from it
         uc.progress = [&](uint64_t d, uint64_t t) {
             pthread_mutex_lock(&st->lock);
@@ -234,12 +251,17 @@ void download_wait()
     if (g_running) { pthread_join(g_thread, nullptr); g_running = false; }
 }
 
-void download_clean_partials(const std::string& dest_dir)
+static void clean_partials(const std::string& dir, int depth)
 {
     std::vector<LocalEntry> ents;
-    if (!local_list(dest_dir, ents)) return;
+    if (!local_list(dir, ents)) return;
+    const size_t n = sizeof(kPart) - 1;
     for (auto& e : ents) {
-        if (e.dir || e.name.size() < 6 || e.name.compare(e.name.size() - 5, 5, ".part") != 0) continue;
-        if (unlink(path_join(dest_dir, e.name).c_str()) == 0) logf("removed a half-finished download: %s", e.name.c_str());
+        std::string full = path_join(dir, e.name);
+        if (e.dir) { if (depth < kMaxDepth) clean_partials(full, depth + 1); continue; }
+        if (e.name.size() <= n || e.name.compare(e.name.size() - n, n, kPart) != 0) continue;
+        if (unlink(full.c_str()) == 0) logf("removed a half-finished download: %s", e.name.c_str());
     }
 }
+
+void download_clean_partials(const std::string& dest_dir) { clean_partials(dest_dir, 0); }

@@ -3,7 +3,6 @@
 #include "platform.h"
 
 #include <sys/time.h>
-#include <sys/statvfs.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -80,8 +79,17 @@ void* run(void* arg)
 
     set(st, "connecting", p->title());
     std::string err;
-    bool prepared = p->prepare(uc, err);
-    if (!prepared) {
+    bool prepared = false;
+    for (int attempt = 0; attempt < 3 && !st->cancel; attempt++) {
+        if (attempt > 0) {
+            logf("could not connect (%s), trying again", err.c_str());
+            for (int w = 0; w < 12 && !st->cancel; w++) usleep(250000);
+        }
+        err.clear();
+        prepared = p->prepare(uc, err);
+        if (prepared || !transient_failure(err)) break;
+    }
+    if (!prepared && !st->cancel) {
         pthread_mutex_lock(&st->lock);
         st->errors.push_back(err.empty() ? "could not connect" : err);
         st->note.clear();
@@ -104,10 +112,8 @@ void* run(void* arg)
             std::string dir = platform_data_dir() + "/tmp";
             local_mkdirs(dir);
             // make room: a zip as big as the folder lands next to our data
-            struct statvfs sv;
-            // statvfs on the console may report nothing useful; a zero answer is treated as "unknown" and the write itself will fail if it must
-            if (statvfs(dir.c_str(), &sv) == 0 && sv.f_frsize != 0 && sv.f_bavail != 0) {
-                uint64_t freeb = (uint64_t)sv.f_bavail * sv.f_frsize;
+            uint64_t freeb = 0;
+            if (platform_free_space(dir, freeb)) {   // when the console cannot say, the write itself fails if it must
                 if (freeb < it.size + (64u << 20)) {
                     pthread_mutex_lock(&st->lock);
                     st->errors.push_back(strf("%s: not enough free space for the temporary zip (%s needed, %s free)", it.name.c_str(),
@@ -118,7 +124,7 @@ void* run(void* arg)
                     continue;
                 }
             }
-            tmp_zip = dir + "/" + safe_remote_name(it.name) + ".zip";
+            tmp_zip = dir + "/" + safe_local_name(it.name + ".zip");   // shortened if the name is too long for the console
             std::string zerr;
             bool zok = zip_folder(it.path, tmp_zip, it.name, [&](uint64_t d, uint64_t) {
                 pthread_mutex_lock(&st->lock);
@@ -142,8 +148,8 @@ void* run(void* arg)
             pthread_mutex_lock(&st->lock);
             st->file_size = zsize;
             st->file_done = 0;
-            // the zip is a little bigger than the folder: keep the overall bar honest
-            if (zsize > it.size) st->all += zsize - it.size;
+            // the zip is not exactly the size of the folder: keep the overall bar honest
+            st->all = st->all - it.size + zsize;
             pthread_mutex_unlock(&st->lock);
             it.size = zsize;
         }

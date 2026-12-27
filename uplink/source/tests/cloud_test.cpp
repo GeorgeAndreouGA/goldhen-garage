@@ -1,7 +1,8 @@
 // Drives the Drive / OneDrive / Dropbox providers against tests/mock_cloud.py.
-//   cloud_test <cacert.pem> <port> <workdir> [resume | recv | noscope]
+//   cloud_test <cacert.pem> <port> <workdir> [resume | recv | noscope | nowrite | trashed]
 //   (default: sign in and upload; resume: upload again after a restart; recv: browse and download everything the mock
-//   serves from $MOCK_LIB into <workdir>/recv; noscope: Dropbox answers missing_scope)
+//   serves from $MOCK_LIB into <workdir>/recv; noscope: Dropbox answers missing_scope; nowrite: Dropbox refuses uploads;
+//   trashed: the user has put the Drive folder in the trash since the last upload)
 #include "../src/cloud.h"
 #include "../src/net.h"
 #include "../src/store.h"
@@ -65,6 +66,7 @@ int main(int argc, char** argv)
     std::string port = argv[2], work = argv[3];
     std::string mode = argc > 4 ? argv[4] : "";
     bool resume = mode == "resume", recv = mode == "recv", noscope = mode == "noscope";
+    bool nowrite = mode == "nowrite", trashed = mode == "trashed";
     mkdir(work.c_str(), 0755);
     log_init(work + "/log.txt");
     write_text_file(work + "/clients.json", "{\"google.client_id\":\"cid\",\"google.client_secret\":\"sec\",\"microsoft.client_id\":\"mid\",\"dropbox.app_key\":\"dkey\"}");
@@ -112,6 +114,30 @@ int main(int argc, char** argv)
             walk(p, id, "", work + "/recv/" + id, uc, 0);
         }
         printf(fails ? "FAILED (%d)\n" : "RECEIVE OK\n", fails);
+        return fails ? 1 : 0;
+    }
+
+    if (nowrite) {
+        // an app without files.content.write: every upload has to end, with advice, not go round for ever
+        Provider* p = cloud_provider("dropbox");
+        UploadControl uc;
+        CHECK(p->prepare(uc, err), "dropbox prepare: %s", err.c_str());
+        for (const char* n : {"small ünï.bin", "big.bin"}) {
+            make_file(work + "/" + n, strcmp(n, "big.bin") ? 123456 : 20 * 1048576 + 1, 7);
+            bool ok = p->upload(work + "/" + n, n, uc, err);
+            CHECK(!ok && err.find("files.content.write") != std::string::npos, "dropbox upload of %s without write permission: ok=%d %s", n, ok, err.c_str());
+            printf("dropbox: no write permission, %s -> \"%s\"\n", n, err.c_str());
+        }
+        printf(fails ? "FAILED (%d)\n" : "NOWRITE OK\n", fails);
+        return fails ? 1 : 0;
+    }
+    if (trashed) {
+        Provider* p = cloud_provider("gdrive");
+        UploadControl uc;
+        CHECK(p->prepare(uc, err), "gdrive prepare: %s", err.c_str());
+        make_file(work + "/after-trash.bin", 5000, 3);
+        CHECK(p->upload(work + "/after-trash.bin", "after-trash.bin", uc, err), "gdrive upload: %s", err.c_str());
+        printf(fails ? "FAILED (%d)\n" : "TRASHED DONE\n", fails);
         return fails ? 1 : 0;
     }
 
