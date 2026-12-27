@@ -391,17 +391,7 @@ void ui_poly(const float* xy, int n, uint32_t color)
 
 int ui_text(int x, int y, const std::string& s0, int size, uint32_t color, int face, int max_w, int tracking)
 {
-    std::string s = s0;
-    if (max_w > 0 && ui_text_width(s, size, face, tracking) > max_w) {
-        const char* dots = g_font[face_of(face)].has_ellipsis ? "\xE2\x80\xA6" : "...";
-        int ell = ui_text_width(dots, size, face, tracking);
-        while (!s.empty() && ui_text_width(s, size, face, tracking) + ell > max_w) {
-            s.pop_back();
-            while (!s.empty() && ((unsigned char)s.back() & 0xC0) == 0x80) s.pop_back();
-        }
-        while (!s.empty() && s.back() == ' ') s.pop_back();
-        s += dots;
-    }
+    std::string s = max_w > 0 ? ui_fit(s0, size, face, max_w, tracking) : s0;
     Rgb c(color);
     return text_run(s, x, y, size, face, tracking, [&](int px, int py, unsigned a) {
         if (px < g_cx0 || px >= g_cx1 || py < g_cy0 || py >= g_cy1) return;
@@ -635,7 +625,7 @@ void ui_arc(float cx, float cy, float r, float t, float a0, float a1, uint32_t c
 
 #ifdef __PS4__
 static uint32_t g_prev = 0;
-static int g_hold = 0;
+static double g_repeat_at = 0;
 #endif
 static uint32_t g_down = 0;
 static std::deque<uint32_t> g_injected;
@@ -643,6 +633,27 @@ static float g_lx = 0, g_ly = 0, g_rx = 0, g_ry = 0;
 void ui_inject_buttons(uint32_t b) { g_injected.push_back(b); }
 void ui_sticks(float& lx, float& ly, float& rx, float& ry) { lx = g_lx; ly = g_ly; rx = g_rx; ry = g_ry; }
 uint32_t ui_held() { return g_down; }
+
+uint32_t ui_stick_buttons(int x, int y)
+{
+    int dx = x - 128, dy = y - 128;
+    if (abs(dx) <= 77 && abs(dy) <= 77) return 0;
+    if (abs(dx) >= abs(dy)) return dx < 0 ? BTN_LEFT : BTN_RIGHT;   // one direction only: a slanted push must not do two things
+    return dy < 0 ? BTN_UP : BTN_DOWN;
+}
+
+// By the clock, not by frames: the console draws 60 a second, the desktop build 30.
+uint32_t ui_auto_repeat(uint32_t cur, uint32_t prev, double now, double& repeat_at)
+{
+    uint32_t pressed = cur & ~prev;
+    const uint32_t rep = BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT;
+    if (pressed & rep) repeat_at = now + 0.4;
+    else if ((cur & rep) && now >= repeat_at) {
+        pressed |= cur & rep;
+        repeat_at = now + 0.06;
+    }
+    return pressed;
+}
 
 static uint32_t read_raw()
 {
@@ -669,10 +680,7 @@ static uint32_t read_raw()
     g_lx = (d.leftStick.x - 128) / 128.0f; g_ly = (d.leftStick.y - 128) / 128.0f;
     g_rx = (d.rightStick.x - 128) / 128.0f; g_ry = (d.rightStick.y - 128) / 128.0f;
     // the left stick works like the d-pad
-    if (d.leftStick.x < 50) b |= BTN_LEFT;
-    if (d.leftStick.x > 205) b |= BTN_RIGHT;
-    if (d.leftStick.y < 50) b |= BTN_UP;
-    if (d.leftStick.y > 205) b |= BTN_DOWN;
+    b |= ui_stick_buttons(d.leftStick.x, d.leftStick.y);
     return b;
 #else
     return 0;
@@ -742,12 +750,7 @@ uint32_t ui_buttons()
 #else
     uint32_t cur = read_raw();
     g_down = cur;
-    uint32_t pressed = cur & ~g_prev;
-    const uint32_t rep = BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT;
-    if (cur & rep & g_prev) {
-        // auto-repeat after ~0.4 s, then every other frame
-        if (++g_hold > 12 && (g_hold % 2) == 0) pressed |= cur & rep;
-    } else g_hold = 0;
+    uint32_t pressed = ui_auto_repeat(cur, g_prev, now_s(), g_repeat_at);
     g_prev = cur;
     return pressed;
 #endif
@@ -920,8 +923,9 @@ std::string ui_fit(const std::string& s0, int size, int face, int max_w, int tra
     const char* dots = g_font[face_of(face)].has_ellipsis ? "\xE2\x80\xA6" : "...";
     int ell = ui_text_width(dots, size, face, tracking);
     while (!s.empty() && ui_text_width(s, size, face, tracking) + ell > max_w) {
-        s.pop_back();
+        // a whole letter at a time: its continuation bytes first, then the byte that starts it
         while (!s.empty() && ((unsigned char)s.back() & 0xC0) == 0x80) s.pop_back();
+        if (!s.empty()) s.pop_back();
     }
     while (!s.empty() && s.back() == ' ') s.pop_back();
     return s + dots;

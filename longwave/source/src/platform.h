@@ -17,16 +17,21 @@ struct Mutex {
 #else
     pthread_mutex_t m;
 #endif
-    bool ok = false;
+    int made = 0;   // 0 no, 1 being made, 2 ready
+    // Made on first use. Two threads can arrive here together (the first station and the first station list both look up a
+    // host name at start-up), so only one of them may make it.
     void init()
     {
-        if (ok) return;
+        if (__atomic_load_n(&made, __ATOMIC_ACQUIRE) == 2) return;
+        int none = 0;
+        if (__atomic_compare_exchange_n(&made, &none, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
 #ifdef __PS4__
-        scePthreadMutexInit(&m, nullptr, "lw");
+            scePthreadMutexInit(&m, nullptr, "lw");
 #else
-        pthread_mutex_init(&m, nullptr);
+            pthread_mutex_init(&m, nullptr);
 #endif
-        ok = true;
+            __atomic_store_n(&made, 2, __ATOMIC_RELEASE);
+        } else while (__atomic_load_n(&made, __ATOMIC_ACQUIRE) != 2) {}
     }
     void lock()
     {
@@ -72,3 +77,5 @@ std::string platform_asset_dir();
 void platform_notify(const std::string& msg);
 // Hides the splash picture the system shows while the app starts.
 void platform_hide_splash();
+// Call before giving up in main(): on the console, returning from main() can end in a crash message, so ask the system to close the app.
+void platform_close_app();

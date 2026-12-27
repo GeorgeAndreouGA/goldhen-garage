@@ -58,6 +58,7 @@ void read_list(cJSON* root, const char* key, std::vector<Station>& out, size_t c
 }
 } // namespace
 
+int store_max_favs() { return (int)MAX_FAVS; }
 int store_buffer_ms(int i) { return BUFFER_MS[i < 0 ? 0 : i > 3 ? 3 : i]; }
 const char* store_buffer_name(int i) { return BUFFER_NAME[i < 0 ? 0 : i > 3 ? 3 : i]; }
 int store_buffer_count() { return 4; }
@@ -117,7 +118,7 @@ bool store_toggle_fav(Store& s, const Station& st)
 {
     int i = store_find(s.favs, st);
     if (i >= 0) { s.favs.erase(s.favs.begin() + i); return false; }
-    if (s.favs.size() >= MAX_FAVS) s.favs.pop_back();
+    if (s.favs.size() >= MAX_FAVS) return false;   // full: nothing kept earlier is thrown away
     s.favs.push_back(st);
     return true;
 }

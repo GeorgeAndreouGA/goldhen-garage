@@ -186,14 +186,23 @@ bool parse_url(const std::string& u, Url& out)
     size_t p = u.find("://");
     if (p == std::string::npos) return false;
     std::string scheme = u.substr(0, p);
+    for (auto& ch : scheme) if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + 32);
     if (scheme == "https") { out.tls = true; out.port = 443; }
     else if (scheme == "http") { out.tls = false; out.port = 80; }
     else return false;
     size_t hs = p + 3;
     size_t he = u.find_first_of("/?#", hs);
     std::string hostport = u.substr(hs, he == std::string::npos ? std::string::npos : he - hs);
-    out.target = he == std::string::npos ? "/" : u.substr(he);
-    if (out.target[0] != '/') out.target = "/" + out.target;
+    // station addresses are typed in by hand: a #fragment is not for the server, and a space would break the request line
+    std::string target = he == std::string::npos ? "" : u.substr(he, u.find('#', he) == std::string::npos ? std::string::npos : u.find('#', he) - he);
+    out.target.clear();
+    for (unsigned char ch : target) {
+        if (ch <= 0x20 || ch == 0x7f) out.target += strf("%%%02X", ch);
+        else out.target += (char)ch;
+    }
+    if (out.target.empty() || out.target[0] != '/') out.target = "/" + out.target;
+    size_t at = hostport.rfind('@');   // "user:password@host": no log-ins here, but the host is still the host
+    if (at != std::string::npos) hostport = hostport.substr(at + 1);
     size_t colon = hostport.rfind(':');
     if (colon != std::string::npos) {
         out.port = atoi(hostport.c_str() + colon + 1);
