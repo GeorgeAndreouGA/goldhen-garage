@@ -61,6 +61,7 @@ static void io_touch(int fd)
 
 void server_reap()
 {
+    transfers_expire();
     double t = now_s();
     for (int i = 1; i <= N_WORKERS; i++) {
         Slot& s = g_slot[i];
@@ -87,6 +88,8 @@ struct Req {
     int status = 0;                             // what was answered, for the log
     std::string body_prefix;                    // body bytes that arrived together with the headers
     std::string body;                           // small bodies, read in full
+    uint64_t got = 0;                           // body bytes taken off the socket so far
+    bool gone = false;                          // the other side stopped sending
 };
 
 static std::string url_decode(const std::string& s, bool plus)
@@ -146,7 +149,7 @@ static void respond(Req& r, int status, const std::string& mime, const std::stri
     std::string h = strf("HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n%s\r\n",
                          status, status_text(status), mime.c_str(), body.size(), extra.c_str());
     if (!send_all(r.fd, h.data(), h.size())) return;
-    if (!body.empty()) send_all(r.fd, body.data(), body.size());
+    if (!body.empty() && r.method != "HEAD") send_all(r.fd, body.data(), body.size());
 }
 
 static void respond_json(Req& r, int status, cJSON* j)
@@ -242,6 +245,7 @@ static bool read_request(Req& r)
     std::string line = head.substr(0, le);
     size_t s1 = line.find(' '), s2 = line.rfind(' ');
     if (s1 == std::string::npos || s2 == s1) return false;
+    r.got = r.body_prefix.size();
     r.method = line.substr(0, s1);
     std::string target = line.substr(s1 + 1, s2 - s1 - 1);
     size_t qm = target.find('?');
@@ -281,12 +285,28 @@ static bool read_body(Req& r, uint64_t n, Sink sink)
     std::vector<uint8_t> buf(64 * 1024);
     while (left > 0) {
         ssize_t k = recv(r.fd, buf.data(), (size_t)std::min<uint64_t>(left, buf.size()), 0);
-        if (k <= 0) return false;
+        if (k <= 0) { r.gone = true; return false; }
+        r.got += (uint64_t)k;
         io_touch(r.fd);
         if (!sink(buf.data(), (size_t)k)) return false;
         left -= (uint64_t)k;
     }
     return true;
+}
+
+// An answer can be ready before the upload it refuses has arrived (wrong folder, disk full). Closing then resets the
+// connection, and the phone sees "the connection dropped" in place of the reason. So the rest is read and thrown away.
+static void drain_body(Req& r)
+{
+    if (r.gone || r.clen <= r.got) return;
+    uint64_t left = std::min<uint64_t>(r.clen - r.got, 8u * 1024 * 1024);
+    std::vector<uint8_t> buf(64 * 1024);
+    while (left > 0) {
+        ssize_t k = recv(r.fd, buf.data(), (size_t)std::min<uint64_t>(left, buf.size()), 0);
+        if (k <= 0) return;
+        io_touch(r.fd);
+        left -= (uint64_t)k;
+    }
 }
 
 static bool read_small_body(Req& r)
@@ -515,15 +535,10 @@ static void h_ls(Req& r)
 
 static void h_captures(Req& r)
 {
-    std::string kind = qget(r, "kind");
-    std::vector<Capture> all = captures_list(400);
+    std::vector<Capture> all = captures_list(60, qget(r, "kind"));
     cJSON* j = ok_json();
     cJSON* arr = cJSON_AddArrayToObject(j, "items");
-    int n = 0;
     for (auto& c : all) {
-        if (kind == "photo" && c.video) continue;
-        if (kind == "video" && !c.video) continue;
-        if (n++ >= 60) break;
         cJSON* o = cJSON_CreateObject();
         cJSON_AddStringToObject(o, "p", c.path.c_str());
         cJSON_AddStringToObject(o, "n", c.name.c_str());
@@ -600,13 +615,20 @@ static void h_get(Req& r)
     close(fd);
 }
 
+// The half-sent file. The size is part of its name, so that two phones sending different files that are both called
+// "image.jpg" at the same time do not write into each other.
+static std::string part_of(const std::string& dir, const std::string& n, uint64_t total)
+{
+    return path_join(dir, strf("%s.%llu.part", n.c_str(), (unsigned long long)total));
+}
+
 static void h_put_status(Req& r)
 {
     std::string d = qget(r, "d"), n = clean_name(qget(r, "n"));
     if (!path_allowed(d, true)) return respond_err(r, 403, "can't write there");
     struct stat st;
     uint64_t have = 0;
-    std::string part = path_join(platform_path(d), n + ".part");
+    std::string part = part_of(platform_path(d), n, strtoull(qget(r, "t").c_str(), nullptr, 10));
     if (stat(part.c_str(), &st) == 0) have = (uint64_t)st.st_size;
     cJSON* j = ok_json();
     cJSON_AddNumberToObject(j, "have", (double)have);
@@ -618,6 +640,22 @@ static void h_put_status(Req& r)
     respond_json(r, 200, j);
 }
 
+// The name a finished upload is saved under. A file of the same size is taken to be the same one sent again and is
+// replaced; anything else keeps its place and the new one gets a number, as phones name many different pictures alike.
+static std::string free_name(const std::string& dir, const std::string& n, uint64_t size)
+{
+    size_t dot = n.rfind('.');
+    std::string stem = n, ext;
+    if (dot != std::string::npos && dot > 0 && n.size() - dot <= 12) { stem = n.substr(0, dot); ext = n.substr(dot); }
+    std::string cand = n;
+    for (int i = 2; i < 1000; i++) {
+        struct stat st;
+        if (stat(path_join(dir, cand).c_str(), &st) != 0 || (!S_ISDIR(st.st_mode) && (uint64_t)st.st_size == size)) break;
+        cand = clean_name(strf("%s (%d)%s", stem.c_str(), i, ext.c_str()));
+    }
+    return cand;
+}
+
 static void h_put(Req& r)
 {
     std::string d = qget(r, "d"), n = clean_name(qget(r, "n"));
@@ -627,7 +665,7 @@ static void h_put(Req& r)
     if (off + r.clen > total && total != 0) return respond_err(r, 400, "chunk is past the end of the file");
     std::string dir = platform_path(d);
     if (!local_mkdirs(dir)) return respond_err(r, 500, std::string("can't create the folder: ") + sys_err(errno));
-    std::string part = path_join(dir, n + ".part"), fin = path_join(dir, n);
+    std::string part = part_of(dir, n, total);
     int fd = open(part.c_str(), O_WRONLY | (off == 0 ? O_CREAT : 0), 0666);
     if (fd < 0 && off > 0 && errno == ENOENT) return respond_err(r, 409, "chunk out of order");   // nothing there to carry on: the phone starts again
     if (fd < 0) return respond_err(r, 500, std::string("can't create the file: ") + sys_err(errno));
@@ -657,22 +695,36 @@ static void h_put(Req& r)
         return respond_err(r, err.find("space") != std::string::npos || err.find("quota") != std::string::npos ? 507 : 500, err);
     }
     bool complete = (off + r.clen >= total);
+    std::string saved = n;
     if (complete) {
         if (truncate(part.c_str(), (off_t)total) != 0) {}
-        if (rename(part.c_str(), fin.c_str()) != 0) {
+        saved = free_name(dir, n, total);
+        if (rename(part.c_str(), path_join(dir, saved).c_str()) != 0) {
             err = std::string("can't finish the file: ") + sys_err(errno);
             transfer_end(tid, false, err, "");
             return respond_err(r, 500, err);
         }
-        transfer_end(tid, true, "", path_join(d, n));
+        transfer_end(tid, true, "", path_join(d, saved));
     } else {
         transfer_progress(tid, pos);
     }
     cJSON* j = ok_json();
     cJSON_AddNumberToObject(j, "have", (double)pos);
     cJSON_AddBoolToObject(j, "done", complete);
-    if (complete) cJSON_AddStringToObject(j, "path", path_join(d, n).c_str());   // the name it was really saved under (it may have been tidied)
+    if (complete) cJSON_AddStringToObject(j, "path", path_join(d, saved).c_str());   // the name it was really saved under (tidied, or numbered)
     respond_json(r, 200, j);
+}
+
+// "Drop it" on the phone: the half that arrived would otherwise stay on the console, hidden from every list.
+static void h_put_drop(Req& r)
+{
+    std::string d = qget(r, "d"), n = clean_name(qget(r, "n"));
+    if (!path_allowed(d, true)) return respond_err(r, 403, "can't write there");
+    uint64_t total = strtoull(qget(r, "t").c_str(), nullptr, 10);
+    std::string part = part_of(platform_path(d), n, total);
+    if (unlink(part.c_str()) == 0) logf("dropped a half-sent file: %s", part.c_str());
+    transfer_forget(n, d, total);
+    respond_json(r, 200, ok_json());
 }
 
 static void h_mkdir(Req& r)
@@ -840,6 +892,7 @@ static void route(Req& r)
     if (p == "/api/get") return h_get(r);
     if (p == "/api/put/status") return h_put_status(r);
     if (p == "/api/put" && r.method == "POST") return h_put(r);
+    if (p == "/api/put/drop" && r.method == "POST") return h_put_drop(r);
     if (p == "/api/mkdir" && r.method == "POST") return h_mkdir(r);
     if (p == "/api/delete" && r.method == "POST") return h_delete(r);
     if (p == "/api/install" && r.method == "POST") return h_install(r);
@@ -906,6 +959,7 @@ static void handle_connection(int fd, int slot)
         if (r.status == 0) respond_err(r, 500, "the console hit an error");
     }
     double dt = now_s() - t0;
+    if (r.status != 0) drain_body(r);
     if (!tag.empty() && (r.status >= 500 || (dt > 4.0 && r.status != 200 && r.status != 206) || (r.status == 0))) logf("web %d: %s -> %d after %.1f s", slot, tag.c_str(), r.status, dt);
     crumb_set(slot, "");
     sl_.state = 0;

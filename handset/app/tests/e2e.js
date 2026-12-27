@@ -53,7 +53,7 @@ const site = http.createServer((q, s) => {
   await ctx.exposeFunction('__nodeCall', async (method, args) => {
     log.push(method);
     switch (method) {
-      case 'app.info': return { platform: 'android', version: '1.05' };
+      case 'app.info': return { platform: 'android', version: '1.06' };
       case 'store.get': return store.has(args.name) ? store.get(args.name) : null;
       case 'store.put': case 'store.putBin': store.set(args.name, method === 'store.put' ? args.text : args.b64); return true;
       case 'store.getBin': return store.has(args.name) ? store.get(args.name) : null;
@@ -199,7 +199,7 @@ const site = http.createServer((q, s) => {
   const headBytes = await new Promise((res) => { const q = http.request({ host: '127.0.0.1', port: PORT, method: 'HEAD', path: `/api/get?k=${key}&p=/data/handset/inbox/save-backup.zip` }, (r) => { let n = 0; r.on('data', (d) => (n += d.length)); r.on('end', () => res(n)); }); q.end(); });
   ok(headBytes === 0, 'a HEAD request gets no body (' + headBytes + ' bytes)');
   const ghost = await call('/api/put?d=/data/handset/inbox&n=ghost.bin&o=5&t=10', { method: 'POST', body: 'abcde' });
-  ok(ghost.status === 409 && !fs.existsSync(path.join(inbox, 'ghost.bin.part')), 'a later piece for a file that is not there leaves nothing behind');
+  ok(ghost.status === 409 && !fs.readdirSync(inbox).some((f) => f.startsWith('ghost.bin')), 'a later piece for a file that is not there leaves nothing behind');
   const longName = 'a'.repeat(230) + '.pkg';
   const put = await (await call('/api/put?d=/data/handset/inbox&n=' + longName + '&o=0&t=5', { method: 'POST', body: 'hello' })).json();
   ok(put.done && put.path.endsWith('.pkg') && put.path.split('/').pop().length <= 200, 'a long file name keeps its .pkg ending and the answer says where it went');
@@ -238,6 +238,126 @@ const site = http.createServer((q, s) => {
   ok(/web \d+ \([\d.]+\): GET \/api\/pic\?/.test(logText) && !logText.split('\n').filter((l) => /\] web |web \d+ \(/.test(l)).some((l) => l.includes(key)), 'the log says what was asked, and never the code');
   ok(/first connection: receive timeout 0, send timeout 0/.test(logText), 'the socket options are accepted');
   fs.unlinkSync(path.join(photos, 'huge.jpg')); fs.unlinkSync(path.join(fake, 'user/av_contents/video/CUSA10001/long.mp4'));
+
+  // 7d. faults found by going back over the code, on the console side
+  const capDir = path.join(fake, 'user/av_contents/video/CUSA10001'), future = new Date(Date.now() + 3600e3);
+  for (let i = 0; i < 420; i++) { const f = path.join(capDir, 'many' + i + '.mp4'); fs.writeFileSync(f, 'x'); fs.utimesSync(f, future, future); }
+  const older = (await (await call('/api/captures?kind=photo')).json()).items;
+  ok(older.length > 0 && older.every((c) => !c.v), 'pictures are listed when more than 400 clips are newer (' + older.length + ')');
+  for (let i = 0; i < 420; i++) fs.unlinkSync(path.join(capDir, 'many' + i + '.mp4'));
+
+  const send = async (n, body, d = '/data/handset/inbox') => (await (await call(`/api/put?d=${d}&n=${encodeURIComponent(n)}&o=0&t=${body.length}`, { method: 'POST', body })).json());
+  await send('twin.bin', 'first'); const second = await send('twin.bin', 'second one');
+  ok(fs.readFileSync(path.join(inbox, 'twin.bin'), 'utf8') === 'first' && second.path === '/data/handset/inbox/twin (2).bin' && fs.readFileSync(path.join(inbox, 'twin (2).bin'), 'utf8') === 'second one', 'a second file with the same name is kept beside the first (' + second.path + ')');
+  const third = await send('twin.bin', 'FIRST');
+  ok(third.path === '/data/handset/inbox/twin.bin' && !fs.existsSync(path.join(inbox, 'twin (3).bin')), 'sending a file of the same name and size again replaces it (' + third.path + ')');
+
+  const refused = [];
+  for (let i = 0; i < 12; i++) refused.push(await new Promise((res) => {
+    const body = Buffer.alloc(2 * 1024 * 1024);
+    const q = http.request({ host: '127.0.0.1', port: PORT, method: 'POST', path: `/api/put?k=${key}&d=/etc&n=x.bin&o=0&t=${body.length}`, headers: { 'Content-Length': body.length } }, (r) => { r.resume(); res(r.statusCode); });
+    q.on('error', (e) => res(e.code)); q.end(body);
+  }));
+  ok(refused.every((x) => x === 403), 'a refused upload always gets its reason, not a dropped connection (' + refused.join(' ') + ')');
+
+  const piece = (n, o, t, body) => call(`/api/put?d=/data/handset/inbox&n=${n}&o=${o}&t=${t}`, { method: 'POST', body }).then((r) => r.json());
+  await piece('both.bin', 0, 10, 'aaaaa'); await piece('both.bin', 0, 8, 'bbbb');
+  const bothA = await piece('both.bin', 5, 10, 'AAAAA'), bothB = await piece('both.bin', 4, 8, 'BBBB');
+  const got = [bothA, bothB].map((r) => (r.path ? fs.readFileSync(path.join(inbox, r.path.split('/').pop()), 'utf8') : r.err));
+  ok(got[0] === 'aaaaaAAAAA' && got[1] === 'bbbbBBBB', 'two phones sending different files of one name at once do not mix them (' + got.join(', ') + ')');
+
+  const parts = (n) => fs.readdirSync(inbox).filter((f) => f.startsWith(n) && f.endsWith('.part'));
+  await piece('half2.bin', 0, 10, 'abcde');
+  const hadPart = parts('half2.bin').length === 1;
+  const dropped = await call('/api/put/drop?d=/data/handset/inbox&n=half2.bin&t=10', { method: 'POST' });
+  ok(hadPart && dropped.status === 200 && parts('half2.bin').length === 0, 'a half-sent file can be thrown away (' + dropped.status + ')');
+  ok((await call('/api/put/drop?d=/user/app&n=x', { method: 'POST' })).status === 403, 'but not outside the folders Handset writes to');
+  const arriving = async (n) => (await (await call('/api/state')).json()).transfers.filter((t) => t.n === n && !t.fin && !t.fail).length;
+  ok(await arriving('half2.bin') === 0, 'and it is no longer shown as arriving');
+  await piece('walkedoff.bin', 0, 10, 'abcde');
+  const walkedOff = Date.now();
+
+  const headErr = await new Promise((res) => { const c = net.connect(PORT, '127.0.0.1', () => c.write(`HEAD /api/get?k=${key}&p=/data/handset/inbox/nothing HTTP/1.1\r\nHost: x\r\n\r\n`)); let b = ''; c.on('data', (d) => (b += d)); c.on('end', () => res(b.slice(b.indexOf('\r\n\r\n') + 4).length)); c.on('error', () => res(-1)); });
+  ok(headErr === 0, 'a HEAD request that fails gets no body either (' + headErr + ' bytes)');
+
+  // a game on a USB extended storage drive: its files are under /mnt/ext0, its details under appmeta/external
+  fs.mkdirSync(path.join(fake, 'mnt/ext0/user/app'), { recursive: true }); fs.mkdirSync(path.join(fake, 'user/appmeta/external'), { recursive: true });
+  fs.cpSync(path.join(fake, 'user/app/CUSA10003'), path.join(fake, 'mnt/ext0/user/app/CUSA10003'), { recursive: true }); fs.rmSync(path.join(fake, 'user/app/CUSA10003'), { recursive: true });
+  fs.cpSync(path.join(fake, 'user/appmeta/CUSA10003'), path.join(fake, 'user/appmeta/external/CUSA10003'), { recursive: true }); fs.rmSync(path.join(fake, 'user/appmeta/CUSA10003'), { recursive: true });
+  fs.writeFileSync(path.join(fake, 'mnt/ext0/user/app/CUSA10003/app.pkg'), Buffer.alloc(123456));
+  const extLib = (await (await call('/api/library?fresh=1')).json()).games.find((g) => g.id === 'CUSA10003');
+  ok(extLib && extLib.size === 123456, 'a game on extended storage is listed, with its size (' + (extLib ? extLib.size : 'missing') + ')');
+
+  // 7e. faults on the phone side, in a plain browser with the answers meddled with
+  const ctx3 = await browser.newContext({ ...devices['iPhone 13'] });
+  const p3 = await ctx3.newPage();
+  const errs3 = []; p3.on('pageerror', (e) => errs3.push(e.message));
+  const slipSays = () => p3.textContent('#slip').catch(() => '');
+  const toSend = async () => { await p3.click('[data-go="300"]'); await p3.click('[data-go="310"]'); };
+  const until = async (f, ms = 8000) => { for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(100)) if (await f()) return true; return false; };
+  const putRoute = /\/api\/put\?/;
+  await p3.goto(`http://127.0.0.1:${PORT}/#${key}`);
+  await p3.waitForSelector('text=Games');
+
+  // the console got every byte but could not finish the file: the row must not say Received until the file is there
+  await toSend(); await p3.waitForSelector('.tick');
+  let meddled = 0;
+  await p3.route(putRoute, (route) => { if (meddled++) return route.continue(); fs.writeFileSync(path.join(inbox, 'finish.bin.9.part'), 'all of it'); route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"err":"can\'t finish the file"}' }); });
+  await p3.setInputFiles('#pick', { name: 'finish.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('all of it') });
+  await p3.waitForSelector('.xfer >> text=Received', { timeout: 8000 }).catch(() => {});
+  ok(fs.existsSync(path.join(inbox, 'finish.bin')), 'a file the console could not finish is sent again, not called received');
+  await p3.unroute(putRoute);
+
+  // "Drop it" throws away what the console had received
+  await p3.route(putRoute, (route) => { fs.writeFileSync(path.join(inbox, 'dropme.bin.6.part'), 'abc'); route.fulfill({ status: 507, contentType: 'application/json', body: '{"ok":false,"err":"no space left"}' }); });
+  await p3.setInputFiles('#pick', { name: 'dropme.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('abcdef') });
+  await p3.click('button:has-text("Drop it")');
+  ok(await until(() => parts('dropme.bin').length === 0), '"Drop it" removes the half-sent file from the console');
+  await p3.unroute(putRoute);
+
+  // two pictures the phone gives the same name, as iPhones do, both arrive
+  await p3.setInputFiles('#pick', [{ name: 'image.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(100, 'a') }, { name: 'image.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(100, 'b') }]);
+  await until(async () => (await p3.$$('.xfer >> text=Received')).length >= 3);
+  const imgs = fs.readdirSync(inbox).filter((n) => /^image/.test(n)).map((n) => fs.readFileSync(path.join(inbox, n), 'utf8')[0]).sort().join('');
+  ok(imgs === 'ab', 'two files with one name in the same pick both arrive (' + imgs + ')');
+  await p3.screenshot({ path: path.join(shots, 'live-send-same-name.png') });
+
+  // files picked before the console has said where they can go are not lost
+  await p3.route(/\/api\/roots/, async (route) => { await sleep(1500); route.continue(); });
+  await p3.reload(); await p3.waitForSelector('[data-go="300"]'); await toSend();
+  await p3.setInputFiles('#pick', { name: 'early.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('early') });
+  ok(await until(() => fs.existsSync(path.join(inbox, 'early.bin'))), 'files picked before the console answered are still sent');
+  await p3.unroute(/\/api\/roots/);
+
+  // a slow answer for the view you left must not replace the one you are on
+  await p3.route(/\/api\/captures\?kind=photo/, async (route) => { await sleep(1500); route.continue().catch(() => {}); });
+  await p3.click('[data-go="300"]'); await p3.click('[data-go="320"]'); await p3.click('[data-go="kind:video"]');
+  await sleep(2500);
+  ok((await p3.$$('.cap .im.clip')).length > 0 && (await p3.$$('.cap canvas')).length === 0, 'Clips still shows clips when the pictures answer late');
+  await p3.unroute(/\/api\/captures\?kind=photo/);
+  await p3.route(/\/api\/ls\?d=%2Fdata%2Fhandset%2Finbox/, async (route) => { await sleep(1500); route.continue().catch(() => {}); });
+  await p3.click('[data-go="300"]'); await p3.click('[data-go="330"]');
+  await p3.click('[data-go="dir:/data/handset/inbox"]'); await p3.click('[data-go="dir:"]'); await p3.click('[data-go="dir:/data/pkg"]');
+  await sleep(2500);
+  const names = await p3.$$eval('#bBody .ent .nm', (e) => e.map((x) => x.textContent));
+  ok(names.length === 1 && /\.pkg$/.test(names[0]), 'a folder still shows its own files when the one before answers late (' + names.length + ' items)');
+  await p3.unroute(/\/api\/ls\?d=%2Fdata%2Fhandset%2Finbox/);
+
+  // the PS4 app is suspended: it accepts nothing. The page says so and does not pile up requests
+  let polls = 0;
+  await p3.route(/\/api\/state/, () => { polls++; });
+  const gone3 = await p3.waitForSelector('#sig:not([hidden])', { timeout: 9000 }).then(() => true, () => false);
+  ok(gone3 && polls <= 2, 'a PS4 that stops answering is noticed, one request at a time (' + (gone3 ? 'noticed' : 'not noticed') + ', ' + polls + ' requests)');
+  await p3.unroute(/\/api\/state/);
+  ok(await until(() => p3.$eval('#sig', (e) => e.hidden), 10000), 'and the warning goes when it answers again');
+  // the phone that was sending walks off half way: after a minute without a byte it is no longer "arriving"
+  await sleep(Math.max(0, 66000 - (Date.now() - walkedOff)));
+  const row = (await (await call('/api/state')).json()).transfers.find((t) => t.n === 'walkedoff.bin');
+  ok(row && row.fail && /stopped/.test(row.err), 'an upload the phone gave up on stops saying it is arriving (' + (row ? row.fail + ' ' + row.err : 'gone') + ')');
+  const resumed = await piece('walkedoff.bin', 5, 10, 'fghij');
+  ok(resumed.done === true && fs.readFileSync(path.join(inbox, 'walkedoff.bin'), 'utf8') === 'abcdefghij', 'and it can still be carried on afterwards');
+  ok(errs3.length === 0, 'no script errors in the plain browser' + (errs3.length ? ': ' + errs3.slice(0, 3).join(' | ') : ''));
+  await ctx3.close();
 
   // 8. what the sign-in page says: a remembered code that stopped working is not a "wrong" code, and a lockout says so
   await page.close();   // its polling is signed in from the same address, and every good request clears the count of wrong ones

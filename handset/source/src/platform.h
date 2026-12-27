@@ -24,6 +24,14 @@ std::vector<std::string> platform_appmeta_roots();
 // Writable app data folder. "/data/handset" on PS4.
 std::string platform_data_dir();
 
+// Ends the app the way the console expects. A PS4 app that returns from main() can end in a crash message.
+void platform_exit();
+
+// Seconds on a clock that only runs forward, waiting included. For timeouts and ages, not the time of day.
+double platform_monotonic();
+// The console's own time zone (summer time included), so the TV shows local time before any phone has signed in.
+int platform_utc_offset_minutes();
+
 // Pop-up notification in the PS4 corner (stdout on host).
 void platform_notify(const std::string& msg);
 

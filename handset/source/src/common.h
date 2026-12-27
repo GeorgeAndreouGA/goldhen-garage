@@ -7,7 +7,7 @@
 #include <vector>
 
 #define APP_NAME    "Handset"
-#define APP_VERSION "1.05"
+#define APP_VERSION "1.06"
 
 // Logging: goes to stdout (GoldHEN klog on console) and to the log file.
 void log_init(const std::string& path);
@@ -29,7 +29,7 @@ std::string sanitize_name(const std::string& s);
 std::string trim(const std::string& s);
 const char* sys_err(int e);   // strerror() that is correct on PS4
 std::string human_size(uint64_t bytes);
-// Lower-case ASCII look-alike of a UTF-8 title (accents dropped), for sorting and matching.
+// A UTF-8 title in the shape it sorts by: lower case, accents dropped from Latin and Greek. Other alphabets follow Latin.
 std::string fold_latin(const std::string& s);
 // Cuts `s` to at most `chars` characters (not bytes), adding an ellipsis if it had to.
 std::string ellipsize(const std::string& s, int chars);

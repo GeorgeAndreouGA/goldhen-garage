@@ -215,6 +215,10 @@ struct Font {
 };
 static Font g_font[F_FACES];
 
+// The programme faces are cut down to Latin. These stand in, letter by letter, for what they can't print (Greek, Cyrillic).
+enum { BACK_SERIF, BACK_BOLD, BACKS };
+static Font g_back[BACKS];
+
 struct Glyph {
     int w = 0, h = 0, xoff = 0, yoff = 0, idx = 0;
     float adv = 0;
@@ -234,10 +238,21 @@ static uint32_t next_cp(const std::string& s, size_t& i)
     return cp;
 }
 
+// The font that draws `cp` for a face: the face itself, else its stand-in, else none. `idx` gets the glyph in it.
+static Font* font_of(uint32_t cp, int face, int& idx)
+{
+    Font* list[2] = {&g_font[face], &g_back[face == F_GOTHIC || face == F_SERIF_B ? BACK_BOLD : BACK_SERIF]};
+    for (Font* f : list)
+        if (f->ok && (idx = stbtt_FindGlyphIndex(&f->info, (int)cp)) != 0) return f;
+    idx = 0;
+    return nullptr;
+}
+
 static bool has_glyph(uint32_t cp)
 {
+    int idx;
     for (int f = 0; f < F_FACES; f++)
-        if (g_font[f].ok && stbtt_FindGlyphIndex(&g_font[f].info, (int)cp) == 0) return false;
+        if (g_font[f].ok && !font_of(cp, f, idx)) return false;
     return true;
 }
 
@@ -269,13 +284,17 @@ static const Glyph& glyph(uint32_t cp, int size, int face)
     uint64_t key = ((uint64_t)face << 48) | ((uint64_t)size << 32) | cp;
     auto it = g_glyphs.find(key);
     if (it != g_glyphs.end()) return it->second;
-    Font& f = g_font[face];
     Glyph g;
     if (cp < 0x20 || cp == 0x7F || cp == 0xFE0F || cp == 0x200B || cp == 0xFEFF) cp = ' ';
     if (cp == 0xA0) cp = ' ';
+    int idx = 0;
+    Font* use = font_of(cp, face, idx);
+    if (!use) {
+        use = &g_font[face];
+        if (cp > 127 && use->ok) idx = stbtt_FindGlyphIndex(&use->info, '?');
+    }
+    Font& f = *use;
     float sc = stbtt_ScaleForMappingEmToPixels(&f.info, (float)size);
-    int idx = f.ok ? stbtt_FindGlyphIndex(&f.info, (int)cp) : 0;
-    if (idx == 0 && cp > 127 && f.ok) idx = stbtt_FindGlyphIndex(&f.info, '?');
     g.idx = idx;
     if (f.ok) {
         int adv, lsb;
@@ -389,16 +408,15 @@ std::vector<std::string> pr_wrap(const std::string& raw, int max_w, int size, in
     if (!cur.empty() || lines.empty()) push();
     if ((int)lines.size() > max_lines) {
         lines.resize((size_t)max_lines);
-        lines.back() = pr_fit(lines.back() + " \xE2\x80\xA6 \xE2\x80\xA6", max_w, size, face);
+        lines.back() = pr_fit(lines.back() + " \xE2\x80\xA6", max_w, size, face);   // there was more: say so once
     }
     return lines;
 }
 
 // ---------------------------------------------------------------- loading
 
-static bool load_font(int face, const std::string& path)
+static bool load_font(Font& f, const std::string& path)
 {
-    Font& f = g_font[face];
     if (!read_text_file(path, f.data) || f.data.empty()) return false;
     const unsigned char* d = (const unsigned char*)f.data.data();
     f.ok = stbtt_InitFont(&f.info, d, stbtt_GetFontOffsetForIndex(d, 0)) != 0;
@@ -409,7 +427,10 @@ bool pr_load(const std::string& fonts_dir, const std::string& paper_png, std::st
 {
     static const char* names[F_FACES] = {"LeagueGothic-Regular.ttf", "Newsreader-Regular.ttf", "Newsreader-Bold.ttf", "Newsreader-Italic.ttf"};
     for (int i = 0; i < F_FACES; i++)
-        if (!load_font(i, path_join(fonts_dir, names[i]))) { err = std::string("font missing from the package: ") + names[i]; return false; }
+        if (!load_font(g_font[i], path_join(fonts_dir, names[i]))) { err = std::string("font missing from the package: ") + names[i]; return false; }
+    static const char* stand_ins[BACKS] = {"SourceSerifPro-Regular.ttf", "SourceSerifPro-Semibold.ttf"};
+    for (int i = 0; i < BACKS; i++)
+        if (!load_font(g_back[i], path_join(fonts_dir, stand_ins[i]))) { err = std::string("font missing from the package: ") + stand_ins[i]; return false; }
 
     g_bg.assign((size_t)SCREEN_W * SCREEN_H, pal::paper);
     std::string d;

@@ -124,7 +124,7 @@ std::string clean_name(const std::string& n);
 std::string pretty_ua(const std::string& ua);
 
 struct Capture { std::string path, name; uint64_t size = 0; int64_t mtime = 0; bool video = false; };
-std::vector<Capture> captures_list(int max);
+std::vector<Capture> captures_list(int max, const std::string& kind = "");   // kind: "photo", "video" or both
 // A picture shrunk to fit maxw x maxh, for the phone to print itself: 4 bytes (width and height, 16-bit little endian) then
 // width * height * 3 bytes of RGB. Transparent parts come out white. `real_path` is a path on the console as it is.
 bool thumb_rgb(const std::string& real_path, int maxw, int maxh, std::string& out);
@@ -134,3 +134,5 @@ bool game_icon_rgb(const std::string& id, std::string& out);
 int transfer_begin(const std::string& name, const std::string& where, const std::string& who, uint64_t total, uint64_t at);
 void transfer_progress(int id, uint64_t done);
 void transfer_end(int id, bool ok, const std::string& err, const std::string& final_path);
+void transfers_expire();   // uploads that stopped arriving are marked failed
+void transfer_forget(const std::string& name, const std::string& where, uint64_t total);   // the phone dropped it

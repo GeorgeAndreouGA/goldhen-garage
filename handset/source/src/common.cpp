@@ -163,12 +163,13 @@ int sceKernelRemoveExceptionHandler(int signum);
 static void on_exception(int sig, void* ctx)
 {
     crash_report("signal", sig, "");
-    // The system's context starts with the signal mask (16 bytes), then FreeBSD's mcontext: fault address at +152, rip at +176, rsp at +200.
+    // The context starts with the signal mask (16 bytes) and 48 bytes of padding; FreeBSD's mcontext starts at +64, so the
+    // fault address is at +200, rip at +224 and rsp at +248 (the layout shadPS4 gives the console's handlers).
     if (ctx) {
         const unsigned long long* c = (const unsigned long long*)ctx;
-        raw_out("!!!!   fault address 0x"); raw_num(c[19], 16);
-        raw_out(", rip 0x"); raw_num(c[22], 16);
-        raw_out(", rsp 0x"); raw_num(c[25], 16);
+        raw_out("!!!!   fault address 0x"); raw_num(c[25], 16);
+        raw_out(", rip 0x"); raw_num(c[28], 16);
+        raw_out(", rsp 0x"); raw_num(c[31], 16);
         raw_out(", crash_init is at 0x"); raw_num((unsigned long long)(uintptr_t)&crash_init, 16);
         raw_out("\n");
     }
@@ -187,7 +188,7 @@ void crash_init()
 {
     std::set_terminate(on_terminate);
 #ifdef __PS4__
-    const int sigs[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+    const int sigs[] = {SIGSEGV, 10 /* a bus error here is 10; the headers' SIGBUS is Linux's 7 */, SIGILL, SIGFPE, SIGABRT};
     for (int s : sigs) {
         int rc = sceKernelInstallExceptionHandler(s, on_exception);
         if (rc != 0) logf("crash notes: could not watch signal %d (0x%08x)", s, (unsigned)rc);
@@ -372,6 +373,22 @@ static uint32_t utf8_next(const std::string& s, size_t& i)
     return cp;
 }
 
+// A Greek letter as its small form without accents, so capitals and accents don't split the alphabet. Other characters come back as they are.
+static uint32_t fold_greek(uint32_t c)
+{
+    switch (c) {
+    case 0x386: case 0x3AC: return 0x3B1;                                         // alpha
+    case 0x388: case 0x3AD: return 0x3B5;                                         // epsilon
+    case 0x389: case 0x3AE: return 0x3B7;                                         // eta
+    case 0x38A: case 0x390: case 0x3AA: case 0x3AF: case 0x3CA: return 0x3B9;     // iota
+    case 0x38C: case 0x3CC: return 0x3BF;                                         // omicron
+    case 0x38E: case 0x3AB: case 0x3B0: case 0x3CB: case 0x3CD: return 0x3C5;     // upsilon
+    case 0x38F: case 0x3CE: return 0x3C9;                                         // omega
+    case 0x3C2: return 0x3C3;                                                     // final sigma
+    }
+    return c >= 0x391 && c <= 0x3A9 ? c + 32 : c;
+}
+
 std::string fold_latin(const std::string& s)
 {
     static const char l1[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";   // U+00C0..U+00FF
@@ -381,8 +398,11 @@ std::string fold_latin(const std::string& s)
         uint32_t cp = utf8_next(s, i);
         if (cp >= 0xC0 && cp <= 0xFF) cp = (unsigned char)l1[cp - 0xC0];
         else if (cp >= 0x100 && cp <= 0x17F) cp = (unsigned char)ea[cp - 0x100];
-        if (cp < 0x80) o += (char)tolower((int)cp);
-        else o += '?';
+        if (cp < 0x80) { o += (char)tolower((int)cp); continue; }
+        cp = fold_greek(cp);      // anything else keeps its own place, after every Latin letter
+        if (cp < 0x800) { o += (char)(0xC0 | (cp >> 6)); o += (char)(0x80 | (cp & 0x3F)); }
+        else if (cp < 0x10000) { o += (char)(0xE0 | (cp >> 12)); o += (char)(0x80 | ((cp >> 6) & 0x3F)); o += (char)(0x80 | (cp & 0x3F)); }
+        else { o += (char)(0xF0 | (cp >> 18)); o += (char)(0x80 | ((cp >> 12) & 0x3F)); o += (char)(0x80 | ((cp >> 6) & 0x3F)); o += (char)(0x80 | (cp & 0x3F)); }
     }
     return o;
 }

@@ -28,7 +28,7 @@ const uint32_t white = 0xFFFBF9F2u;
 enum { K = 0, R = 1, G = 2, Y = 3, B = 4, M = 5, C = 6, W = 7 };
 uint32_t pr_ink_of(int code);
 
-// Loads the four faces from `fonts_dir` and the paper grain from `paper_png`, and makes the blank page. Call while /app0 is still readable.
+// Loads the four faces (and the stand-ins for Greek and Cyrillic) from `fonts_dir` and the paper grain from `paper_png`, and makes the blank page. Call while /app0 is still readable.
 bool pr_load(const std::string& fonts_dir, const std::string& paper_png, std::string& err);
 // Where the shapes go.
 void pr_target(uint32_t* px, int pitch);
@@ -38,7 +38,7 @@ int pr_text_w(const std::string& s, int size, int face, int tracking = 0);
 int pr_text(int x, int baseline, const std::string& s, int size, int face, uint32_t colour, int tracking = 0);
 int pr_text_right(int right, int baseline, const std::string& s, int size, int face, uint32_t colour, int tracking = 0);
 int pr_text_center(int cx, int baseline, const std::string& s, int size, int face, uint32_t colour, int tracking = 0);
-// Text as it will be drawn: control characters become spaces, zero-width marks go, and every run of characters the faces have no glyph for
+// Text as it will be drawn: control characters become spaces, zero-width marks go, and every run of characters no font here has a glyph for
 // (emoji, CJK) becomes one middle dot. The drawing functions do this themselves; call it to see what is left of a title.
 std::string pr_clean(const std::string& s, bool keep_newlines = false);
 std::vector<std::string> pr_wrap(const std::string& s, int max_w, int size, int face, int max_lines);

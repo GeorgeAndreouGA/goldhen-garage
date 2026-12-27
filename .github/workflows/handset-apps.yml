@@ -4,7 +4,7 @@ name: Handset apps
 #   android: builds the APK from a clean machine (the one in the release is built the same way).
 #   ios:     builds the app for the simulator and takes a screenshot of the shelf, then builds the unsigned IPA.
 # Runs on every push that touches the apps. To put the IPA on a release, run it by hand from the Actions tab and
-# give the release's tag (for example handset-v1.05); the IPA is attached to that release.
+# give the release's tag (for example handset-v1.06); the IPA is attached to that release.
 on:
   push:
     paths:
@@ -64,6 +64,7 @@ jobs:
         run: |
           UDID=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
           echo "simulator $UDID"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" build-sim/Build/Products/Debug-iphonesimulator/Handset.app
@@ -75,6 +76,29 @@ jobs:
           SIMCTL_CHILD_HANDSET_DEMO=1 xcrun simctl launch "$UDID" com.goldhengarage.handset
           sleep 12
           xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/ios-shelf.png"
+      - name: Check that "Open the shelf" stays on the shelf while the PS4 is on
+        run: |
+          # a pretend PS4 on the Mac itself; its log shows whether the app went to the live page
+          mkdir -p "$RUNNER_TEMP/ps4" && cd "$RUNNER_TEMP/ps4"
+          printf '{"app":"Handset","version":"0"}' > ping
+          echo '<h1>LIVE PAGE</h1>' > index.html
+          : > ../ps4.log
+          python3 -m http.server 7410 --bind 127.0.0.1 >> ../ps4.log 2>&1 &
+          SERVER=$!
+          run() {
+            xcrun simctl terminate "$UDID" com.goldhengarage.handset || true
+            sleep 2
+            : > ../ps4.log
+            SIMCTL_CHILD_HANDSET_DEMO=1 SIMCTL_CHILD_HANDSET_DEMO_IP=127.0.0.1 SIMCTL_CHILD_HANDSET_DEMO_STAY=$1 xcrun simctl launch "$UDID" com.goldhengarage.handset
+            sleep 15
+          }
+          run 0
+          grep -a '"GET / ' ../ps4.log || { echo "control: a plain start should have gone to the live page"; cat ../ps4.log; exit 1; }
+          run 1
+          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/ios-stay.png"
+          grep -a '"GET /ping' ../ps4.log || { echo "the shelf never looked for the PS4"; cat ../ps4.log; exit 1; }
+          if grep -a '"GET / ' ../ps4.log; then echo "the shelf went straight back to the live page"; exit 1; fi
+          kill $SERVER
       - name: Build the unsigned IPA
         working-directory: handset/app/ios
         run: |
@@ -93,6 +117,7 @@ jobs:
             Handset-*.ipa
             ios-first-run.png
             ios-shelf.png
+            ios-stay.png
       - name: Attach the IPA to the release
         if: github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != ''
         env:
