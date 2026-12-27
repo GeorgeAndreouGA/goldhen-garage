@@ -34,3 +34,4 @@ uplink-v1.02
 loupe-v1.00
 loupe-v1.01
 tally-v1.02
+loupe-v1.02
