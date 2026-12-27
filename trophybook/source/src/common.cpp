@@ -1,4 +1,5 @@
 #include "common.h"
+#include "timeutil.h"
 
 #include <stdio.h>
 #include <stdarg.h>
@@ -122,8 +123,16 @@ std::string sanitize_name(const std::string& s)
     }
     o = trim(o);
     while (!o.empty() && (o.back() == '.' || o.back() == ' ')) o.pop_back();
-    if (o.size() > 80) o.resize(80);
+    o = utf8_cut(o, 80);
     return o.empty() ? "_" : o;
+}
+
+std::string utf8_cut(const std::string& s, size_t max_bytes)
+{
+    if (s.size() <= max_bytes) return s;
+    size_t n = max_bytes;
+    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;   // do not split a character
+    return s.substr(0, n);
 }
 
 std::string trim(const std::string& s)
@@ -145,9 +154,10 @@ std::string human_size(uint64_t b)
 
 std::string timestamp_now()
 {
-    time_t t = time(nullptr);
+    // the PS4's own libc knows no time zone: add the offset from the console's settings ourselves
+    time_t t = time(nullptr) + time_utc_offset();
     struct tm tmv;
-    localtime_r(&t, &tmv);
+    gmtime_r(&t, &tmv);
     char buf[32];
     strftime(buf, sizeof(buf), "%Y-%m-%d_%H%M%S", &tmv);
     return buf;

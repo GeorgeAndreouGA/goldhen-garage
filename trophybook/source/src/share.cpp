@@ -30,7 +30,14 @@ static const size_t SHARE_KEEP = 40;
 
 static std::string share_dir() { return path_join(platform_data_dir(), "share"); }
 
-// Newest first. Names carry a timestamp, so sorting the names backwards does it.
+// "trophybook-<page>-2026-12-27_221500.jpg": the page comes before the time, so the time is read off the end.
+static std::string stamp_of(const std::string& path)
+{
+    const size_t STAMP = 17;
+    return path.size() >= STAMP + 4 ? path.substr(path.size() - 4 - STAMP, STAMP) : std::string();
+}
+
+// Newest first.
 std::vector<std::string> share_files()
 {
     std::vector<LocalEntry> ents;
@@ -41,7 +48,10 @@ std::vector<std::string> share_files()
         if (e.name.compare(e.name.size() - 4, 4, ".jpg") != 0) continue;
         out.push_back(path_join(share_dir(), e.name));
     }
-    std::sort(out.begin(), out.end(), std::greater<std::string>());
+    std::sort(out.begin(), out.end(), [](const std::string& a, const std::string& b) {
+        std::string x = stamp_of(a), y = stamp_of(b);
+        return x != y ? x > y : a > b;
+    });
     return out;
 }
 
@@ -69,7 +79,8 @@ std::string share_save(const std::string& name, const std::function<void()>& dra
     if (copies) msg += " (and on the USB stick)";
     // keep the folder tidy: the newest few only
     std::vector<std::string> all = share_files();
-    for (size_t i = SHARE_KEEP; i < all.size(); i++) local_remove(all[i]);
+    for (size_t i = SHARE_KEEP; i < all.size(); i++)
+        if (all[i] != path) local_remove(all[i]);      // never the one just saved, whatever the console's clock says
     logf("saved picture %s", path.c_str());
     return msg;
 }
@@ -88,11 +99,12 @@ struct Server {
     std::atomic<int> served{0};
 };
 
-bool send_all(int fd, const char* p, size_t n)
+bool send_all(const Server& sv, int fd, const char* p, size_t n)
 {
     size_t off = 0;
     int idle = 0;
     while (off < n) {
+        if (sv.stop) return false;      // the card was closed: do not keep the console waiting
         struct pollfd pf = {fd, POLLOUT, 0};
         int r = poll(&pf, 1, 500);
         if (r < 0 && errno == EINTR) continue;
@@ -110,10 +122,10 @@ bool send_all(int fd, const char* p, size_t n)
     return true;
 }
 
-void respond(int fd, int code, const char* status, const char* mime, const std::string& body, const char* extra = "")
+void respond(const Server& sv, int fd, int code, const char* status, const char* mime, const std::string& body, const char* extra = "")
 {
     std::string h = strf("HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\nConnection: close\r\n%s\r\n", code, status, mime, body.size(), extra);
-    if (send_all(fd, h.data(), h.size())) send_all(fd, body.data(), body.size());
+    if (send_all(sv, fd, h.data(), h.size())) send_all(sv, fd, body.data(), body.size());
 }
 
 std::string html_escape(const std::string& s)
@@ -123,6 +135,8 @@ std::string html_escape(const std::string& s)
         if (c == '<') o += "&lt;";
         else if (c == '>') o += "&gt;";
         else if (c == '&') o += "&amp;";
+        else if (c == '\'') o += "&#39;";       // the page's attributes are in single quotes: "Assassin's ..." ended one early
+        else if (c == '"') o += "&quot;";
         else o += c;
     }
     return o;
@@ -158,7 +172,7 @@ void handle(Server& sv, int fd)
 {
     char buf[4096];
     size_t have = 0;
-    for (int tries = 0; tries < 8 && have < sizeof(buf) - 1; tries++) {
+    for (int tries = 0; tries < 8 && have < sizeof(buf) - 1 && !sv.stop; tries++) {
         struct pollfd pf = {fd, POLLIN, 0};
         int r = poll(&pf, 1, 500);
         if (r < 0 && errno == EINTR) continue;
@@ -173,15 +187,15 @@ void handle(Server& sv, int fd)
     if (!strstr(buf, "\r\n")) return;
     char method[8] = {0}, path[512] = {0};
     if (sscanf(buf, "%7s %511s", method, path) != 2) return;
-    if (strcmp(method, "GET") != 0) { respond(fd, 405, "Method Not Allowed", "text/plain", "GET only\n"); return; }
+    if (strcmp(method, "GET") != 0) { respond(sv, fd, 405, "Method Not Allowed", "text/plain", "GET only\n"); return; }
     std::string p = path;
     size_t q = p.find('?');
     if (q != std::string::npos) p.resize(q);
     std::string root = "/" + sv.token + "/";
-    if (p.compare(0, root.size(), root) != 0) { respond(fd, 404, "Not Found", "text/plain", "Scan the code on the console again.\n"); return; }
+    if (p.compare(0, root.size(), root) != 0) { respond(sv, fd, 404, "Not Found", "text/plain", "Scan the code on the console again.\n"); return; }
     std::string rest = p.substr(root.size());
     if (rest.empty()) {
-        respond(fd, 200, "OK", "text/html; charset=utf-8", page_html(sv));
+        respond(sv, fd, 200, "OK", "text/html; charset=utf-8", page_html(sv));
         sv.served++;
         return;
     }
@@ -190,12 +204,12 @@ void handle(Server& sv, int fd)
         std::vector<std::string> files = share_files();
         std::string data;
         if (idx < files.size() && read_binary_file(files[idx], data)) {
-            respond(fd, 200, "OK", "image/jpeg", data);
+            respond(sv, fd, 200, "OK", "image/jpeg", data);
             sv.served++;
             return;
         }
     }
-    respond(fd, 404, "Not Found", "text/plain", "No such picture.\n");
+    respond(sv, fd, 404, "Not Found", "text/plain", "No such picture.\n");
 }
 
 void* serve_thread(void* arg)

@@ -8,7 +8,7 @@
 #include <vector>
 
 #define APP_NAME    "Trophy Book"
-#define APP_VERSION "1.00"
+#define APP_VERSION "1.01"
 
 // Logging: goes to stdout (GoldHEN klog on console) and to the log file.
 void log_init(const std::string& path);
@@ -23,9 +23,11 @@ std::string path_dirname(const std::string& p);
 // Replace characters that are unsafe on SMB/FTP/NFS servers.
 std::string sanitize_name(const std::string& s);
 std::string trim(const std::string& s);
+// At most max_bytes bytes of s, never ending in the middle of a UTF-8 character.
+std::string utf8_cut(const std::string& s, size_t max_bytes);
 const char* sys_err(int e);   // strerror() that is correct on PS4
 std::string human_size(uint64_t bytes);
-std::string timestamp_now();   // 2026-11-27_221500
+std::string timestamp_now();   // 2026-11-27_221500, the console's local time
 
 // Local filesystem helpers
 bool local_mkdirs(const std::string& path);

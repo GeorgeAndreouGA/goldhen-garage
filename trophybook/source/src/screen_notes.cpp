@@ -26,23 +26,24 @@ static void draw_left(bool poster)
     ui_text(X + 46, Y + 40, "WHAT THE CONSOLE SAID", 30, C_INK, F_TITLE, 0, 5);
     draw_rule(X + 46, X + W - 46, Y + 92, alpha_of(C_INK, 120));
     int y = Y + 116;
-    auto para = [&](const std::string& s, int size, uint32_t col, int face) {
-        int h = ui_paragraph(X + 46, y, W - 92, s, size, col, face, size + 6, 0);
-        y += h + 14;
+    auto para = [&](const std::string& s, int size, uint32_t col, int face, int max_lines = 0) {
+        y += ui_paragraph(X + 46, y, W - 92, s, size, col, face, size + 6, max_lines) + 14;
     };
-    para(strf("Profile: %s (user %08x)", b.name.c_str(), (unsigned)b.user_id), 22, C_INK, F_TYPE);
-    para(b.local_report.empty() ? "trophy_local.db: -" : b.local_report, 20, C_INK, F_TYPE);
-    para(strf("Trophy packs found: %d of %d games (the pictures come from them).", count_with_pack(b), (int)b.sets.size()), 20, C_INK, F_TYPE);
-    para(b.net_report.empty() ? "trophy_net.db: not read" : b.net_report, 20, C_INK, F_TYPE);
-    if (b.rarity_found == 0) {
-        para("No rarity numbers found. They only exist on the console if it has been online and has looked at a game's trophy page; "
-             "the book then shows the grade (platinum, gold, ...) and its points instead. If you expected numbers here, this slip is "
-             "what to send along with a bug report.",
-             20, C_INK_SOFT, F_BODY_IT);
-    } else {
-        para(strf("Rarity found for %d trophies. Sony's tiers: under 5%% ultra rare, under 15%% very rare, under 30%% rare, under 50%% uncommon.", b.rarity_found), 20, C_INK_SOFT, F_BODY_IT);
-    }
-    para(strf("Time zone: UTC%+d:%02d.  Now: %s.", platform_utc_offset() / 3600, abs(platform_utc_offset() / 60) % 60, fmt_stamp_long(g_app.now).c_str()), 20, C_INK, F_TYPE);
+    std::string about = b.rarity_found == 0
+        ? "No rarity numbers found. They only exist on the console if it has been online and has looked at a game's trophy page; "
+          "the book then shows the grade (platinum, gold, ...) and its points instead. If you expected numbers here, send the "
+          "log (log.txt, see About) with a bug report."
+        : strf("Rarity found for %d trophies. Sony's tiers: under 5%% ultra rare, under 15%% very rare, under 30%% rare, under 50%% uncommon.", b.rarity_found);
+    std::string zone = strf("Time zone: UTC%+d:%02d.  Now: %s.", platform_utc_offset() / 3600, abs(platform_utc_offset() / 60) % 60, fmt_stamp_long(g_app.now).c_str());
+    para(strf("Profile: %s (user %08x)", b.name.c_str(), (unsigned)b.user_id), 22, C_INK, F_TYPE, 1);
+    para(b.local_report.empty() ? "trophy_local.db: -" : b.local_report, 20, C_INK, F_TYPE, 5);
+    para(strf("Trophy packs found: %d of %d games (the pictures come from them).", count_with_pack(b), (int)b.sets.size()), 20, C_INK, F_TYPE, 2);
+    // trophy_net.db can be long: it gets whatever the two notes under it leave free
+    int below = (int)ui_wrap(about, W - 92, 20, F_BODY_IT).size() * 26 + (int)ui_wrap(zone, W - 92, 20, F_TYPE).size() * 26 + 2 * 14;
+    int room = (Y + H - 24 - below - 14 - y) / 26;
+    para(b.net_report.empty() ? "trophy_net.db: not read" : b.net_report, 20, C_INK, F_TYPE, std::max(1, room));
+    para(about, 20, C_INK_SOFT, F_BODY_IT);
+    para(zone, 20, C_INK, F_TYPE);
 }
 
 static std::string value_of(int i)

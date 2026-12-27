@@ -20,6 +20,7 @@ int16_t g_ring[RING * 2];
 volatile int64_t g_wr = 0, g_rd = 0;     // frames written / consumed
 volatile int g_flush = 0, g_playing = 0, g_underrun = 0;
 volatile float g_vol = 0.6f, g_static_target = 0, g_master = 1.0f, g_level = 0, g_click = 0;
+volatile int g_static_on = 1;
 volatile int g_started = 0, g_ok = 0;
 
 #ifdef __PS4__
@@ -51,7 +52,7 @@ void render(int16_t* out)
         n = avail < GRAIN ? (int)avail : GRAIN;
         if (n < GRAIN) g_underrun = 1;   // ran dry: the stream thread turns the static on and refills
     }
-    float vol_t = g_vol * g_vol, stat_t = g_static_target, master_t = g_master;
+    float vol_t = g_vol * g_vol, stat_t = g_static_on ? g_static_target : 0.0f, master_t = g_master;
     float click_in = g_click;
     if (click_in > 0) { click_env = click_in; g_click = 0; }
     double ss = 0;
@@ -222,11 +223,17 @@ void audio_flush()
     for (int i = 0; i < 80 && g_flush; i++) sleep_ms(1);   // the playback thread drops the rest within ~20 ms
 }
 
-void audio_set_playing(bool on) { g_playing = on ? 1 : 0; }
+void audio_set_playing(bool on)
+{
+    if (on && !g_playing) g_underrun = 0;   // an underrun from before (a flush under a playing ring) is not this playback's
+    g_playing = on ? 1 : 0;
+}
+bool audio_playing() { return g_playing != 0; }
 bool audio_take_underrun() { if (!g_underrun) return false; g_underrun = 0; return true; }
 void audio_set_volume(float v) { g_vol = v < 0 ? 0 : v > 1 ? 1 : v; }
 float audio_volume() { return g_vol; }
 void audio_set_static(float level) { g_static_target = level < 0 ? 0 : level > 1 ? 1 : level; }
 void audio_set_master(float gain) { g_master = gain < 0 ? 0 : gain > 1 ? 1 : gain; }
 void audio_click(float strength) { g_click = strength; }
+void audio_set_static_enabled(bool on) { g_static_on = on ? 1 : 0; }
 float audio_level() { return g_level; }

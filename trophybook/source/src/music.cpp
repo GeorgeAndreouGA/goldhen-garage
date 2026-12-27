@@ -415,11 +415,11 @@ static void* music_thread(void*)
     _mm_setcsr(_mm_getcsr() | 0x8040);   // flush denormals to zero
 #endif
     sceAudioOutInit();
-    // Which user owns the sound is not important to the console, but it has to be one it knows: try the controller's user
-    // first, then the system user, then everybody the console lists.
+    // Which user owns the sound is not important to the console, but it has to be one it takes: the system user first (a real
+    // console refused the controller's user here with 0x809b0001), then the controller's user, then everybody listed.
     std::vector<int> ids;
-    ids.push_back(platform_initial_user());
     ids.push_back(0xFF);
+    ids.push_back(platform_initial_user());
     std::vector<LocalEntry> ents;
     local_list("/user/home", ents);
     for (auto& e : ents) {

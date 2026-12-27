@@ -4,6 +4,7 @@
 #   - a want flag and a note are kept in hunt.tsv, and come back after a restart
 #   - "Save this page as a picture" writes a JPEG
 #   - the picture page answers on the right address with the right token and refuses everything else
+#   - times are the console's local time, the newest pictures are the ones kept, names with quotes stay whole on the phone
 #
 #   tests/ui_test.sh [path to a fake console, default /tmp/tb-root]   (run from trophybook/source; make host first)
 set -u
@@ -49,6 +50,25 @@ ls "$ROOT"/data/trophybook/share/*.jpg >/dev/null 2>&1 && s=ok || s=no; check "p
 JPG=$(ls "$ROOT"/data/trophybook/share/*.jpg 2>/dev/null | head -1)
 [ -n "$JPG" ] && [ "$(head -c 2 "$JPG" | od -An -tx1 | tr -d " \n")" = "ffd8" ] && s=ok || s=no; check "it is a JPEG" $s
 
+echo "local time"
+run "W2" TROPHYBOOK_TZ=180 >/dev/null
+L=$(grep "Time zone UTC+3:00" "$ROOT/data/trophybook/log.txt" | tail -1)
+[ -n "$L" ] && s=ok || s=no; check "the console's time zone is used" $s
+NOWH=$(date -u -d "+3 hours" +%Y-%m-%d_%H); HOURAGO=$(date -u -d "+2 hours" +%Y-%m-%d_%H)
+case "$L" in "$NOWH"*|"$HOURAGO"*) s=ok;; *) s=no;; esac; check "log lines carry local time" $s
+
+echo "old pictures"
+SH="$ROOT/data/trophybook/share"
+mkdir -p "$SH"
+for i in $(seq -w 1 40); do echo x > "$SH/trophybook-want-list-2000-01-01_0000$i.jpg"; done
+run "W2 X W2 P W2 X W5" >/dev/null     # save the contents page: its name sorts before "want-list"
+NEW=$(ls -t "$SH"/trophybook-contents-*.jpg 2>/dev/null | head -1)
+[ -n "$NEW" ] && s=ok || s=no; check "the picture just saved is still there" $s
+[ "$(ls "$SH" | wc -l)" = 40 ] && [ ! -e "$SH/trophybook-want-list-2000-01-01_000001.jpg" ] && [ -e "$SH/trophybook-want-list-2000-01-01_000040.jpg" ] && s=ok || s=no
+check "forty are kept and the oldest went" $s
+QUOTED="trophybook-Assassin's-Creed-2099-01-01_000000.jpg"
+[ -n "$NEW" ] && cp "$NEW" "$SH/$QUOTED"
+
 echo "picture page"
 ( run "W2 X W2 P W3 D X W200 O W3" > "$OUT/serve.log" ) &
 sleep 3
@@ -56,6 +76,18 @@ URL=$(grep -o "picture page: http[^ ]*" "$ROOT/data/trophybook/log.txt" | tail -
 PORT=$(echo "$URL" | sed -E 's#.*:([0-9]+)/.*#\1#'); TOK=$(echo "$URL" | sed -E 's#.*/([0-9]+)/$#\1#')
 code() { curl -s -m 5 -o "$OUT/body" -w "%{http_code}" "$@"; }
 [ "$(code "http://127.0.0.1:$PORT/$TOK/")" = 200 ] && s=ok || s=no; check "page with the right token: 200" $s
+python3 -I - "$OUT/body" "$QUOTED" <<'PY' && s=ok || s=no
+import sys
+from html.parser import HTMLParser
+names = []
+class P(HTMLParser):
+    def handle_starttag(self, tag, attrs):
+        d = dict(attrs)
+        if "download" in d: names.append(d["download"])
+P().feed(open(sys.argv[1], encoding="utf-8").read())
+sys.exit(0 if sys.argv[2] in names else 1)
+PY
+check "a name with a quote in it stays whole on the phone" $s
 [ "$(code "http://127.0.0.1:$PORT/$TOK/p/0.jpg")" = 200 ] && [ "$(head -c 2 "$OUT/body" | od -An -tx1 | tr -d " \n")" = "ffd8" ] && s=ok || s=no; check "first picture comes back as a JPEG" $s
 [ "$(code "http://127.0.0.1:$PORT/000000/")" = 404 ] && s=ok || s=no; check "wrong token: 404" $s
 [ "$(code "http://127.0.0.1:$PORT/$TOK/p/99.jpg")" = 404 ] && s=ok || s=no; check "no such picture: 404" $s

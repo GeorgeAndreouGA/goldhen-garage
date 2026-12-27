@@ -152,7 +152,8 @@ def badge(pal, seed, size, grade, cover=False):
 
 def build_trp(path, g, trophies):
     ents = []
-    cover = badge(g["pal"], g["seed"], 320, 4, cover=True)
+    # a PS4 set's own cover is wider than it is tall (320 x 176); the trophies' pictures are square
+    cover = badge(g["pal"], g["seed"], 320, 4, cover=True).crop((0, 72, 320, 248))
     def png(im):
         b = io.BytesIO(); im.save(b, "PNG"); return b.getvalue()
     ents.append(("ICON0.PNG", png(cover), 0))
