@@ -54,6 +54,7 @@ On the PS4:
 - **The wrong clock.** Handset timed things with a clock that, on this console, only counts while the app is busy. So the "wait a minute" after eight wrong codes did not end, phones stayed listed after they had left, quiet connections were not cut, newly installed games took a long time to appear and finished notices stayed on the TV.
 - **Free space was made up.** The toolchain's `statvfs` returns "fine" without filling in the answer, so the free space on the TV and the phone was whatever happened to be in memory.
 - **Starting a game.** The one try on a real console was refused (`0x80940010`, the system wants Handset closed first). One field of the request could also hold rubbish; it is cleared now, and if the PS4 still refuses, the phone says to press the PS button and start the game from the home screen. **This is not known to be fixed.**
+- **Greek and Cyrillic.** The TV's fonts were cut down to Latin, so a title in Greek showed as "Untitled", Greek file names and notes showed as dots, and Greek titles were in no order. The TV prints and sorts them now.
 - **Crash notes** read the wrong numbers for the fault address, and watched the wrong signal for a bus error.
 - The TV now shows local time before any phone has signed in. Games on a USB extended storage drive are listed. The press that closes the TV keyboard no longer also leaves the page, and cut-off text ends in one "…" instead of two.
 
@@ -125,7 +126,7 @@ On the TV: **L1/R1** change section, **D-pad** moves, **X** picks, **O** goes ho
 
 ### Games
 
-Lists every installed game and homebrew app (not system apps, and not Handset itself) with its icon. The list is sorted A to Z with a find box. Tap one on the phone, then **Start it**, or move to it on the TV and press X. The TV asks "START IT?" first so a stray tap does nothing. The TV's fonts cover Latin letters only: a title that is wholly in, say, Japanese is shown as "Untitled" there (with its number beneath), and an emoji or CJK character in a note becomes a small dot. The phone shows both in full.
+Lists every installed game and homebrew app (not system apps, and not Handset itself) with its icon. The list is sorted A to Z with a find box. Tap one on the phone, then **Start it**, or move to it on the TV and press X. The TV asks "START IT?" first so a stray tap does nothing. The TV prints Latin, Greek and Cyrillic letters: a title that is wholly in, say, Japanese is shown as "Untitled" there (with its number beneath), and an emoji or CJK character in a note becomes a small dot. The phone shows both in full.
 
 ![phone games](screenshots/phone-games.jpg)
 ![TV games](screenshots/tv-games.jpg)
@@ -203,7 +204,7 @@ HANDSET_SCRIPT="W60 @home 2 W20 D R @games Q" bin/handset-host
 
 `HANDSET_SCRIPT` takes `U D L R X O S T` (buttons), `1 2` (L1, R1), `W<n>` (wait n frames), `@name` (save `name.ppm`) and `Q` (quit). `HANDSET_ROOT` is a stand-in for the console's file system, `HANDSET_ASSETS` points at the web files (the fonts are read from `../fonts` next to it), `HANDSET_FAKE_TEXT` answers the keyboard prompt.
 
-Source map: `src/server.cpp` the HTTP server and API (`/api/library` for the phone app's copy, `/ping` for finding the console), `src/app.cpp` shared state (games, notes, transfers), `src/tv.cpp` the TV pages and the controller, `src/print.cpp` the TV's drawing layer (paper, text, shapes, halftone pictures, QR code), `src/platform.cpp` the console calls (launching, installing, keyboard) and their desktop stand-ins, `assets/misc/` the phone page, `assets/fonts/` the TV's fonts. Tools in `tools/`: `gen_webicon.py` draws the PS4 tile and the phone's home-screen icon, `gen_paper.py` the paper grain, `subset_fonts.py` cuts League Gothic and Newsreader down to Latin (woff2 for the phone, static TrueType for the TV).
+Source map: `src/server.cpp` the HTTP server and API (`/api/library` for the phone app's copy, `/ping` for finding the console), `src/app.cpp` shared state (games, notes, transfers), `src/tv.cpp` the TV pages and the controller, `src/print.cpp` the TV's drawing layer (paper, text, shapes, halftone pictures, QR code), `src/platform.cpp` the console calls (launching, installing, keyboard) and their desktop stand-ins, `assets/misc/` the phone page, `assets/fonts/` the TV's fonts (Source Serif stands in for Greek and Cyrillic). Tools in `tools/`: `gen_webicon.py` draws the PS4 tile and the phone's home-screen icon, `gen_paper.py` the paper grain, `subset_fonts.py` cuts League Gothic and Newsreader down to Latin (woff2 for the phone, static TrueType for the TV).
 
 ### The phone apps
 
@@ -230,7 +231,8 @@ The `Handset apps` workflow (`.github/workflows/handset-apps.yml`) builds both a
 Handset's own code has no licence file yet, like Pad Tester, Ambient Frame and Uplink. It bundles:
 
 - [League Gothic](https://github.com/theleagueof/league-gothic) (The League of Moveable Type) and [Newsreader](https://github.com/productiontype/Newsreader) (Production Type), SIL Open Font License: the headlines and text on both screens, cut down to Latin
-- Licence texts for both are in `source/assets/licences/`
+- [Source Serif Pro](https://github.com/adobe-fonts/source-serif) (Adobe), SIL Open Font License: Greek and Cyrillic letters on the TV
+- Licence texts for all three are in `source/assets/licences/`
 - [cJSON](https://github.com/DaveGamble/cJSON) (MIT)
 - [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) by Project Nayuki (MIT)
 - [stb_image and stb_truetype](https://github.com/nothings/stb) (public domain), to read game icons and draw the TV's text

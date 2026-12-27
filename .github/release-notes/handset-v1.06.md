@@ -5,6 +5,7 @@ Use your **phone as a remote** for the PS4: scan the QR code on the TV, then sta
 Faults found by going back over the code.
 
 - **PS4:** Handset used a clock that stands almost still while the app waits, so the wait after wrong codes did not end, phones stayed listed after leaving and new games were slow to appear. Free space was made up. Crash notes read the wrong numbers. The TV clock was not local until a phone signed in. Games on a USB extended storage drive were not listed.
+- **Greek and Cyrillic on the TV:** Greek titles showed as "Untitled" and Greek file names and notes as dots. They print and sort properly now.
 - **Sending files:** a second file with the same name replaced the first (iPhones call many pictures `image.jpg`); a file could show **Received** when the PS4 had not finished it; **Drop it** left the half-sent file behind; a refused upload only said "the connection dropped"; an abandoned upload showed as arriving for ever.
 - **Phone page:** Pictures or Clips could be empty when there were many newer files of the other kind; a slow answer could replace the view you had moved on to; a PS4 that stopped answering was noticed late.
 - **Android app:** choosing several files at once sent none of them.

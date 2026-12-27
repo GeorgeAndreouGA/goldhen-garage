@@ -373,6 +373,22 @@ static uint32_t utf8_next(const std::string& s, size_t& i)
     return cp;
 }
 
+// A Greek letter as its small form without accents, so capitals and accents don't split the alphabet. Other characters come back as they are.
+static uint32_t fold_greek(uint32_t c)
+{
+    switch (c) {
+    case 0x386: case 0x3AC: return 0x3B1;                                         // alpha
+    case 0x388: case 0x3AD: return 0x3B5;                                         // epsilon
+    case 0x389: case 0x3AE: return 0x3B7;                                         // eta
+    case 0x38A: case 0x390: case 0x3AA: case 0x3AF: case 0x3CA: return 0x3B9;     // iota
+    case 0x38C: case 0x3CC: return 0x3BF;                                         // omicron
+    case 0x38E: case 0x3AB: case 0x3B0: case 0x3CB: case 0x3CD: return 0x3C5;     // upsilon
+    case 0x38F: case 0x3CE: return 0x3C9;                                         // omega
+    case 0x3C2: return 0x3C3;                                                     // final sigma
+    }
+    return c >= 0x391 && c <= 0x3A9 ? c + 32 : c;
+}
+
 std::string fold_latin(const std::string& s)
 {
     static const char l1[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";   // U+00C0..U+00FF
@@ -382,8 +398,11 @@ std::string fold_latin(const std::string& s)
         uint32_t cp = utf8_next(s, i);
         if (cp >= 0xC0 && cp <= 0xFF) cp = (unsigned char)l1[cp - 0xC0];
         else if (cp >= 0x100 && cp <= 0x17F) cp = (unsigned char)ea[cp - 0x100];
-        if (cp < 0x80) o += (char)tolower((int)cp);
-        else o += '?';
+        if (cp < 0x80) { o += (char)tolower((int)cp); continue; }
+        cp = fold_greek(cp);      // anything else keeps its own place, after every Latin letter
+        if (cp < 0x800) { o += (char)(0xC0 | (cp >> 6)); o += (char)(0x80 | (cp & 0x3F)); }
+        else if (cp < 0x10000) { o += (char)(0xE0 | (cp >> 12)); o += (char)(0x80 | ((cp >> 6) & 0x3F)); o += (char)(0x80 | (cp & 0x3F)); }
+        else { o += (char)(0xF0 | (cp >> 18)); o += (char)(0x80 | ((cp >> 12) & 0x3F)); o += (char)(0x80 | ((cp >> 6) & 0x3F)); o += (char)(0x80 | (cp & 0x3F)); }
     }
     return o;
 }
