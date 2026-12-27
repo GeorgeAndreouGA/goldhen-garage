@@ -6,7 +6,9 @@ Uplink looks like a piece of airmail (cream paper, a red and blue border, ticket
 
 **Tested on a PS4: not yet.** It builds, links and runs in a desktop test build, where every screen was clicked through and the uploads and downloads were checked byte for byte. MEGA was also tried against the real MEGA servers with a throwaway account, both ways. Nobody has run it on a console, and Google Drive, Dropbox and OneDrive have only been tried against a local stand-in for their servers, because each of them needs its own registration first (see [SETUP.md](SETUP.md)). If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
 
-**1.04 is a round of bug fixes**, found by testing Uplink's own code against awkward cases. The ones that could lose or damage files:
+**1.05:** Greek file and folder names showed as rows of question marks in the lists, and so did Cyrillic in the italic lines. Those letters are now drawn. Japanese and Chinese names still show as question marks (the files themselves are unaffected).
+
+**1.04 was a round of bug fixes**, found by testing Uplink's own code against awkward cases. The ones that could lose or damage files:
 
 - MEGA: an upload resumed after a failure could pick up *another* file's progress and arrive corrupted, and files could go into a "PS4 Uplink" folder you had already deleted.
 - Google Drive: the same thing with a folder in the trash, where uploads would be emptied with it.
@@ -194,6 +196,7 @@ Tests, all in `tests/`:
 - `run_cloud_test.sh <cacert.pem>` runs Drive, OneDrive and Dropbox uploads (including injected failures) against the mock server and compares every received file with its source. It then browses and downloads a folder tree from the same mock, paged and in the wrong order, with an expired token, a 503, a connection cut halfway through a download, a redirect to another host (OneDrive, which must not receive the token), a wrong checksum and a Dropbox app without read permission (and, for uploads, without write permission, and with the Drive folder in the trash), and checks that the received tree is identical to the one served.
 - `run_upload_test.sh` and `run_download_test.sh` drive the upload and download runners with a scripted fake provider: retries, skipped items, no overwriting, no room left, cancelling, no leftover half-finished files, the user's own `.part` files left alone, a destination that disappears, and what a zip must not contain.
 - `run_mega_test.sh` drives the MEGA provider against a local stand-in for MEGA: a deleted or moved upload folder, shared folders, resuming the right file, a full account, a wrong clock and a dead session.
+- `run_text_test.sh` draws Greek, Cyrillic and accented letters in every face and checks that none comes out as "?".
 - `run_net_test.sh` uploads to a server that stops reading half way, and checks that cancelling and timing out take effect at once.
 - `mega_crypto_test.cpp` checks MEGA's key derivation and RSA maths against vectors made with independent libraries.
 - `mega_live.cpp` creates a throwaway anonymous MEGA account, uploads files of many sizes (one cut off halfway and resumed), then reads them all back, once through the MEGA client and once through the provider and download runner the app uses, and compares every byte.
