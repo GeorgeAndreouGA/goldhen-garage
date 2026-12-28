@@ -1,10 +1,17 @@
 # Uplink
 
-A homebrew app for a jailbroken PS4 (GoldHEN) that sends files from the console to **Google Drive, Dropbox, OneDrive or MEGA**: your screenshots and video clips, zipped save folders, anything on a USB drive, or any folder you pick. **Receive** goes the other way: look through your cloud on the console and bring files or whole folders back down, to the console or a USB drive.
+A homebrew app for a jailbroken PS4 (GoldHEN) that sends files from the console to **Google Drive, Dropbox, OneDrive or MEGA**: your screenshots and video clips, zipped save folders, anything on a USB drive, or any folder you pick. **Receive** goes the other way: look through your cloud on the console and bring files or whole folders back down, to the console or a USB drive. **Files** manages your MEGA from the console, much as a phone or PC would.
 
 Uplink looks like a piece of airmail (cream paper, a red and blue border, tickets and rubber stamps) and plays a calm tune while it is open. Triangle on the main screen switches the music off, and it stays off ([more below](#music)).
 
-**Tested on a PS4: partly.** On a real console, signing in to MEGA and sending a 3 MB file worked, and sending anything over about 12 MB crashed (fixed in 1.06, which has not been run on a console yet). The rest runs in a desktop test build, where every screen was clicked through and the uploads and downloads were checked byte for byte. MEGA was also tried against the real MEGA servers from a PC with a throwaway account, both ways. Google Drive, Dropbox and OneDrive have only been tried against a local stand-in for their servers, because each of them needs its own registration first (see [SETUP.md](SETUP.md)). If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
+**Tested on a PS4: partly.** On a real console, signing in to MEGA and sending a 3 MB file worked, and sending anything over about 12 MB crashed (fixed in 1.06, which has not been run on a console yet). The Files screen and the bulk handling added in 1.07 have not been run on a console either. The rest runs in a desktop test build, where every screen was clicked through and the uploads and downloads were checked byte for byte. MEGA was also tried against the real MEGA servers from a PC with a throwaway account, both ways. Google Drive, Dropbox and OneDrive have only been tried against a local stand-in for their servers, because each of them needs its own registration first (see [SETUP.md](SETUP.md)). If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
+
+**1.07 adds Files, for managing your MEGA from the console** ([more below](#managing-mega-files)): new folders, rename, move and copy, the Rubbish Bin, put back and delete for ever, and sending into any folder. It is also better at many files at once:
+
+- A ticked folder can go to MEGA as a folder, with its layout, not only as a zip.
+- Files that are already there are skipped, both ways, so running the same Send or Receive again only moves what is new or changed.
+- Three failures in a row that point to the connection or the account (or one that needs you to sign in again) stop the batch and say how many files were not tried, instead of failing them one by one.
+- Receive now follows folders 24 levels down (it was eight).
 
 **1.06 fixes the crash on larger uploads.** The app closed when a file or save of more than about 12 MB was sent to MEGA. The cause was in how the app was built: a small block of start-up data was left out of the package, including the flag that tells the C library to protect memory when two parts of the app work at once. So the screen and the upload could damage each other's memory, and downloads and browsing were exposed to the same fault. The build now keeps that data, and stops with an error if any of it is missing again.
 
@@ -79,7 +86,9 @@ What Uplink keeps: only the session or refresh token the service hands back, in 
 
 ![pick files](screenshots/pick.jpg)
 
-Ticked folders are zipped on the console first (stored without compression, with ZIP64, so a large folder works), which briefly needs as much free space as the folder. Uplink's own `accounts.json` and `clients.json` are left out of any zip. If something in a folder cannot be read, the folder is not sent and the summary says what it was. If you have more than one account signed in, it asks which one gets the files.
+When you send a folder to MEGA, Uplink asks how it should go: **as folders**, keeping the layout, or **as one zip each**. For the other services, and always for save data, a ticked folder is zipped on the console first (stored without compression, with ZIP64, so a large folder works), which briefly needs as much free space as the folder. Empty folders are not recreated when a folder goes up as folders. Uplink's own `accounts.json` and `clients.json` are left out of any zip. If something in a folder cannot be read, the folder is not sent and the summary says what it was. If you have more than one account signed in, it asks which one gets the files.
+
+![how folders go](screenshots/send-folders.jpg)
 
 ![sending](screenshots/sending.jpg)
 
@@ -92,15 +101,43 @@ Uploads pick up where they stopped after a dropped connection, and a transient e
 | Service | Folder |
 | --- | --- |
 | Google Drive | `PS4 Uplink` in My Drive |
-| MEGA | `PS4 Uplink` in the Cloud Drive |
+| MEGA | `PS4 Uplink` in the Cloud Drive, or the folder you were in when you chose **Send files here** |
 | Dropbox | `Apps/<your Dropbox app's name>` |
 | OneDrive | `Apps/<your Microsoft app's name>` |
 
-Google Drive, Dropbox and OneDrive only let Uplink see what it uploaded itself (Dropbox and OneDrive: the whole Uplink app folder). MEGA has no such limit, so a MEGA sign-in can in principle reach the whole account. Uplink only creates its own folder and uploads into it. Receive is the one place it reads further: it shows what is in the folders listed above, and on MEGA the whole Cloud Drive.
+Google Drive, Dropbox and OneDrive only let Uplink see what it uploaded itself (Dropbox and OneDrive: the whole Uplink app folder). MEGA has no such limit, so a MEGA sign-in reaches the whole account. **Files** and **Receive** show all of it, and **Files** changes it only when you ask.
 
 ### About save data
 
 The saves are zipped as they sit on the console: the raw, encrypted save files. They restore only to the same console and the same user, and there is no restore in Uplink. They are a safety copy, or a way to carry them off the console. For saves you can move between consoles, use [Apollo Save Tool](https://github.com/bucanero/apollo-ps4).
+
+## Managing MEGA files
+
+**Files** on the main screen opens your whole Cloud Drive. It needs a MEGA sign-in; the other three services have no Files screen.
+
+| Button | Does |
+| --- | --- |
+| **X** | open a folder, or see what can be done with a file |
+| **Square** | tick or untick, to act on several things at once |
+| **Triangle** | Move to, Copy to, Rename, Get to the console, Move to the Rubbish Bin, Details |
+| **OPTIONS** | New folder, Send files here, Tick everything, Sort (name, newest, largest), Rubbish Bin, Look again |
+| **Circle** | up one folder, or leave from the top |
+
+![files](screenshots/files.jpg)
+
+![actions](screenshots/files-actions.jpg)
+
+![move to](screenshots/files-move.jpg)
+
+- **Move to** and **Copy to** ask for a folder: **X** opens it, **triangle** puts the items there, **square** makes a new folder. A copy is made on MEGA's side, so nothing is downloaded or uploaded again.
+- **Rubbish Bin** is the same one MEGA's own apps use. **Put back** returns things to the folder they came from.
+- **Delete for ever** and **Empty the Rubbish Bin** work only inside the Rubbish Bin, ask first, and need **triangle** rather than the usual button. They cannot be undone.
+- **Send files here** sends from the console or a USB drive into the folder you are looking at.
+- **Look again** picks up changes made on your phone or computer.
+
+![rubbish bin](screenshots/files-bin.jpg)
+
+Moving things into a folder that someone else shared with you has not been tried.
 
 ## Receiving files
 
@@ -118,7 +155,7 @@ The saves are zipped as they sit on the console: the raw, encrypted save files. 
 
 ![pick files](screenshots/receive-pick.jpg)
 
-A ticked folder comes down with everything inside it (up to eight levels and 20,000 files in one go). Then, if a USB drive is plugged in, Uplink asks where the files should go; otherwise they go to `/data/uplink/downloads`. On a USB drive they go into a folder called `Uplink`. The choice is remembered.
+A ticked folder comes down with everything inside it (up to 24 levels and 20,000 files in one go). Then, if a USB drive is plugged in, Uplink asks where the files should go; otherwise they go to `/data/uplink/downloads`. On a USB drive they go into a folder called `Uplink`. The choice is remembered.
 
 ![save to](screenshots/receive-save-to.jpg)
 
@@ -130,7 +167,7 @@ A ticked folder comes down with everything inside it (up to eight levels and 20,
 
 What to expect:
 
-- Folders keep their layout. A file that is already on the console is **never replaced**: the new copy gets a number, like `photo (2).jpg`.
+- Folders keep their layout. A file that is already on the console is **never replaced**. If it is identical it is skipped; if it differs, the new copy gets a number, like `photo (2).jpg`.
 - Every file is checked as it arrives: against the service's checksum where it gives one (Google Drive, Dropbox, OneDrive for personal accounts), and against MEGA's own integrity check for MEGA. A file that fails is deleted rather than kept. A file arrives under a temporary `.uplink-part` name and is renamed once it is complete, so a half-finished download never looks like a finished one.
 - A dropped connection is carried on from where it stopped, up to six times per file, and a stale sign-in is refreshed on the way.
 - It stops quietly rather than fill the console's disk: a file that will not fit is skipped and listed at the end.
@@ -153,7 +190,7 @@ Hear it first: [music-preview.mp3](music-preview.mp3) (one pass of the tune, ren
 
 ## What it can't do
 
-- It never deletes or changes anything in your cloud account. Sending adds files; Receive only reads.
+- Files manages MEGA only. Google Drive, Dropbox and OneDrive can be sent to and received from, but not rearranged; Uplink never deletes or changes anything there.
 - Receive can't see all of Google Drive (see above), and it doesn't unpack saves or put them back into a game.
 - Receive copies files down; it isn't a sync. Nothing is watched or kept up to date.
 - No local or network shares (SMB, FTP, WebDAV, S3): the four cloud services only.
@@ -188,7 +225,7 @@ The desktop build draws into memory instead of the screen, so it can be driven b
 UPLINK_ROOT=/tmp/fake UPLINK_ASSETS=assets UPLINK_SCRIPT="W3 D X W3 @accounts" bin/uplink-host
 ```
 
-`UPLINK_SCRIPT` takes `U D L R X O S T` (buttons; **O** on the main screen leaves the program, on the desktop build only), `1 2` (L1, R1), `W<n>` (wait n frames), `@name` (save `name.ppm`) and `'text` (answer the next keyboard prompt). `UPLINK_PROFILE=1` prints how long drawing a frame takes. `UPLINK_ROOT` is a stand-in for the console's file system. `UPLINK_MOCK=http://127.0.0.1:PORT` sends Google, Microsoft and Dropbox traffic to `tests/mock_cloud.py`; start that with `MOCK_LIB=<folder with gdrive/, onedrive/ and dropbox/ trees>` to give Receive something to browse.
+`UPLINK_SCRIPT` takes `U D L R X O S T` (buttons; **O** on the main screen leaves the program, on the desktop build only), `1 2` (L1, R1), `P` (OPTIONS), `W<n>` (wait n frames), `@name` (save `name.ppm`) and `'text` (answer the next keyboard prompt). `UPLINK_PROFILE=1` prints how long drawing a frame takes. `UPLINK_ROOT` is a stand-in for the console's file system. `UPLINK_MOCK=http://127.0.0.1:PORT` sends Google, Microsoft and Dropbox traffic to `tests/mock_cloud.py`; start that with `MOCK_LIB=<folder with gdrive/, onedrive/ and dropbox/ trees>` to give Receive something to browse.
 
 Tools, in `tools/`:
 
@@ -204,6 +241,8 @@ Tests, all in `tests/`:
 - `run_net_test.sh` uploads to a server that stops reading half way, and checks that cancelling and timing out take effect at once.
 - `mega_crypto_test.cpp` checks MEGA's key derivation and RSA maths against vectors made with independent libraries.
 - `mega_live.cpp` creates a throwaway anonymous MEGA account, uploads files of many sizes (one cut off halfway and resumed), then reads them all back, once through the MEGA client and once through the provider and download runner the app uses, and compares every byte.
+- `mega_manage_live.cpp` makes, renames, moves, copies, bins, puts back and deletes on a throwaway account, and checks the result after reading the account again.
+- `mega_bulk_live.cpp` sends a folder of 150 files, sends it again (all skipped), receives it, compares every file and receives it again (all skipped).
 
 If you build your own copy, you can bake your IDs in by creating `source/src/clients.local.h` (it is in `.gitignore`):
 

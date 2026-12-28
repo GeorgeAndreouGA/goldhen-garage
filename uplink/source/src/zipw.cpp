@@ -127,6 +127,26 @@ uint64_t dir_size(const std::string& dir, uint64_t* file_count)
     return total;
 }
 
+bool folder_files(const std::string& dir, const std::string& root_name, std::vector<FolderFile>& out, std::string& err)
+{
+    if (!local_is_dir(dir)) { err = "the folder is not there any more"; return false; }
+    std::vector<Item> items;
+    uint64_t total = 0;
+    std::string bad;
+    collect(dir, root_name, items, total, &bad);
+    if (!bad.empty()) { err = "cannot read " + bad + ", so the folder was not sent"; return false; }
+    for (const Item& it : items) {
+        if (it.dir) continue;   // an empty folder has nothing to send
+        FolderFile f;
+        f.path = it.full;
+        f.folder = path_dirname(it.rel);
+        f.name = path_basename(it.rel);
+        f.size = it.size;
+        out.push_back(f);
+    }
+    return true;
+}
+
 bool zip_folder(const std::string& dir, const std::string& zip_path, const std::string& root_name,
                 const std::function<void(uint64_t, uint64_t)>& progress, const std::function<bool()>& cancel, std::string& err)
 {

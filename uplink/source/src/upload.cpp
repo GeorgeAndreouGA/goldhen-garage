@@ -96,7 +96,18 @@ void* run(void* arg)
         pthread_mutex_unlock(&st->lock);
     }
 
+    BatchGuard guard;
+    bool gave_up = false;
+    int not_tried = 0;
+    auto failed = [&](const std::string& line, const std::string& why) {
+        logf("not sent: %s", line.c_str());
+        pthread_mutex_lock(&st->lock);
+        st->errors.push_back(line);
+        pthread_mutex_unlock(&st->lock);
+        if (guard.give_up(why)) gave_up = true;
+    };
     for (size_t i = 0; prepared && i < j->items.size() && !st->cancel; i++) {
+        if (gave_up) { not_tried = (int)(j->items.size() - i); break; }
         SendItem& it = j->items[i];
         pthread_mutex_lock(&st->lock);
         st->index = (int)i + 1;
@@ -154,7 +165,31 @@ void* run(void* arg)
             it.size = zsize;
         }
 
-        set(st, "uploading", remote);
+        // into its sub-folder, and not at all if the very same file is already there
+        if (p->keeps_folders()) {
+            std::string ferr;
+            if (!p->enter_folder(it.folder, uc, ferr)) {
+                if (!tmp_zip.empty()) unlink(tmp_zip.c_str());
+                if (!st->cancel) failed(remote + ": " + (ferr.empty() ? "could not make its folder" : ferr), ferr);
+                finished_bytes += it.size;
+                skip_item(st, finished_bytes);
+                continue;
+            }
+            set(st, "comparing", it.folder.empty() ? remote : it.folder + "/" + remote);
+            if (p->already_there(local, remote, uc) && !st->cancel) {
+                if (!tmp_zip.empty()) unlink(tmp_zip.c_str());
+                pthread_mutex_lock(&st->lock);
+                st->skipped++;
+                pthread_mutex_unlock(&st->lock);
+                guard.worked();
+                finished_bytes += it.size;
+                skip_item(st, finished_bytes);
+                continue;
+            }
+            if (st->cancel) { if (!tmp_zip.empty()) unlink(tmp_zip.c_str()); break; }
+        }
+
+        set(st, "uploading", it.folder.empty() ? remote : it.folder + "/" + remote);
         uc.progress = [&](uint64_t d, uint64_t t) {
             pthread_mutex_lock(&st->lock);
             st->file_done = d;
@@ -173,10 +208,14 @@ void* run(void* arg)
             for (int w = 0; w < 12 && !st->cancel; w++) usleep(250000);
         }
         if (!tmp_zip.empty()) unlink(tmp_zip.c_str());
-        pthread_mutex_lock(&st->lock);
-        if (ok) st->ok_count++;
-        else if (!st->cancel) st->errors.push_back(remote + ": " + (e2.empty() ? "failed" : e2));
-        pthread_mutex_unlock(&st->lock);
+        if (ok) {
+            guard.worked();
+            pthread_mutex_lock(&st->lock);
+            st->ok_count++;
+            pthread_mutex_unlock(&st->lock);
+        } else if (!st->cancel) {
+            failed(remote + ": " + (e2.empty() ? "failed" : e2), e2);
+        }
         finished_bytes += it.size;
         pthread_mutex_lock(&st->lock);
         st->done = finished_bytes;
@@ -185,10 +224,9 @@ void* run(void* arg)
 
     pthread_mutex_lock(&st->lock);
     st->note.clear();
-    int total = (int)j->items.size();
-    if (st->cancel) st->summary = strf("Stopped. %d of %d sent to %s.", st->ok_count, total, p->title().c_str());
-    else if (st->ok_count == total) { st->summary = strf("%d file%s sent to %s.", total, total == 1 ? "" : "s", p->title().c_str()); st->ok = true; }
-    else st->summary = strf("%d of %d sent to %s.", st->ok_count, total, p->title().c_str());
+    st->total = (int)j->items.size();
+    st->ok = !st->cancel && st->ok_count + st->skipped == st->total;
+    st->summary = batch_summary(*st, "sent", "to", p->title(), not_tried);
     st->finished = true;
     pthread_mutex_unlock(&st->lock);
     delete j;
@@ -196,6 +234,28 @@ void* run(void* arg)
 }
 
 } // namespace
+
+bool BatchGuard::give_up(const std::string& why)
+{
+    if (cloud_error_needs_the_user(why)) return true;
+    in_a_row = cloud_error_hits_everything(why) ? in_a_row + 1 : 0;
+    return in_a_row >= 3;
+}
+
+std::string batch_summary(const UploadStatus& st, const char* verb, const char* preposition, const std::string& service, int not_tried)
+{
+    const int total = st.total;
+    std::string out;
+    if (st.cancel) out = strf("Stopped. %d of %d %s %s %s.", st.ok_count, total, verb, preposition, service.c_str());
+    else if (st.ok && st.skipped == total && total > 0)
+        out = strf("Nothing to do: %s already there.", total == 1 ? "it is" : strf("all %d are", total).c_str());
+    else if (st.ok) out = strf("%d file%s %s %s %s.", st.ok_count, st.ok_count == 1 ? "" : "s", verb, preposition, service.c_str());
+    else out = strf("%d of %d %s %s %s.", st.ok_count, total, verb, preposition, service.c_str());
+    if (st.skipped > 0 && !(st.ok && st.skipped == total))
+        out += strf(" %d %s already there.", st.skipped, st.skipped == 1 ? "was" : "were");
+    if (not_tried > 0 && !st.cancel) out += strf(" %d not tried: it kept failing.", not_tried);
+    return out;
+}
 
 void upload_start(Provider* p, const std::vector<SendItem>& items, UploadStatus* st)
 {

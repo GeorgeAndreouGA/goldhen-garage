@@ -44,3 +44,4 @@ tally-v1.03
 longwave-v1.02
 handset-v1.05
 uplink-v1.05
+uplink-v1.06

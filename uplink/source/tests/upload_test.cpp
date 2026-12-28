@@ -170,6 +170,65 @@ int main(int argc, char** argv)
         CHECK(st.finished && !st.ok && st.ok_count == 0, "cancelled batch sent %d", st.ok_count);
         CHECK(st.summary.compare(0, 7, "Stopped") == 0, "cancelled summary: %s", st.summary.c_str());
     }
+    {   // a failure that will hit every file stops the batch instead of failing hundreds one by one; identical files are skipped
+        struct Full : Fake {
+            std::string why;
+            bool keeps_folders() const override { return true; }
+            std::vector<std::string> folders;
+            bool enter_folder(const std::string& rel, UploadControl&, std::string&) override { folders.push_back(rel); return true; }
+            bool already_there(const std::string&, const std::string& name, UploadControl&) override { return name.compare(0, 4, "have") == 0; }
+            bool upload(const std::string& path, const std::string& name, UploadControl& uc, std::string& err) override
+            {
+                if (name.compare(0, 4, "full") == 0) { ++calls[name]; err = why; return false; }
+                return Fake::upload(path, name, uc, err);
+            }
+        };
+        auto batch = [&](std::initializer_list<const char*> names) {
+            std::vector<SendItem> v;
+            for (const char* n : names) { SendItem it = file("ok.bin", 5000); it.name = n; it.folder = "A/B"; v.push_back(it); }
+            return v;
+        };
+        Full full;
+        full.why = "storage full or transfer quota exceeded";
+        UploadStatus a;
+        upload_start(&full, batch({"have1", "new1", "full1", "full2", "full3", "full4", "full5"}), &a);
+        while (!a.finished) usleep(20000);
+        upload_wait();
+        printf("summary: %s\n", a.summary.c_str());
+        CHECK(a.skipped == 1 && a.ok_count == 1 && !a.ok, "skipped %d sent %d", a.skipped, a.ok_count);
+        CHECK(a.errors.size() == 3 && full.calls["full4"] == 0, "gave up after %zu errors", a.errors.size());
+        CHECK(a.summary.find("2 not tried") != std::string::npos, "summary: %s", a.summary.c_str());
+        CHECK(!full.folders.empty() && full.folders[0] == "A/B", "folder not entered");
+
+        Full lost;
+        lost.why = "session expired, sign in again";
+        UploadStatus b;
+        upload_start(&lost, batch({"full1", "full2", "full3"}), &b);
+        while (!b.finished) usleep(20000);
+        upload_wait();
+        CHECK(b.errors.size() == 1 && b.summary.find("2 not tried") != std::string::npos, "signed out: %s", b.summary.c_str());
+
+        Full odd;   // trouble with single files does not stop the rest
+        odd.why = "HTTP 403 - forbidden";
+        UploadStatus c;
+        upload_start(&odd, batch({"full1", "full2", "full3", "full4", "new1"}), &c);
+        while (!c.finished) usleep(20000);
+        upload_wait();
+        CHECK(c.errors.size() == 4 && c.ok_count == 1, "file errors: %zu errors, %d sent", c.errors.size(), c.ok_count);
+
+        // a console file that cannot be opened says nothing about the next one, whatever its path says
+        CHECK(!cloud_error_hits_everything("cannot open /data/blocked/quota.bin"), "local file error counted against the account");
+        CHECK(!cloud_error_hits_everything("MEGA: this file is blocked"), "one blocked file counted against the account");
+        CHECK(cloud_error_needs_the_user("MEGA: this account is blocked"), "blocked account not noticed");
+
+        Full all;
+        UploadStatus d;
+        upload_start(&all, batch({"have1", "have2"}), &d);
+        while (!d.finished) usleep(20000);
+        upload_wait();
+        CHECK(d.ok && d.skipped == 2 && d.summary == "Nothing to do: all 2 are already there.", "all there: %s", d.summary.c_str());
+    }
+
     printf(fails ? "UPLOAD TESTS FAILED (%d)\n" : "UPLOAD TESTS OK\n", fails);
     return fails ? 1 : 0;
 }

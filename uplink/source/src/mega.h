@@ -4,6 +4,7 @@
 
 #include "common.h"
 #include <functional>
+#include <unordered_map>
 
 struct cJSON;
 struct HttpResponse;
@@ -30,13 +31,20 @@ struct MegaUploadState {
     static bool from_json(const std::string& s, MegaUploadState& out);
 };
 
-// A file or folder in the Cloud Drive (Receive).
+// A file or folder in the Cloud Drive (Receive and Files).
 struct MegaNodeInfo {
     std::string handle;
     std::string name;
     bool dir = false;
     uint64_t size = 0;
     int64_t mtime = 0;
+    int items = 0;                   // folders only: how many things are directly inside
+};
+
+// Everything under one node, itself included.
+struct MegaTotals {
+    uint64_t bytes = 0;
+    int files = 0, folders = 0;
 };
 
 struct MegaUploadResult {
@@ -84,6 +92,30 @@ public:
     bool download_file(const std::string& handle, const std::string& local_path, const std::function<void(uint64_t, uint64_t)>& progress,
                        std::string& err);
 
+    // True when the local file has exactly the contents of this file node (same size and same MEGA checksum).
+    bool file_matches(const std::string& handle, const std::string& local_path) const;
+
+    // ---- Looking after the Cloud Drive (the Files screen). All of these need load_tree() first. The ones that change
+    // something only change it on MEGA: call load_tree() again to see the result. None of them can touch the Cloud Drive
+    // or the Rubbish Bin themselves.
+    const std::string& root_handle() const { return tree_root_; }
+    const std::string& bin_handle() const { return tree_bin_; }
+    bool node_info(const std::string& handle, MegaNodeInfo& out) const;
+    std::string parent_of(const std::string& handle) const;
+    bool is_inside(const std::string& handle, const std::string& folder) const;   // handle is folder, or somewhere under it
+    MegaTotals totals(const std::string& handle) const;
+    std::string find_child(const std::string& folder, const std::string& name, bool dir) const;   // "" when there is none
+    std::vector<std::string> child_handles(const std::string& folder) const;   // everything directly inside, readable or not
+    static bool valid_name(const std::string& name, std::string& why);
+    bool make_folder(const std::string& parent, const std::string& name, std::string& handle, std::string& err);
+    bool rename(const std::string& handle, const std::string& name, std::string& err);
+    bool move(const std::string& handle, const std::string& folder, std::string& err);
+    bool copy(const std::string& handle, const std::string& folder, std::string& err);   // folders with everything inside
+    bool move_to_bin(const std::string& handle, std::string& err);
+    std::string restore_target(const std::string& handle) const;   // where it was deleted from, else the Cloud Drive
+    bool restore(const std::string& handle, std::string& err);
+    bool remove_for_ever(const std::string& handle, std::string& err);   // only what is already in the Rubbish Bin
+
     // Pieces of the sign-in, public so tests can check them against other MEGA clients.
     static bool derive_login_keys(int version, const std::string& email, const std::string& password, const std::string& salt_b64,
                                   std::vector<uint8_t>& pw_key, std::string& uh, std::string& err);
@@ -127,8 +159,14 @@ private:
         int64_t ts = 0;
     };
     std::vector<TreeNode> tree_;
-    std::string tree_root_;
+    std::unordered_map<std::string, size_t> at_;   // node handle -> place in tree_
+    std::string tree_root_, tree_bin_;
     bool tree_loaded_ = false;
+    const TreeNode* find_node(const std::string& handle) const;
+    bool node_key(const TreeNode& n, std::vector<uint8_t>& key, uint8_t k16[16]) const;
+    std::string node_attrs(const TreeNode& n) const;   // the decrypted attribute JSON, "" when unreadable
+    bool set_attrs(const TreeNode& n, const std::string& json, std::string& err);
+    bool simple_command(cJSON* command, std::string& err);   // sends (and deletes) a command whose reply carries nothing
     void status(const std::string& s) { if (on_status) on_status(s); }
 };
 
