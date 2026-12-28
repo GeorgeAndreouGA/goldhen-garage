@@ -26,6 +26,7 @@
 #include "upload.h"
 #include "download.h"
 #include "zipw.h"
+#include "savepack.h"
 #include "sources.h"
 #include "screens.h"
 #include "../third_party/qrcodegen.hpp"
@@ -921,6 +922,11 @@ static void run_transfer(Provider* p, bool receiving, const std::string& where, 
     wait();
     std::string text = st.summary;
     if (receiving && st.ok_count > 0) text += "\nSaved in " + saved_in + ".";
+    if (st.saves_ready > 0)
+        text += strf("\n%d save%s ready in PS4/SAVEDATA on the stick. To put %s back: Apollo Save Tool > USB Saves > Bulk Save Management > "
+                     "Copy all Saves to HDD (it replaces saves of the same name).",
+                     st.saves_ready, st.saves_ready == 1 ? " is" : "s are", st.saves_ready == 1 ? "it" : "them");
+    if (st.save_zips_kept > 0) text += "\nTo put a save back into its game, receive it to a USB drive: Uplink unpacks it there, ready for Apollo Save Tool.";
     if (!st.errors.empty()) text += "\n";
     const size_t kShown = 12;
     for (size_t i = 0; i < st.errors.size() && i < kShown; i++) text += "\n! " + st.errors[i];
@@ -1071,6 +1077,8 @@ static bool send_saves(Provider* to)
             it.dir = true;
             it.size = saves[i].bytes;
             it.name = safe_remote_name(saves[i].title_id + " " + saves[i].name + " save " + stamp());
+            // inside the zip: the layout Apollo Save Tool reads from a stick, so unzipping at its root is enough
+            it.save_root = "PS4/SAVEDATA/" + save_account_folder(u.hex) + "/" + saves[i].title_id;
             out.push_back(it);
         }
         if (finish_send(out, to)) return true;
@@ -1288,12 +1296,21 @@ bool receive_picked(Provider* p, const std::vector<CloudEntry>& picked)
     std::string q = strf("Receive %d file%s (%s) from %s?", (int)items.size(), items.size() == 1 ? "" : "s", human_size(total).c_str(), p->title().c_str());
     std::string body = "They will be saved in " + platform_display_path(dest.path) + ".\nFolders keep their layout. A file you already have, unchanged, is skipped; a different one with the same name is never replaced, the new copy gets a number.";
     if (!note.empty()) body += "\n! " + note;
+    std::string usb_root = dest.label.compare(0, 3, "USB") == 0 ? path_dirname(dest.path) : "";
+    for (auto& it : items) {
+        const std::string& n = it.rel;
+        if (n.size() > 4 && n.compare(n.size() - 4, 4, ".zip") == 0 && n.find(" save ") != std::string::npos) {
+            body += usb_root.empty() ? "\nSave backups can only be put back from a USB drive: pick one to have them unpacked there."
+                                     : "\nSave backups are also unpacked into PS4/SAVEDATA on the stick, ready for Apollo Save Tool.";
+            break;
+        }
+    }
     uint64_t freeb = free_space_at(dest.path);
     if (freeb && freeb < total + (16u << 20)) body += "\n! Only " + human_size(freeb) + " is free there, so some files will be skipped.";
     if (!g_net.ok) body += "\n! The console says it is offline.";
     if (!message("receive", q + "\n" + body, true)) return false;
     download_clean_partials(dest.path);
-    run_transfer(p, true, "to " + platform_display_path(dest.path), platform_display_path(dest.path), [&](UploadStatus* st) { download_start(p, items, dest.path, st); }, download_wait);
+    run_transfer(p, true, "to " + platform_display_path(dest.path), platform_display_path(dest.path), [&](UploadStatus* st) { download_start(p, items, dest.path, st, usb_root); }, download_wait);
     return true;
 }
 
@@ -1344,13 +1361,14 @@ static void help_screen()
             "registration. Receive shows the same places: Drive only the files Uplink sent itself, Dropbox and OneDrive their Uplink app "
             "folder. MEGA has no such limit: Receive shows the whole Cloud Drive.\n"
             "- Dropbox needs read permission switched on for the app, and a fresh sign-in after that (SETUP.md explains).\n"
-            "- Saves you bring back are plain zip files. Uplink does not unpack them or put them back into a game.\n"
+            "- To put a save back: Receive its zip to a USB drive. Uplink also unpacks it into PS4/SAVEDATA on the stick. Then open Apollo "
+            "Save Tool > USB Saves > Bulk Save Management > Copy all Saves to HDD.\n"
             "\n"
             "# Good to know\n"
             "- MEGA encrypts on the console before it leaves, and decrypts on the way down. That is slower than the others, and its sign-in "
             "makes the PS4 work for about ten seconds.\n"
             "- A file that is already on the console is never replaced: the new copy gets a number.\n"
-            "- Saves stay encrypted, so a zip restores only on this console, for the same user.\n"
+            "- Saves stay encrypted, so they restore only on this console, for the same user.\n"
             "- Sends and downloads pick up where they stopped after a dropped connection.\n"
             "- The music on the main screen can be switched off with triangle. It is remembered.\n"
             "- Received files go to " + platform_data_dir() + "/downloads unless you pick a USB drive. Accounts are kept in "

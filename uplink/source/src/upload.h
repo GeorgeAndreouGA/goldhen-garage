@@ -10,6 +10,7 @@ struct SendItem {
     std::string name;        // name to use in the cloud (for folders: without ".zip")
     uint64_t size = 0;       // bytes (for folders: sum of the files)
     std::string folder;      // files sent as part of a folder: the sub-folder they go into ("" = the destination itself)
+    std::string save_root;   // a save folder: where its files sit inside the zip, "PS4/SAVEDATA/<folder>/<TITLEID>"
 };
 
 struct UploadStatus {
@@ -23,6 +24,8 @@ struct UploadStatus {
     double speed = 0;                // bytes per second, smoothed
     int ok_count = 0;
     int skipped = 0;                 // not moved because the very same file was already at the other end
+    int saves_ready = 0;             // Receive: saves unpacked on a USB stick, ready for Apollo Save Tool
+    int save_zips_kept = 0;          // Receive: save backups that landed on the console, where nothing can use them
     std::vector<std::string> errors;
     bool finished = false;
     volatile bool cancel = false;

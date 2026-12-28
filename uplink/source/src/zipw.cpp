@@ -4,6 +4,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <algorithm>
+#include <set>
 #include <time.h>
 #include <sys/stat.h>
 
@@ -21,13 +22,6 @@ void crc_init()
         g_crc_table[i] = c;
     }
     g_crc_ready = true;
-}
-
-uint32_t crc_update(uint32_t crc, const uint8_t* d, size_t n)
-{
-    crc = ~crc;
-    for (size_t i = 0; i < n; i++) crc = g_crc_table[(crc ^ d[i]) & 255] ^ (crc >> 8);
-    return ~crc;
 }
 
 struct Item {
@@ -114,6 +108,14 @@ void put64(std::string& s, uint64_t v) { for (int i = 0; i < 8; i++) s += (char)
 
 } // namespace
 
+uint32_t zip_crc32(uint32_t crc, const uint8_t* d, size_t n)
+{
+    crc_init();
+    crc = ~crc;
+    for (size_t i = 0; i < n; i++) crc = g_crc_table[(crc ^ d[i]) & 255] ^ (crc >> 8);
+    return ~crc;
+}
+
 uint64_t dir_size(const std::string& dir, uint64_t* file_count)
 {
     std::vector<Item> items;
@@ -148,9 +150,9 @@ bool folder_files(const std::string& dir, const std::string& root_name, std::vec
 }
 
 bool zip_folder(const std::string& dir, const std::string& zip_path, const std::string& root_name,
-                const std::function<void(uint64_t, uint64_t)>& progress, const std::function<bool()>& cancel, std::string& err)
+                const std::function<void(uint64_t, uint64_t)>& progress, const std::function<bool()>& cancel, std::string& err,
+                bool ps4_save)
 {
-    crc_init();
     if (!local_is_dir(dir)) { err = "the folder is not there any more"; return false; }
     std::vector<Item> items;
     uint64_t total = 0;
@@ -158,6 +160,31 @@ bool zip_folder(const std::string& dir, const std::string& zip_path, const std::
     collect(dir, root_name, items, total, &bad);
     if (!bad.empty()) { err = "cannot read " + bad + ", so the folder was not zipped"; return false; }
     if (items.empty()) { err = "the folder has nothing in it that can be sent"; return false; }
+    if (ps4_save) {
+        std::set<std::string> taken;
+        for (const Item& it : items) taken.insert(it.rel);
+        std::string prefix = root_name + "/sdimg_";
+        for (Item& it : items) {
+            if (it.dir || it.rel.compare(0, prefix.size(), prefix) != 0) continue;
+            std::string plain = root_name + "/" + it.rel.substr(prefix.size());
+            if (!taken.count(plain)) it.rel = plain;
+        }
+    }
+    // a root several folders deep gets an entry for each, for unzippers that do not make parents themselves
+    std::vector<Item> parents;
+    for (size_t at = root_name.find('/'); at != std::string::npos; at = root_name.find('/', at + 1)) {
+        Item d;
+        d.rel = root_name.substr(0, at + 1);
+        d.dir = true;
+        parents.push_back(d);
+    }
+    if (!parents.empty()) {
+        Item d;
+        d.rel = root_name + "/";
+        d.dir = true;
+        parents.push_back(d);
+        items.insert(items.begin(), parents.begin(), parents.end());
+    }
 
     local_mkdirs(path_dirname(zip_path));
     FILE* out = fopen(zip_path.c_str(), "wb+");
@@ -202,7 +229,7 @@ bool zip_folder(const std::string& dir, const std::string& zip_path, const std::
                 size_t want = left < buf.size() ? (size_t)left : buf.size();
                 size_t got = fread(buf.data(), 1, want, in);
                 if (got == 0) { fclose(in); return fail(strf("%s changed while zipping", it.full.c_str())); }
-                crc = crc_update(crc, buf.data(), got);
+                crc = zip_crc32(crc, buf.data(), got);
                 if (fwrite(buf.data(), 1, got, out) != got) { fclose(in); return fail("write error (is the disk full?)"); }
                 left -= got;
                 copied += got;

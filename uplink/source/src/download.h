@@ -16,7 +16,9 @@ bool download_expand(Provider* p, const std::vector<CloudEntry>& picked, std::ve
 
 // Starts the worker; returns immediately. Files land in dest_dir (created if missing), never replacing a file that is
 // already there ("name (2).ext" is used instead). Join with download_wait().
-void download_start(Provider* p, const std::vector<RecvItem>& items, const std::string& dest_dir, UploadStatus* st);
+// usb_root: dest_dir is on a USB stick with this root, so save backups are also unpacked into its PS4/SAVEDATA.
+void download_start(Provider* p, const std::vector<RecvItem>& items, const std::string& dest_dir, UploadStatus* st,
+                    const std::string& usb_root = "");
 void download_wait();
 // Deletes half-finished downloads (*.uplink-part) left under dest_dir by a crash. Nothing else is touched.
 void download_clean_partials(const std::string& dest_dir);
