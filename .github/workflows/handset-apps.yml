@@ -85,6 +85,8 @@ jobs:
           : > ../ps4.log
           python3 -m http.server 7410 --bind 127.0.0.1 >> ../ps4.log 2>&1 &
           SERVER=$!
+          # the app gives a probe 1.8 s: let a slow first answer (seen on a busy Mac) happen before the app asks
+          for i in $(seq 30); do curl -sf -m 10 http://127.0.0.1:7410/ping > /dev/null && break; sleep 1; done
           run() {
             xcrun simctl terminate "$UDID" com.goldhengarage.handset || true
             sleep 2
@@ -92,11 +94,13 @@ jobs:
             SIMCTL_CHILD_HANDSET_DEMO=1 SIMCTL_CHILD_HANDSET_DEMO_IP=127.0.0.1 SIMCTL_CHILD_HANDSET_DEMO_STAY=$1 xcrun simctl launch "$UDID" com.goldhengarage.handset
             sleep 15
           }
-          run 0
+          # a run only counts if the app waited for the answer: one that gave up never goes to the live page, whatever it should do
+          answered() { grep -aq '"GET /ping' ../ps4.log && ! grep -aqE 'BrokenPipeError|ConnectionResetError' ../ps4.log; }
+          for i in 1 2 3; do run 0; grep -aq '"GET / ' ../ps4.log && break; done
           grep -a '"GET / ' ../ps4.log || { echo "control: a plain start should have gone to the live page"; cat ../ps4.log; exit 1; }
-          run 1
+          for i in 1 2 3; do run 1; answered && break; done
+          answered || { echo "the app never waited for the pretend PS4's answer"; cat ../ps4.log; exit 1; }
           xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/ios-stay.png"
-          grep -a '"GET /ping' ../ps4.log || { echo "the shelf never looked for the PS4"; cat ../ps4.log; exit 1; }
           if grep -a '"GET / ' ../ps4.log; then echo "the shelf went straight back to the live page"; exit 1; fi
           kill $SERVER
       - name: Build the unsigned IPA
