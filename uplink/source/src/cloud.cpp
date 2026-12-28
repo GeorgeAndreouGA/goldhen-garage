@@ -1403,14 +1403,29 @@ public:
             // resume an interrupted upload of this same file if we have its state
             MegaUploadState st;
             bool have = store_get("mega.resume.path") == path && MegaUploadState::from_json(store_get("mega.resume.state"), st);
+            // A half-sent upload must never trap the app. States written by 1.05 and earlier are not trusted (that version could
+            // damage its own memory before saving one), and one that the app has twice failed to come back from is dropped.
+            int tries = atoi(store_get("mega.resume.tries").c_str());
+            if (have && (store_get("mega.resume.format") != "2" || tries >= 2)) {
+                logf("MEGA: not carrying on the earlier upload of this file, starting it again");
+                have = false;
+                st = MegaUploadState();
+            }
             // another file's state must never be left standing under this file's name
             if (!have) store_remove_prefix("mega.resume.");
-            auto checkpoint = [&](const MegaUploadState& s) { store_set("mega.resume.path", path); store_set("mega.resume.state", s.to_json()); };
+            else store_set("mega.resume.tries", strf("%d", tries + 1));   // counted before the risk, cleared by any progress
+            auto checkpoint = [&](const MegaUploadState& s) {
+                store_set("mega.resume.path", path);
+                store_set("mega.resume.state", s.to_json());
+                store_set("mega.resume.format", "2");
+                store_set("mega.resume.tries", "0");
+            };
             auto prog = [&](uint64_t d, uint64_t t) { if (uc.progress) uc.progress(d, t); };
             if (mega_.upload_file(path, store_get("mega.folder"), safe_remote_name(name), prog, &st, checkpoint, nullptr, err)) {
                 store_remove_prefix("mega.resume.");
                 return true;
             }
+            if (have) store_set("mega.resume.tries", "0");   // it came back with an answer: not a crash
             if (uc.cancelled()) return false;
             // the folder may have been deleted on MEGA: look it up again once
             if (!refound_folder && (err.find("not found") != std::string::npos || err.find("access denied") != std::string::npos)) {

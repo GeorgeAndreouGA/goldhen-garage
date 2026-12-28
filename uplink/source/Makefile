@@ -5,7 +5,7 @@
 # First run ./deps/build-deps.sh once.
 
 TITLE       := Uplink
-VERSION     := 1.05
+VERSION     := 1.06
 TITLE_ID    := UPLK00001
 CONTENT_ID  := IV0000-UPLK00001_00-UPLINKPS40000000
 
@@ -34,7 +34,7 @@ LIBS        := -lc -lkernel -lc++ -lSceUserService -lSceVideoOut -lSceAudioOut -
                -lSceNet -lSceNetCtl -lSceImeDialog -lSceCommonDialog -lSceRandom -lSceSystemService -lSDL2
 DEPLIBS     := $(DEPS_PS4)/lib/libmbedtls.a $(DEPS_PS4)/lib/libmbedx509.a $(DEPS_PS4)/lib/libmbedcrypto.a \
                $(DEPS_PS4)/lib/libeverest.a $(DEPS_PS4)/lib/libp256m.a
-LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib
+LDFLAGS     := -m elf_x86_64 -pie --script $(INTDIR)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib
 
 PKGTOOL     := $(TOOLCHAIN)/bin/linux/PkgTool.Core
 ASSETS      := $(wildcard assets/fonts/*) assets/cacert.pem
@@ -61,9 +61,17 @@ sce_sys/param.sfo: Makefile
 	$(PKGTOOL) sfo_setentry $@ TITLE_ID --type Utf8 --maxsize 12 --value '$(TITLE_ID)'
 	$(PKGTOOL) sfo_setentry $@ VERSION --type Utf8 --maxsize 8 --value '$(VERSION)'
 
-eboot.bin: $(OBJS) $(DEPLIBS)
+# OpenOrbis' link.x gathers .data but not .data.*, and create-fself leaves those stray sections out of the package: they are
+# zeros on the console. libc keeps its "there are threads" flag in one of them, so malloc ran without its lock and the app
+# died when the screen and an upload allocated at the same moment. check_oelf.py stops the build if it ever happens again.
+$(INTDIR)/link.x: $(TOOLCHAIN)/link.x Makefile
+	@mkdir -p $(INTDIR)
+	sed 's/\*(\.data)$$/*(.data .data.*)/' $< > $@
+
+eboot.bin: $(OBJS) $(DEPLIBS) $(INTDIR)/link.x tools/check_oelf.py
 	ld.lld $(OBJS) $(DEPLIBS) -o $(INTDIR)/uplink.elf $(LDFLAGS) $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 	$(TOOLCHAIN)/bin/linux/create-fself -in=$(INTDIR)/uplink.elf -out=$(INTDIR)/uplink.oelf --eboot "eboot.bin" --paid 0x3800000000000011
+	python3 tools/check_oelf.py $(INTDIR)/uplink.elf $(INTDIR)/uplink.oelf || { rm -f eboot.bin; exit 1; }
 
 $(INTDIR)/%.o: src/%.cpp src/*.h
 	@mkdir -p $(INTDIR)

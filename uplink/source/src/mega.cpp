@@ -1025,6 +1025,7 @@ bool Mega::upload_file(const std::string& local_path, const std::string& parent,
         if (!cJSON_IsString(p)) { err = "MEGA gave no upload address"; cJSON_Delete(r); fclose(f); return false; }
         us.url = p->valuestring;
         cJSON_Delete(r);
+        status("");   // the slot is here: the note must not stay up for the whole transfer
         us.key.resize(16);
         us.nonce.resize(8);
         net_random(us.key.data(), 16);
@@ -1151,6 +1152,7 @@ bool Mega::upload_file(const std::string& local_path, const std::string& parent,
         nc_off = nc_try;
         offset = cur;
         if (offset >= size) us.completion = completion = upload_token(rs.body);
+        logf("MEGA upload: %llu of %llu bytes accepted", (unsigned long long)offset, (unsigned long long)size);
         us.offset = offset;
         us.file_mac.assign(mac, mac + 16);
         if (state_io) *state_io = us;
