@@ -1,6 +1,6 @@
 # Loupe
 
-**Tested on a PS4:** not yet.
+**Tested on a PS4: partly.** An earlier version was started on a console and a proof was begun there and cancelled. Nothing else has been confirmed, and 1.05 has not been run on one.
 
 A homebrew app for a jailbroken PS4 (GoldHEN) that **checks your installed games for damage**. It reads the package files the console keeps for each game, update and add-on, compares them with the fingerprints every PS4 package carries about itself, and says which ones no longer match, were cut short, or are gone. It also looks over `.pkg` files you have lying on a USB drive before you install them. **It never connects to the internet**: no Sony servers, no network code at all.
 
@@ -11,7 +11,7 @@ It looks like a **light table in a darkroom**: every game is a frame on a strip 
 
 ## Where it stands
 
-It builds, links and runs in a desktop test build, where every page was clicked through, and the part that does the checking was tested hard: against [OpenOrbis' `pkg_validate`](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) on real packages with bytes flipped on purpose (204 checks, no disagreement), and the pages against themselves (every screenshot with and without the page cache is identical, see Testing). The package this repo ships passes its own checker. **Nobody has run it on a console.** What that leaves open, plainly:
+It builds, links and runs in a desktop test build, where every page was clicked through, and the part that does the checking was tested hard: against [OpenOrbis' `pkg_validate`](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) on real packages with bytes flipped on purpose (204 checks, no disagreement), and the pages against themselves (every screenshot with and without the page cache is identical, see Testing). The package this repo ships passes its own checker. **On a real console it has only been started, with a proof begun and cancelled.** What that leaves open, plainly:
 
 - **The layout of a real console's game folders.** The game list in `app.db` follows what other homebrew (Apollo) writes, one table per user, and is tested against a made-up database with that layout, not a real one. Loupe expects `/user/app/<TITLEID>/app.pkg`, `/user/patch/<TITLEID>/patch.pkg` and `/user/addcont/<TITLEID>/<label>/ac.pkg`, with `param.sfo` and `icon0.png` in `/user/appmeta/<TITLEID>`. For games on an extended storage drive it looks for the same three folders under `/mnt/ext0/user` and `/mnt/ext1/user`, with their title info under `appmeta/external`. That is what the homebrew community documents, but it has not been checked on a console. Whatever else is in a game's folder is checked too (it must at least read cleanly), and the **Notes** page has a slip, "what the console said", that lists what Loupe found. If your games show up with nothing to check, pasting that slip into an issue is the most useful thing you can do.
 - **Whether an installed `app.pkg` still matches its own header.** Some firmware may rewrite the installed copy. Loupe notices when *every* package on the console disagrees with its header in the same way and then says "unsure, this points at the console" instead of calling every game damaged.
@@ -101,6 +101,7 @@ Everything is in `/data/loupe/`:
 
 ## Versions
 
+- **1.05**: fixes a fault in how the app was built. A small block of start-up data was left out of the package, including the flag that tells the C library to protect memory when two parts of the app work at once. So the screen, the controller reader and a running check could damage each other's memory, which can close the app at any moment. The build now keeps that data, and stops with an error if any of it is missing again. Nothing else changed.
 - **1.04**: **Greek and Cyrillic** game titles and file names are shown. The fonts Loupe uses have no such letters, so it dropped them (a Greek title came out as just its title ID); it now borrows them from Fira Sans Extra Condensed. Names in capitals are now capitalised properly too ("POKÉMON", not "POKéMON", and Greek without accents). Japanese, Chinese and Korean letters are still not drawn: a title written only in those shows as its title ID.
 - **1.03**: a bug hunt through Loupe's own code. The ones that mattered:
   - Proving a damaged file a second time turned **FLAWED** into "unsure". It now stays flawed and says whether the bytes changed since last time.

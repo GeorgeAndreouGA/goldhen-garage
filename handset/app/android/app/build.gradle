@@ -3,7 +3,7 @@ plugins {
 }
 
 // The version follows the Handset PKG it goes with.
-def handsetVersion = '1.06'
+def handsetVersion = '1.07'
 
 android {
     namespace 'com.goldhengarage.handset'
@@ -13,7 +13,7 @@ android {
         applicationId 'com.goldhengarage.handset'
         minSdk 26
         targetSdk 34
-        versionCode 106
+        versionCode 107
         versionName handsetVersion
     }
 

@@ -44,3 +44,8 @@ tally-v1.03
 longwave-v1.02
 handset-v1.05
 uplink-v1.05
+handset-v1.06
+longwave-v1.03
+loupe-v1.04
+tally-v1.04
+trophybook-v1.01

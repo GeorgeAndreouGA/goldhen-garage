@@ -27,8 +27,8 @@ Handset 1.03 brought an **app for your phone**. It is the same phone page you al
 
 | Phone | File | How |
 | --- | --- | --- |
-| Android 8 or newer | `Handset-1.06.apk` | Download it from the [release](https://github.com/GeorgeAndreouGA/goldhen-garage/releases/tag/handset-v1.06), open it, and allow your browser or Files app to install unknown apps when Android asks. A newer APK installs over an older one. |
-| iPhone / iPad, iOS 15 or newer | `Handset-1.06.ipa` | The IPA is **not signed**: Apple only runs signed apps, and this one is not on the App Store or TestFlight. Install it with a sideloading tool that signs it with your own Apple ID: [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io). With a free Apple ID the app stops opening after 7 days until it is signed again (AltStore and SideStore do that for you while they can reach your computer or a VPN); a paid developer account makes it last a year. |
+| Android 8 or newer | `Handset-1.07.apk` | Download it from the [release](https://github.com/GeorgeAndreouGA/goldhen-garage/releases/tag/handset-v1.07), open it, and allow your browser or Files app to install unknown apps when Android asks. A newer APK installs over an older one. |
+| iPhone / iPad, iOS 15 or newer | `Handset-1.07.ipa` | The IPA is **not signed**: Apple only runs signed apps, and this one is not on the App Store or TestFlight. Install it with a sideloading tool that signs it with your own Apple ID: [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io). With a free Apple ID the app stops opening after 7 days until it is signed again (AltStore and SideStore do that for you while they can reach your computer or a VPN); a paid developer account makes it last a year. |
 
 iPhone: the first time the app looks for the PS4 it asks to **find devices on your local network**. Say yes, or it can not see the console. Android: the APK is signed with a key whose password is in this repository ([`app/android/app/build.gradle`](app/android/app/build.gradle)). That key only makes updates install over each other; it protects nothing, so only install an APK you downloaded from this repository's releases.
 
@@ -44,6 +44,10 @@ iPhone: the first time the app looks for the PS4 it asks to **find devices on yo
 The phone pages were driven in a desktop browser against the desktop test build of Handset, with a stand-in for the app: first-run setup, the Wi-Fi search, the jump into the live page, the first copy, the shelf with the PS4 on and off (the pictures are printed from the copy), and a game removed and a DLC added on the console and then refreshed (`app/tests/e2e.js`). The Android app builds from a clean machine in CI, and its address check, Wi-Fi scan and file store have unit tests. The iPhone app builds on a GitHub Mac runner and starts in the iOS simulator, where CI takes a screenshot.
 
 **Not tested: on a real phone or in an emulator.** The bridge between the page and the phone (saving the copy, the Wi-Fi search, picking files to send, saving a picture), the Android and iOS web views, and sideloading itself have never run on a device. If something fails, please say which phone and what you saw.
+
+## What changed in 1.07
+
+**A fault in how the PS4 app was built.** A small block of start-up data was left out of the package, including the flag that tells the C library to protect memory when two parts of the app work at once. So the TV screen and the parts that serve your phone could damage each other's memory, which can close the app at any moment. The build now keeps that data, and stops with an error if any of it is missing again. It may be what was behind the crashes of 1.04 on a real console, but that is not proven. The phone apps have no changes besides the number. **1.07 has not been run on a console.**
 
 ## What changed in 1.06
 

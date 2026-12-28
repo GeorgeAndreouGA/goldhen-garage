@@ -4,7 +4,7 @@
 # No third-party libraries to build first: the app has no TLS and no audio.
 
 TITLE       := Handset
-VERSION     := 1.06
+VERSION     := 1.07
 TITLE_ID    := HNDS00001
 CONTENT_ID  := IV0000-HNDS00001_00-HANDSETPS4000000
 
@@ -29,7 +29,7 @@ JBCFLAGS    := $(TARGET) -fPIC -funwind-tables -O2 -ffreestanding -nostdlibinc -
 LIBS        := -lc -lkernel -lc++ -lSceUserService -lSceVideoOut -lSceAudioOut -lScePad -lSceSysmodule \
                -lSceNet -lSceNetCtl -lSceImeDialog -lSceCommonDialog -lSceRandom -lSceSystemService \
                -lSceBgft -lSceAppInstUtil -lSDL2
-LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib
+LDFLAGS     := -m elf_x86_64 -pie --script $(INTDIR)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib
 
 PKGTOOL     := $(TOOLCHAIN)/bin/linux/PkgTool.Core
 ASSETS      := $(wildcard assets/misc/*) $(wildcard assets/fonts/*.ttf)
@@ -56,9 +56,17 @@ sce_sys/param.sfo: Makefile
 	$(PKGTOOL) sfo_setentry $@ TITLE_ID --type Utf8 --maxsize 12 --value '$(TITLE_ID)'
 	$(PKGTOOL) sfo_setentry $@ VERSION --type Utf8 --maxsize 8 --value '$(VERSION)'
 
-eboot.bin: $(OBJS)
+# OpenOrbis' link.x gathers .data but not .data.*, and create-fself leaves those stray sections out of the package: they are
+# zeros on the console. libc keeps its "there are threads" flag in one of them, so malloc ran without its lock and two
+# threads allocating at once could corrupt memory. check_oelf.py stops the build if it ever happens again.
+$(INTDIR)/link.x: $(TOOLCHAIN)/link.x Makefile
+	@mkdir -p $(INTDIR)
+	sed 's/\*(\.data)$$/*(.data .data.*)/' $< > $@
+
+eboot.bin: $(OBJS) $(INTDIR)/link.x tools/check_oelf.py
 	ld.lld $(OBJS) -o $(INTDIR)/handset.elf $(LDFLAGS) $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 	$(TOOLCHAIN)/bin/linux/create-fself -in=$(INTDIR)/handset.elf -out=$(INTDIR)/handset.oelf --eboot "eboot.bin" --paid 0x3800000000000011
+	python3 tools/check_oelf.py $(INTDIR)/handset.elf $(INTDIR)/handset.oelf || { rm -f eboot.bin; exit 1; }
 
 $(INTDIR)/%.o: src/%.cpp src/*.h
 	@mkdir -p $(INTDIR)

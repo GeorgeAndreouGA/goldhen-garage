@@ -67,7 +67,7 @@ function picPump() {
 }
 
 // ---------------------------------------------------------------- talking to the console
-var appVersion = '1.06', KEY = '', typedKey = false, offline = false, authFail = '', state = {rev: 0, events: [], transfers: [], phones: 0, launching: '', games: 0, notes: 0};
+var appVersion = '1.07', KEY = '', typedKey = false, offline = false, authFail = '', state = {rev: 0, events: [], transfers: [], phones: 0, launching: '', games: 0, notes: 0};
 function loadKey() {
   var m = /^#?(\d{6})$/.exec(location.hash || '');
   if (m) { KEY = m[1]; typedKey = true; try { localStorage.setItem('hs.k', KEY); } catch (e) {} history.replaceState(null, '', location.pathname); }

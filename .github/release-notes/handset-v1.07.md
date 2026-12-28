@@ -1,5 +1,9 @@
 Use your **phone as a remote** for the PS4: scan the QR code on the TV, then start installed games, send files and PKGs to the console, pull screenshots and clips off it, and pass notes to the TV.
 
+## Fixed in 1.07
+
+**A fault in how the PS4 app was built.** A small block of start-up data was left out of the package, including the flag that tells the C library to protect memory when two parts of the app work at once. So the TV screen and the parts that serve your phone could damage each other's memory, which can close the app at any moment. The build now keeps that data, and stops with an error if any of it is missing again. It may be what was behind the crashes of 1.04 on a real console, but that is not proven. The phone apps have no changes besides the number.
+
 ## Fixed in 1.06
 
 Faults found by going back over the code.
@@ -20,8 +24,8 @@ Faults found by going back over the code.
 ## Install
 
 - **PS4:** copy `IV0000-HNDS00001_00-HANDSETPS4000000.pkg` to a USB stick (exFAT or FAT32), or send it to `/data/pkg/` with GoldHEN's FTP server (port 2121). With GoldHEN running, open **Settings > Debug Settings > Game > Package Installer** and install it. Title ID `HNDS00001`.
-- **Android 8 or newer:** open `Handset-1.06.apk` on the phone and allow installing unknown apps when asked.
-- **iPhone / iPad, iOS 15 or newer:** `Handset-1.06.ipa` is **not signed** (Apple only runs signed apps), so install it with AltStore, SideStore or Sideloadly using your own Apple ID. With a free Apple ID it has to be signed again every 7 days. Allow "local network" when it asks, or it can't see the console.
+- **Android 8 or newer:** open `Handset-1.07.apk` on the phone and allow installing unknown apps when asked.
+- **iPhone / iPad, iOS 15 or newer:** `Handset-1.07.ipa` is **not signed** (Apple only runs signed apps), so install it with AltStore, SideStore or Sideloadly using your own Apple ID. With a free Apple ID it has to be signed again every 7 days. Allow "local network" when it asks, or it can't see the console.
 
 ## Limits
 
@@ -29,6 +33,6 @@ Faults found by going back over the code.
 - Versions and DLC are read from where the PS4 is believed to keep them; that has not been checked on a console.
 - Handset can't type into other apps and games, and it only works while it is the app on screen.
 
-_1.06 has not been run on a console or a real phone. The phone pages were driven in a desktop browser against the console code. If Handset misbehaves, attach `/data/handset/handset.log` to an issue._
+_1.07 has not been run on a console or a real phone. The phone pages were driven in a desktop browser against the console code. If Handset misbehaves, attach `/data/handset/handset.log` to an issue._
 
 Controls, settings and what's still untested: [handset/README.md](https://github.com/GeorgeAndreouGA/goldhen-garage/blob/main/handset/README.md). Source: [handset/source](https://github.com/GeorgeAndreouGA/goldhen-garage/tree/main/handset/source) (PKG) and [handset/app](https://github.com/GeorgeAndreouGA/goldhen-garage/tree/main/handset/app) (phone apps).

@@ -4,10 +4,14 @@ A homebrew app for a jailbroken PS4 (GoldHEN) that shows how much you play: **ho
 
 It looks like a risograph-printed zine: pink and blue ink that did not quite line up, halftone dots for the game art, felt-pen circles and tally marks, bits of tape on newsprint.
 
-**Tested on a PS4: not yet for 1.04.** 1.01 was run on a console: it read the trophies and screenshots, but found **no games**, because the console keeps its game list in one table per user (`tbl_appbrowse_<user id>`). 1.02 reads those tables, which is checked against test databases shaped like the real thing but not yet on a console, 1.03 is a round of bug fixes on top ([below](#new-in-103)) and 1.04 adds Greek ([below](#new-in-104)). Still unverified on a console: the time zone setting, the tracker plugin inside a real game and the speed of the drawing. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml). The **Notes** page has a card called "what the console said" that lists what Tally found; pasting it into an issue helps a lot.
+**Tested on a PS4: not yet for 1.05.** 1.01 was run on a console: it read the trophies and screenshots, but found **no games**, because the console keeps its game list in one table per user (`tbl_appbrowse_<user id>`). 1.02 reads those tables, which is checked against test databases shaped like the real thing but not yet on a console, 1.03 is a round of bug fixes on top ([below](#new-in-103)) and 1.04 adds Greek ([below](#new-in-104)). Still unverified on a console: the time zone setting, the tracker plugin inside a real game and the speed of the drawing. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml). The **Notes** page has a card called "what the console said" that lists what Tally found; pasting it into an issue helps a lot.
 
 ![today](screenshots/today.jpg)
 *Every picture on this page is from the desktop test build, with a made-up console: the games, the covers and the play history are invented. Nothing here is a console capture.*
+
+## New in 1.05
+
+A fault in how the app was built is fixed. A small block of start-up data was left out of the package, including the flag that tells the C library to protect memory when two parts of the app work at once. So the screen and the music could damage each other's memory, which can close the app at any moment. The build now keeps that data, and stops with an error if any of it is missing again. Nothing else changed, and the hour counter plugin was not affected, so there is no plugin update to install.
 
 ## New in 1.04
 
