@@ -5,7 +5,7 @@
 # First run ./deps/build-deps.sh once.
 
 TITLE       := Uplink
-VERSION     := 1.06
+VERSION     := 1.07
 TITLE_ID    := UPLK00001
 CONTENT_ID  := IV0000-UPLK00001_00-UPLINKPS40000000
 

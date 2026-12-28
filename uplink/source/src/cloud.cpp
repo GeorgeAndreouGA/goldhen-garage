@@ -1,4 +1,5 @@
 #include "cloud.h"
+#include <map>
 #include "net.h"
 #include "store.h"
 
@@ -39,6 +40,24 @@ bool cloud_error_is_transient(const std::string& e)
 {
     static const char* words[] = {"timed out", "closed", "reset", "busy", "HTTP 5", "HTTP 429", "HTTP 408", "DNS", "connect", "receive", "send",
                                   "rate limited", "temporarily"};
+    for (const char* w : words) if (e.find(w) != std::string::npos) return true;
+    return false;
+}
+
+bool cloud_error_needs_the_user(const std::string& e)
+{
+    static const char* words[] = {"session expired", "ign in again", "Not signed in", "account blocked", "account is blocked"};
+    for (const char* w : words) if (e.find(w) != std::string::npos) return true;
+    return false;
+}
+
+bool cloud_error_hits_everything(const std::string& e)
+{
+    // trouble with a file on the console says nothing about the next one, whatever words its path happens to contain
+    static const char* local[] = {"cannot open ", "cannot create ", "cannot write ", "read error", "write error", "cannot stat", "cannot seek"};
+    for (const char* w : local) if (e.compare(0, strlen(w), w) == 0) return false;
+    if (cloud_error_is_transient(e) || cloud_error_needs_the_user(e)) return true;
+    static const char* words[] = {"storage full", "quota", "Quota", "insufficient", "Could not reach", "certificate"};
     for (const char* w : words) if (e.find(w) != std::string::npos) return true;
     return false;
 }
@@ -1358,7 +1377,7 @@ public:
     const char* id() const override { return "mega"; }
     std::string title() const override { return "MEGA"; }
     SignInKind kind() const override { return SignInKind::Password; }
-    std::string destination() const override { return "MEGA folder \"PS4 Uplink\""; }
+    std::string destination() const override { return "MEGA folder \"" + (dest_.empty() ? std::string("PS4 Uplink") : dest_label_) + "\""; }
     bool configured(std::string&) const override { return true; }   // the optional app key just helps with rate limits
     bool signed_in() const override { return !store_get("mega.sid").empty(); }
     std::string account() const override { return store_get("mega.email", "connected"); }
@@ -1392,7 +1411,59 @@ public:
             if (mega_.session_lost()) sign_out();
             return false;
         }
-        return find_folder(err);
+        rel_.clear();
+        made_.clear();
+        names_.clear();
+        tree_ready_ = false;
+        if (dest_.empty()) {
+            if (!find_folder(err)) return false;
+            base_ = store_get("mega.folder");
+        } else {   // a folder picked on the Files screen: it has to be still there
+            if (!need_tree(err)) return false;
+            if (!mega_.is_inside(dest_, mega_.root_handle())) { err = "that MEGA folder is not there any more"; return false; }
+            base_ = dest_;
+        }
+        parent_ = base_;
+        return true;
+    }
+
+    bool keeps_folders() const override { return true; }
+    bool enter_folder(const std::string& rel, UploadControl& uc, std::string& err) override
+    {
+        hook(mega_, uc);
+        std::string at = base_, path;
+        for (size_t p = 0; p < rel.size();) {
+            size_t e = rel.find('/', p);
+            if (e == std::string::npos) e = rel.size();
+            std::string part = safe_remote_name(rel.substr(p, e - p));
+            p = e + 1;
+            path += "/" + part;
+            auto it = made_.find(path);
+            if (it != made_.end()) { at = it->second; continue; }
+            if (!need_tree(err)) return false;
+            std::string h = mega_.find_child(at, part, true);   // send into a folder of that name that is already there
+            if (h.empty() && !mega_.make_folder(at, part, h, err)) return false;
+            made_[path] = at = h;
+        }
+        rel_ = rel;
+        parent_ = at;
+        return true;
+    }
+    bool already_there(const std::string& path, const std::string& name, UploadControl& uc) override
+    {
+        hook(mega_, uc);
+        std::string err;
+        if (!need_tree(err)) return false;
+        auto it = names_.find(parent_);
+        if (it == names_.end()) {   // each folder's names are read once per batch
+            it = names_.emplace(parent_, std::multimap<std::string, std::string>()).first;
+            std::vector<MegaNodeInfo> kids;
+            if (mega_.list_children(parent_, kids, err))
+                for (const MegaNodeInfo& n : kids) if (!n.dir) it->second.emplace(n.name, n.handle);
+        }
+        auto range = it->second.equal_range(safe_remote_name(name));
+        for (auto i = range.first; i != range.second; ++i) if (mega_.file_matches(i->second, path)) return true;
+        return false;
     }
 
     bool upload(const std::string& path, const std::string& name, UploadControl& uc, std::string& err) override
@@ -1421,7 +1492,7 @@ public:
                 store_set("mega.resume.tries", "0");
             };
             auto prog = [&](uint64_t d, uint64_t t) { if (uc.progress) uc.progress(d, t); };
-            if (mega_.upload_file(path, store_get("mega.folder"), safe_remote_name(name), prog, &st, checkpoint, nullptr, err)) {
+            if (mega_.upload_file(path, parent_, safe_remote_name(name), prog, &st, checkpoint, nullptr, err)) {
                 store_remove_prefix("mega.resume.");
                 return true;
             }
@@ -1431,8 +1502,14 @@ public:
             if (!refound_folder && (err.find("not found") != std::string::npos || err.find("access denied") != std::string::npos)) {
                 refound_folder = true;
                 store_remove_prefix("mega.resume.");
-                if (!find_folder(err)) return false;
-                continue;
+                // only the usual folder can be made again; a picked folder or a sub-folder that went away is reported
+                if (dest_.empty() && rel_.empty()) {
+                    if (!find_folder(err)) return false;
+                    parent_ = base_ = store_get("mega.folder");
+                    continue;
+                }
+                err = "that MEGA folder is not there any more";
+                return false;
             }
             // A saved upload address can go stale. If this was a resume and the failure is not one that will pass by itself
             // (network, clock, a full or signed-out account), forget the saved state and send the file again from the start,
@@ -1452,19 +1529,21 @@ public:
     std::string receive_root() const override { return "Cloud Drive"; }
     bool browse_open(UploadControl& uc, std::string& err) override
     {
-        recv_ = Mega();
-        hook(recv_, uc);
+        Mega fresh;   // recv_ keeps its listing until this one is complete: the Files screen may be showing it
+        hook(fresh, uc);
         MegaSession s;
         s.email = store_get("mega.email");
         s.sid = store_get("mega.sid");
         base64url_decode(store_get("mega.master"), s.master);
         uc.say("Reconnecting to MEGA...");
-        if (!recv_.resume(s, err)) {
-            if (recv_.session_lost()) sign_out();
+        if (!fresh.resume(s, err)) {
+            if (fresh.session_lost()) sign_out();
             return false;
         }
         uc.say("Reading your MEGA files...");
-        return recv_.load_tree(err);
+        if (!fresh.load_tree(err)) return false;
+        recv_ = std::move(fresh);
+        return true;
     }
     bool list(const std::string& folder_id, std::vector<CloudEntry>& out, UploadControl& uc, std::string& err) override
     {
@@ -1488,11 +1567,29 @@ public:
         auto prog = [&](uint64_t d, uint64_t t) { if (uc.progress) uc.progress(d, t); };
         return recv_.download_file(e.id, path, prog, err);
     }
+    bool same_as_local(const CloudEntry& e, const std::string& path, UploadControl& uc) override
+    {
+        hook(recv_, uc);
+        return recv_.file_matches(e.id, path);
+    }
+
+    Mega& drive() { return recv_; }
+    void set_upload_folder(const std::string& handle, const std::string& label) { dest_ = handle; dest_label_ = label; }
 
 private:
     Mega mega_;     // used for uploads
     Mega recv_;     // used for browsing and downloads
     Mega signin_;   // keeps a sign-in that is waiting for a two-factor code
+    std::string dest_, dest_label_;   // upload folder picked on the Files screen ("" = PS4 Uplink)
+    std::string base_, parent_, rel_; // this batch: the destination, the folder files go into now, and its sub-path
+    std::map<std::string, std::string> made_;   // sub-path -> folder handle
+    std::map<std::string, std::multimap<std::string, std::string>> names_;   // folder -> file name -> handle
+    bool tree_ready_ = false;
+    bool need_tree(std::string& err)
+    {
+        if (!tree_ready_) tree_ready_ = mega_.load_tree(err);
+        return tree_ready_;
+    }
     // failures that say nothing against the saved upload: what was sent is still good once the cause is gone
     static bool keeps_upload(const std::string& err)
     {
@@ -1540,4 +1637,30 @@ Provider* cloud_provider(const std::string& id)
 {
     for (Provider* p : cloud_providers()) if (id == p->id()) return p;
     return nullptr;
+}
+
+Mega& mega_drive() { return static_cast<MegaProvider*>(cloud_provider("mega"))->drive(); }
+
+void mega_set_upload_folder(const std::string& handle, const std::string& label)
+{
+    static_cast<MegaProvider*>(cloud_provider("mega"))->set_upload_folder(handle, label);
+}
+
+bool Provider::same_as_local(const CloudEntry& e, const std::string& local_path, UploadControl& uc)
+{
+    std::unique_ptr<Hasher> h = make_hasher(e.hash);
+    if (!h) return false;
+    struct stat st;
+    if (stat(local_path.c_str(), &st) != 0 || (uint64_t)st.st_size != e.size) return false;
+    FILE* f = fopen(local_path.c_str(), "rb");
+    if (!f) return false;
+    std::vector<uint8_t> buf(1 << 16);
+    size_t n;
+    while ((n = fread(buf.data(), 1, buf.size(), f)) > 0) {
+        if (uc.cancelled()) { fclose(f); return false; }
+        h->update(buf.data(), n);
+    }
+    bool ok = !ferror(f);
+    fclose(f);
+    return ok && lower_str(h->finish()) == lower_str(e.hash.substr(e.hash.find(':') + 1));
 }

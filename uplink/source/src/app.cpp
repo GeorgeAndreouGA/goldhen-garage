@@ -27,6 +27,7 @@
 #include "download.h"
 #include "zipw.h"
 #include "sources.h"
+#include "screens.h"
 #include "../third_party/qrcodegen.hpp"
 
 static NetInfo g_net;
@@ -54,13 +55,6 @@ static int64_t now_ms()
 }
 
 // ---------------------------------------------------------------- chrome
-
-static const int MX = 124;                       // left margin
-static const int RX = SCREEN_W - MX;             // right edge of the content
-static const int CONTENT_W = RX - MX;
-static const int RULE_Y = 240;                   // the double rule under the title
-static const int BODY_Y = 280;                   // first line of content
-static const int FOOT_Y = 958;                   // the thin rule above the button hints
 
 static void rule2(int x, int y, int w)
 {
@@ -107,7 +101,7 @@ static void draw_postmark()
 }
 
 // Letterhead (plane + name), title, double rule, footer rule and button hints. `home` makes the name the title.
-static void draw_chrome(const std::string& title, const std::string& hints, bool home = false, const std::string& footnote = "")
+void draw_chrome(const std::string& title, const std::string& hints, bool home, const std::string& footnote)
 {
     if (home) {
         art_plane(MX + 46, 150, 84, -14, C_INK, C_RED);
@@ -128,17 +122,6 @@ static void draw_chrome(const std::string& title, const std::string& hints, bool
 
 // ---------------------------------------------------------------- widgets
 
-struct Item {
-    std::string text, sub, right;
-    uint32_t right_color = 0;        // 0 = ordinary ink
-    bool right_mono = false;         // sizes read better in the typewriter face
-    bool mono_text = false;          // file names are set in the typewriter face
-    int icon = IC_NONE;
-    std::string monogram;            // letters in a ring instead of an icon
-    uint32_t monogram_color = C_INK;
-    bool checkable = false, checked = false;
-};
-
 // Colours that read well on the ink-black selected row.
 static uint32_t on_ink(uint32_t c)
 {
@@ -149,7 +132,7 @@ static uint32_t on_ink(uint32_t c)
     return c;
 }
 
-static void draw_list(const std::vector<Item>& items, int sel, int& scroll, int x, int y, int w, int h, int rowh = 92)
+void draw_list(const std::vector<Item>& items, int sel, int& scroll, int x, int y, int w, int h, int rowh)
 {
     int rows = h / rowh;
     if (sel >= 0) {
@@ -214,8 +197,8 @@ static void draw_list(const std::vector<Item>& items, int sel, int& scroll, int 
 }
 
 // Generic menu. Returns the chosen index, -1 for back, -2 when `extra` handled a button.
-static int menu(const std::string& title, const std::string& heading, const std::vector<Item>& items, int start = 0,
-                const std::string& hints = "", std::function<bool(uint32_t, int)> extra = nullptr, int* scroll_io = nullptr)
+int menu(const std::string& title, const std::string& heading, const std::vector<Item>& items, int start, const std::string& hints,
+         std::function<bool(uint32_t, int)> extra, int* scroll_io)
 {
     int sel = std::max(0, std::min(start, (int)items.size() - 1)), own_scroll = 0;
     int& scroll = scroll_io ? *scroll_io : own_scroll;   // for lists that are shown again after every pick
@@ -311,7 +294,7 @@ static int rl_pitch(const RLine& l, int size)
 
 // A notice laid on the page like a card, with a rubber stamp that says what kind of notice it is. The first line of
 // `text` is the headline, the rest is body text. With yesno, returns true for X and false for O.
-static bool message(const std::string& title, const std::string& text, bool yesno = false, uint32_t color = C_INK)
+bool message(const std::string& title, const std::string& text, bool yesno, uint32_t color, const char* triangle)
 {
     std::string head = text, body;
     size_t nl = text.find('\n');
@@ -343,7 +326,8 @@ static bool message(const std::string& title, const std::string& text, bool yesn
         int total_h = 90 + head_h + (lines.empty() ? 0 : 30 + used);
         int card_h = std::max(290, std::min(max_h, total_h + 40));
         ui_begin_frame();
-        draw_chrome(title, yesno ? "x:yes|o:no" : "x:ok", false, (top + shown < (int)lines.size()) ? "more below, press down" : "");
+        std::string keys = triangle ? "t:" + std::string(triangle) + "|o:no" : yesno ? "x:yes|o:no" : "x:ok";
+        draw_chrome(title, keys, false, (top + shown < (int)lines.size()) ? "more below, press down" : "");
         ui_shadow(MX, card_y, CONTENT_W, card_h, 22, 40, 12, 64);
         ui_slip(MX, card_y, CONTENT_W, card_h, 22, 0, -1, -1, C_SLIP);
         ui_stamp_glyph(MX + 150, card_y + 142, 84, glyph, stamp_color, -9);
@@ -381,7 +365,7 @@ static bool message(const std::string& title, const std::string& text, bool yesn
         if (b & BTN_UP && top > 0) top--;
         if (b & BTN_R1) top = std::min(top + 6, std::max(0, (int)lines.size() - 1));
         if (b & BTN_L1) top = std::max(0, top - 6);
-        if (b & BTN_CROSS) return true;
+        if (b & (triangle ? BTN_TRIANGLE : BTN_CROSS)) return true;
         if (b & BTN_CIRCLE) return false;
     }
 }
@@ -417,7 +401,7 @@ static void draw_flying(int x0, int x1, int y, float lift, float t)
 
 // Runs fn on a worker thread while the screen shows `text` and whatever status the work reports. O cancels.
 // Returns false when the user cancelled.
-static bool run_task(const std::string& title, const std::string& text, std::function<void(UploadControl&)> fn)
+bool run_task(const std::string& title, const std::string& text, std::function<void(UploadControl&)> fn)
 {
     Task t;
     t.fn = fn;
@@ -718,7 +702,7 @@ static std::string monogram_of(Provider* p)
     return upper(p->title().substr(0, 2));
 }
 
-static void accounts_screen()
+void accounts_screen()
 {
     int sel = 0;
     for (;;) {
@@ -753,7 +737,7 @@ static void accounts_screen()
 static std::string fmt_size(uint64_t b) { return human_size(b); }
 
 // Shortens a path from the left ("...rest of the path") until it fits.
-static std::string clip_left(const std::string& s, int size, int face, int max_w)
+std::string clip_left(const std::string& s, int size, int face, int max_w)
 {
     if (ui_text_width(s, size, face) <= max_w) return s;
     size_t i = 0;
@@ -826,7 +810,8 @@ static bool browse(const std::string& root, const std::string& title, bool newes
         ui_begin_frame();
         bool any_dir = false;
         for (auto& kv : sel) if (kv.second.dir) any_dir = true;
-        draw_chrome("send", hints, false, any_dir ? "ticked folders are zipped first" : "");
+        const bool folders_ok = cloud_provider("mega")->signed_in();
+        draw_chrome("send", hints, false, any_dir ? (folders_ok ? "MEGA takes folders as they are; others get a zip" : "ticked folders are zipped first") : "");
         ui_text(MX, BODY_Y + 2, where, 26, C_INK2, F_MONO, CONTENT_W - 360);
         if (!sel.empty()) ui_stamp_text(RX - 150, BODY_Y + 22, strf("%d TICKED", (int)sel.size()), 36, F_LABEL, C_RED, -5);
         if (items.empty()) ui_text(MX, BODY_Y + 110, "Nothing in this folder.", 34, C_INK2, F_SERIF_IT);
@@ -917,7 +902,8 @@ static void run_transfer(Provider* p, bool receiving, const std::string& where, 
         std::string rate = speed > 1 ? human_size((uint64_t)speed) + "/s" + (eta > 0 ? "   " + human_dur(eta) + " left" : "") : "-";
         std::string what = stage == "zipping" ? "zipping " + cur : cur;
         const char* labels[4] = {"DOING", "FILE", receiving ? "RECEIVED" : "SENT", "SPEED"};
-        std::string vals[4] = {(stage == "uploading" || stage == "downloading") ? stage + " (" + strf("%d of %d", idx, total) + ")" : stage,
+        std::string vals[4] = {(stage == "uploading" || stage == "downloading" || stage == "comparing")
+                                   ? (stage == "comparing" ? "checking if it is there" : stage) + " (" + strf("%d of %d", idx, total) + ")" : stage,
                                what,
                                human_size(done) + " of " + human_size(all),
                                rate};
@@ -936,7 +922,10 @@ static void run_transfer(Provider* p, bool receiving, const std::string& where, 
     std::string text = st.summary;
     if (receiving && st.ok_count > 0) text += "\nSaved in " + saved_in + ".";
     if (!st.errors.empty()) text += "\n";
-    for (auto& e : st.errors) text += "\n! " + e;
+    const size_t kShown = 12;
+    for (size_t i = 0; i < st.errors.size() && i < kShown; i++) text += "\n! " + st.errors[i];
+    if (st.errors.size() > kShown)
+        text += strf("\n! and %zu more, all written to ", st.errors.size() - kShown) + platform_data_dir() + "/log.txt";
     platform_notify("Uplink: " + st.summary);
     message(st.cancel ? "stopped" : (receiving ? "received" : "sent"), text, false, st.ok ? C_GREEN : (st.cancel || st.ok_count > 0) ? C_OCHRE : C_RED);
 }
@@ -961,19 +950,55 @@ static Provider* choose_provider(const std::vector<Provider*>& signed_in, bool r
     return c < 0 ? nullptr : signed_in[c];
 }
 
-// Asks which account and whether to go ahead, then sends. False when the user backed out, so the list can be shown again.
-static bool finish_send(std::vector<SendItem> items)
+// Asks which account (unless `to` is given) and whether to go ahead, then sends. False when the user backed out, so the
+// list can be shown again. may_keep_folders: ticked folders may go up as folders where the service allows it (saves are
+// always zipped).
+static bool finish_send(std::vector<SendItem> items, Provider* to = nullptr, bool may_keep_folders = false)
 {
     if (items.empty()) return false;
     std::vector<Provider*> in;
     for (Provider* p : cloud_providers()) if (p->signed_in()) in.push_back(p);
     if (in.empty()) { message("No account yet", "Sign in to Google Drive, Dropbox, OneDrive or MEGA first.\nOpen Accounts from the main menu.", false, C_OCHRE); return true; }
-    Provider* p = choose_provider(in);
+    Provider* p = to ? to : choose_provider(in);
     if (!p) return false;
+
+    bool folders = false;
+    for (auto& it : items) if (it.dir) folders = true;
+    if (folders && may_keep_folders && p->keeps_folders()) {
+        std::vector<Item> how(2);
+        how[0].text = "As folders"; how[0].icon = IC_FOLDER;
+        how[0].sub = "the files stay separate and in the same layout; unchanged ones already there are skipped";
+        how[1].text = "As one zip each"; how[1].icon = IC_FILE;
+        how[1].sub = "one file per folder, named after it";
+        int c = menu("send", "How should the folders go?", how);
+        if (c < 0) return false;
+        if (c == 0) {
+            std::vector<SendItem> flat;
+            std::string problems;
+            if (!run_task("send", "Looking through the folders...", [&](UploadControl& uc) {
+                    for (auto& it : items) {
+                        if (uc.cancelled()) return;
+                        if (!it.dir) { flat.push_back(it); continue; }
+                        std::vector<FolderFile> files;
+                        std::string err;
+                        if (!folder_files(it.path, it.name, files, err)) { problems += "\n! " + it.name + ": " + err; continue; }
+                        for (auto& f : files) {
+                            SendItem s;
+                            s.path = f.path; s.name = f.name; s.folder = f.folder; s.size = f.size;
+                            flat.push_back(s);
+                        }
+                    }
+                })) return false;
+            if (!problems.empty() && !message("send", "Some folders cannot be sent" + problems + "\n\nSend the rest?", true, C_OCHRE)) return false;
+            if (flat.empty()) { message("send", "Nothing to send\nThe folders you ticked have no files in them.", false, C_OCHRE); return false; }
+            items.swap(flat);
+            folders = false;
+        }
+    }
     // sizes of folders (a big tree takes a while to add up, so the screen keeps moving meanwhile)
     uint64_t total = 0;
-    bool folders = false, measure = false;
-    for (auto& it : items) if (it.dir) { folders = true; if (it.size == 0) measure = true; }
+    bool measure = false;
+    for (auto& it : items) if (it.dir && it.size == 0) measure = true;
     if (measure && !run_task("send", "Measuring the folders...", [&](UploadControl& uc) {
             for (auto& it : items) {
                 if (uc.cancelled()) return;
@@ -983,6 +1008,7 @@ static bool finish_send(std::vector<SendItem> items)
     for (auto& it : items) total += it.size;
     std::string q = strf("Send %d item%s (%s) to %s?", (int)items.size(), items.size() == 1 ? "" : "s", human_size(total).c_str(), p->title().c_str());
     std::string body = "They will land in " + p->destination() + ".";
+    if (p->keeps_folders()) body += " A file that is already there, unchanged, is not sent again.";
     if (folders) body += "\nFolders are zipped on the console first, so they need that much free space for a moment.";
     if (!g_net.ok) body += "\n! The console says it is offline.";
     if (!message("send", q + "\n" + body, true)) return false;
@@ -996,21 +1022,22 @@ static std::string stamp()
     return t.size() >= 15 ? t.substr(0, 10) : t;
 }
 
-static void send_saves()
+// True when a send ran.
+static bool send_saves(Provider* to)
 {
     std::vector<PsUser> users = platform_users();
-    if (users.empty()) { message("Save data", "No user folders found on this console.", false, C_OCHRE); return; }
+    if (users.empty()) { message("Save data", "No user folders found on this console.", false, C_OCHRE); return false; }
     PsUser u = users[0];
     if (users.size() > 1) {
         std::vector<Item> items;
         for (auto& us : users) { Item it; it.text = us.name; it.sub = us.hex; it.icon = IC_USER; items.push_back(it); }
         int c = menu("save data", "Whose saves?", items);
-        if (c < 0) return;
+        if (c < 0) return false;
         u = users[c];
     }
     std::vector<SaveEntry> saves;
-    if (!run_task("save data", "Looking through " + u.name + "'s saves...", [&](UploadControl&) { saves = saves_for_user(u); })) return;
-    if (saves.empty()) { message("Save data", "No saves found for " + u.name + ".", false, C_OCHRE); return; }
+    if (!run_task("save data", "Looking through " + u.name + "'s saves...", [&](UploadControl&) { saves = saves_for_user(u); })) return false;
+    if (saves.empty()) { message("Save data", "No saves found for " + u.name + ".", false, C_OCHRE); return false; }
     std::vector<bool> ticked(saves.size(), false);
     int sel = 0, scroll = 0;
     for (;;) {
@@ -1030,7 +1057,7 @@ static void send_saves()
         int c = menu("save data", "Each save goes up as one zip. The files stay encrypted, so only this console and user can restore them.", items, sel,
                      n ? strf("x:tick|t:send %d|o:back", n) : "x:tick|o:back",
                      [&](uint32_t b, int s) { if (b & BTN_TRIANGLE && n) { sel = s; return true; } return false; }, &scroll);
-        if (c == -1) return;
+        if (c == -1) return false;
         if (c >= 0) {
             sel = c;
             ticked[c] = !ticked[c];
@@ -1046,7 +1073,7 @@ static void send_saves()
             it.name = safe_remote_name(saves[i].title_id + " " + saves[i].name + " save " + stamp());
             out.push_back(it);
         }
-        if (finish_send(out)) return;
+        if (finish_send(out, to)) return true;
     }
 }
 
@@ -1060,7 +1087,8 @@ static int source_icon(const std::string& label)
     return IC_FOLDER;
 }
 
-static void send_flow()
+// `to`: the account to send to, or null to ask. With one given, the screens close after a send.
+static void send_flow(Provider* to = nullptr)
 {
     bool any = false;
     for (Provider* p : cloud_providers()) if (p->signed_in()) any = true;
@@ -1086,7 +1114,7 @@ static void send_flow()
         if (c < 0) return;
         sel = c;
         const std::string label = items[c].text;
-        if (label == "Save data") { send_saves(); continue; }
+        if (label == "Save data") { if (send_saves(to) && to) return; continue; }
         std::string root, title = label;
         bool newest = false;
         if (label == "Anywhere on the console") root = platform_path("/");
@@ -1095,10 +1123,12 @@ static void send_flow()
         while (browse(root, title, newest, br)) {
             std::vector<SendItem> out;
             for (auto& kv : br.sel) out.push_back(kv.second);
-            if (finish_send(out)) break;
+            if (finish_send(out, to, true)) { if (to) return; break; }
         }
     }
 }
+
+void send_to(Provider* p) { send_flow(p); }
 
 // ---------------------------------------------------------------- receiving
 
@@ -1226,6 +1256,47 @@ static uint64_t free_space_at(std::string dir)
     return platform_free_space(dir, freeb) ? freeb : 0;   // 0 = not known
 }
 
+bool receive_picked(Provider* p, const std::vector<CloudEntry>& picked)
+{
+    // folders turn into the list of files inside them
+    std::vector<RecvItem> items;
+    std::string note, err;
+    bool ok = false;
+    bool listed = run_task("receive", "Looking inside the folders...", [&](UploadControl& uc) { ok = download_expand(p, picked, items, note, uc, err); });
+    if (!listed) return false;
+    if (!ok) { message("receive", "Could not read the folders\n" + (err.empty() ? "no answer" : err), false, C_RED); return false; }
+    if (items.empty()) { message("receive", "Nothing to receive\nThe folders you ticked have no files in them.", false, C_OCHRE); return false; }
+
+    // where to put them
+    std::vector<Destination> dests = receive_destinations();
+    int d = 0;
+    if (dests.size() > 1) {
+        std::string last = store_get("settings.dest");
+        for (size_t i = 0; i < dests.size(); i++) if (dests[i].path == last) d = (int)i;
+        std::vector<Item> ds;
+        for (auto& x : dests) { Item it; it.text = x.label; it.sub = platform_display_path(x.path); it.icon = x.label.compare(0, 3, "USB") == 0 ? IC_USB : IC_DISK; ds.push_back(it); }
+        int c = menu("save to", "Where should the files go?", ds, d);
+        if (c < 0) return false;
+        d = c;
+        store_set("settings.dest", dests[d].path);
+        store_save();
+    }
+    const Destination& dest = dests[d];
+
+    uint64_t total = 0;
+    for (auto& it : items) total += it.e.size;
+    std::string q = strf("Receive %d file%s (%s) from %s?", (int)items.size(), items.size() == 1 ? "" : "s", human_size(total).c_str(), p->title().c_str());
+    std::string body = "They will be saved in " + platform_display_path(dest.path) + ".\nFolders keep their layout. A file you already have, unchanged, is skipped; a different one with the same name is never replaced, the new copy gets a number.";
+    if (!note.empty()) body += "\n! " + note;
+    uint64_t freeb = free_space_at(dest.path);
+    if (freeb && freeb < total + (16u << 20)) body += "\n! Only " + human_size(freeb) + " is free there, so some files will be skipped.";
+    if (!g_net.ok) body += "\n! The console says it is offline.";
+    if (!message("receive", q + "\n" + body, true)) return false;
+    download_clean_partials(dest.path);
+    run_transfer(p, true, "to " + platform_display_path(dest.path), platform_display_path(dest.path), [&](UploadStatus* st) { download_start(p, items, dest.path, st); }, download_wait);
+    return true;
+}
+
 static void receive_flow()
 {
     std::vector<Provider*> in;
@@ -1240,44 +1311,7 @@ static void receive_flow()
     for (;;) {
         std::vector<CloudEntry> picked;
         if (!cloud_browse(p, br, picked)) return;
-
-        // folders turn into the list of files inside them
-        std::vector<RecvItem> items;
-        std::string note, err;
-        bool ok = false;
-        bool listed = run_task("receive", "Looking inside the folders...", [&](UploadControl& uc) { ok = download_expand(p, picked, items, note, uc, err); });
-        if (!listed) continue;
-        if (!ok) { message("receive", "Could not read the folders\n" + (err.empty() ? "no answer" : err), false, C_RED); continue; }
-        if (items.empty()) { message("receive", "Nothing to receive\nThe folders you ticked have no files in them.", false, C_OCHRE); continue; }
-
-        // where to put them
-        std::vector<Destination> dests = receive_destinations();
-        int d = 0;
-        if (dests.size() > 1) {
-            std::string last = store_get("settings.dest");
-            for (size_t i = 0; i < dests.size(); i++) if (dests[i].path == last) d = (int)i;
-            std::vector<Item> ds;
-            for (auto& x : dests) { Item it; it.text = x.label; it.sub = platform_display_path(x.path); it.icon = x.label.compare(0, 3, "USB") == 0 ? IC_USB : IC_DISK; ds.push_back(it); }
-            int c = menu("save to", "Where should the files go?", ds, d);
-            if (c < 0) continue;
-            d = c;
-            store_set("settings.dest", dests[d].path);
-            store_save();
-        }
-        const Destination& dest = dests[d];
-
-        uint64_t total = 0;
-        for (auto& it : items) total += it.e.size;
-        std::string q = strf("Receive %d file%s (%s) from %s?", (int)items.size(), items.size() == 1 ? "" : "s", human_size(total).c_str(), p->title().c_str());
-        std::string body = "They will be saved in " + platform_display_path(dest.path) + ".\nFolders keep their layout. A file that is already there is never replaced; the new copy gets a number.";
-        if (!note.empty()) body += "\n! " + note;
-        uint64_t freeb = free_space_at(dest.path);
-        if (freeb && freeb < total + (16u << 20)) body += "\n! Only " + human_size(freeb) + " is free there, so some files will be skipped.";
-        if (!g_net.ok) body += "\n! The console says it is offline.";
-        if (!message("receive", q + "\n" + body, true)) continue;
-        download_clean_partials(dest.path);
-        run_transfer(p, true, "to " + platform_display_path(dest.path), platform_display_path(dest.path), [&](UploadStatus* st) { download_start(p, items, dest.path, st); }, download_wait);
-        return;
+        if (receive_picked(p, picked)) return;
     }
 }
 
@@ -1289,9 +1323,16 @@ static void help_screen()
             "Sending and receiving\n"
             "# What it does\n"
             "Send: pick a source (screenshots, video clips, saves, a USB drive or any folder), tick what you want with square, press "
-            "triangle. Ticked folders are zipped first. Uplink sends them to your Google Drive, Dropbox, OneDrive or MEGA.\n"
+            "triangle. Ticked folders are zipped first (MEGA can also take them as folders). Uplink sends them to your Google Drive, Dropbox, OneDrive or MEGA.\n"
             "Receive: pick an account, walk through its folders, tick files or whole folders with square and press triangle. They are "
             "copied to the console (or a USB drive) and keep their folder layout.\n"
+            "\n"
+            "# Files (MEGA)\n"
+            "Walk through your Cloud Drive like on a phone. Square ticks, triangle opens what can be done with the ticked (or highlighted) "
+            "items: move, copy, rename, get to the console, move to the Rubbish Bin, details. OPTIONS has the folder menu: new folder, send "
+            "files into this folder, sort, the Rubbish Bin, and Look again.\n"
+            "- Deleting puts things in the Rubbish Bin, where they can be put back. Only there can they be deleted for good.\n"
+            "- Google Drive, Dropbox and OneDrive do not have a Files screen yet.\n"
             "\n"
             "# Signing in\n"
             "Google Drive and OneDrive show a code: open the address on your phone and type it. Dropbox shows a link and asks for a code "
@@ -1320,14 +1361,15 @@ static void help_screen()
 
 struct HomeTicket { const char* name; const char* desc; };
 
-// One of the four tickets on the main screen: 0 Send, 1 Receive, 2 Accounts, 3 Help.
+// One of the five tickets on the main screen: 0 Send, 1 Receive, 2 Files, 3 Accounts, 4 Help.
 static void draw_ticket(int idx, int x, int y, int w, int h, bool sel, const std::string& stub, bool no_account)
 {
-    static const HomeTicket T[4] = {
-        {"Send", "Pick captures, saves or any file and send them off."},
-        {"Receive", "Look through your cloud and bring files down."},
-        {"Accounts", "Sign in or out of Drive, Dropbox, OneDrive and MEGA."},
-        {"Help", "What Uplink does and where your files go."},
+    static const HomeTicket T[5] = {
+        {"Send", "Captures, saves or any file, off to your cloud."},
+        {"Receive", "Bring files down from your cloud."},
+        {"Files", "Move, rename and delete what is in your MEGA."},
+        {"Accounts", "Sign in or out of your cloud services."},
+        {"Help", "What Uplink does and where files go."},
     };
     if (sel) y -= 18;
     ui_shadow(x, y, w, h, 22, sel ? 48 : 28, sel ? 20 : 8, sel ? 78 : 44);
@@ -1336,30 +1378,42 @@ static void draw_ticket(int idx, int x, int y, int w, int h, bool sel, const std
     uint32_t ink = sel ? C_INK : C_INK2;
     int cx = x + w / 2, cy = y + 136;
     if (idx == 0) {
-        art_cloud(cx + 62, cy - 44, 118, sel ? C_INK : C_INK3, face);
-        art_dotted_arc((float)cx - 150, (float)cy + 58, (float)cx + 30, (float)cy - 8, 36, 0, 1, 3, 15, sel ? C_INK2 : C_INK3);
-        art_plane((float)cx - 40, (float)cy + 22, 84, -24, ink, sel ? C_RED : C_INK3);
+        art_cloud(cx + 48, cy - 40, 104, sel ? C_INK : C_INK3, face);
+        art_dotted_arc((float)cx - 116, (float)cy + 54, (float)cx + 24, (float)cy - 8, 32, 0, 1, 3, 15, sel ? C_INK2 : C_INK3);
+        art_plane((float)cx - 32, (float)cy + 20, 76, -24, ink, sel ? C_RED : C_INK3);
     } else if (idx == 1) {   // the same trip the other way: from the cloud down to the console
-        art_console(cx + 100, cy + 58, 100, sel ? C_INK : C_INK3);
-        art_cloud(cx - 62, cy - 44, 118, sel ? C_INK : C_INK3, face);
-        float x0 = (float)cx - 60, y0 = (float)cy - 2, x1 = (float)cx + 74, y1 = (float)cy + 40;
-        art_dotted_arc(x0, y0, x1, y1, 30, 0, 1, 3, 15, sel ? C_INK2 : C_INK3);
+        art_console(cx + 76, cy + 54, 90, sel ? C_INK : C_INK3);
+        art_cloud(cx - 48, cy - 40, 104, sel ? C_INK : C_INK3, face);
+        float x0 = (float)cx - 46, y0 = (float)cy - 2, x1 = (float)cx + 54, y1 = (float)cy + 36;
+        art_dotted_arc(x0, y0, x1, y1, 28, 0, 1, 3, 15, sel ? C_INK2 : C_INK3);
         float px, py, ang;
-        art_arc_point(x0, y0, x1, y1, 30, 0.55f, &px, &py, &ang);
-        art_plane(px, py, 84, ang, ink, sel ? C_RED : C_INK3);
-    } else if (idx == 2) {
+        art_arc_point(x0, y0, x1, y1, 28, 0.55f, &px, &py, &ang);
+        art_plane(px, py, 74, ang, ink, sel ? C_RED : C_INK3);
+    } else if (idx == 2) {   // a filing folder with two slips in it, one marked in red
+        uint32_t line = sel ? C_INK : C_INK3;
+        float back[] = {(float)cx - 98, (float)cy + 66, (float)cx - 98, (float)cy - 62, (float)cx - 40, (float)cy - 62, (float)cx - 20, (float)cy - 42,
+                        (float)cx + 98, (float)cy - 42, (float)cx + 98, (float)cy + 66};
+        ui_polyline(back, 6, 5, line);
+        ui_rrect(cx - 74, cy - 34, 92, 74, 6, 0xFFE4D9BEu);
+        ui_rrect_outline(cx - 74, cy - 34, 92, 74, 6, 3, line);
+        ui_rrect(cx - 24, cy - 20, 92, 74, 6, C_SLIP);
+        ui_rrect_outline(cx - 24, cy - 20, 92, 74, 6, 3, line);
+        ui_line((float)cx - 6, (float)cy + 2, (float)cx + 48, (float)cy + 2, 4, sel ? C_RED : C_INK3);
+        ui_rrect(cx - 102, cy + 12, 204, 58, 8, face);
+        ui_rrect_outline(cx - 102, cy + 12, 204, 58, 8, 5, line);
+    } else if (idx == 3) {
         const char* m[4] = {"GD", "DB", "OD", "MG"};
-        for (int i = 0; i < 4; i++) art_monogram(cx - 123 + i * 82.0f, (float)cy + (i % 2 ? 22 : -14), 38, m[i], sel ? (i == 0 ? C_INK : i == 1 ? C_RED : i == 2 ? C_BLUE : C_GREEN) : C_INK3, false, 0);
+        for (int i = 0; i < 4; i++) art_monogram(cx - 93 + i * 62.0f, (float)cy + (i % 2 ? 22 : -14), 33, m[i], sel ? (i == 0 ? C_INK : i == 1 ? C_RED : i == 2 ? C_BLUE : C_GREEN) : C_INK3, false, 0);
     } else {
         ui_stamp_glyph((float)cx, (float)cy, 70, SG_QUESTION, sel ? C_RED : C_INK3, -7);
     }
     ui_text_center(cx, y + 234, T[idx].name, 58, sel ? C_INK : C_INK2, F_SERIF_BOLD);
-    std::vector<std::string> d = wrap(T[idx].desc, 25, w - 70, F_SERIF_IT);
+    std::vector<std::string> d = wrap(T[idx].desc, 25, w - 56, F_SERIF_IT);
     for (size_t i = 0; i < d.size() && i < 3; i++) ui_text_center(cx, y + 308 + (int)i * 32, d[i], 25, sel ? C_INK2 : C_INK3, F_SERIF_IT);
     // perforation, then the stub
     int py = y + h - 100;
     ui_dotted((float)(x + 30), (float)py, (float)(x + w - 30), (float)py, 1.6f, 11, 0xFFB5A98Cu);
-    ui_text_center(cx, py + 36, upper(stub), 19, no_account && idx == 2 ? C_RED : (sel ? C_INK2 : C_INK3), F_LABEL, 3);
+    ui_text_center(cx, py + 36, upper(stub), 19, no_account && idx == 3 ? C_RED : (sel ? C_INK2 : C_INK3), F_LABEL, 3);
     if (sel) {   // a red bookmark ribbon says which ticket is picked
         float rib[] = {(float)(x + w - 86), (float)y, (float)(x + w - 36), (float)y, (float)(x + w - 36), (float)y + 76, (float)(x + w - 61), (float)y + 56, (float)(x + w - 86), (float)y + 76};
         ui_poly(rib, 5, C_RED);
@@ -1368,8 +1422,8 @@ static void draw_ticket(int idx, int x, int y, int w, int h, bool sel, const std
 
 static int home_menu(int sel)
 {
-    const int n = 4;
-    const int TW = 391, GAP = 36, TY = 300, TH = 500;
+    const int n = 5;
+    const int TW = 312, GAP = 28, TY = 300, TH = 500;
     // The online light and the count of places to send from are looked up now and then, not on every frame:
     // the console may be plugged in or a USB drive pushed in while this screen is open.
     int64_t last_look = now_ms();
@@ -1393,10 +1447,11 @@ static int home_menu(int sel)
             if (ui_text_width(upper(s), 19, F_LABEL, 3) > TW - 44) s = strf("%s %d account%s", word, nacc, nacc == 1 ? "" : "s");
             return s;
         };
-        std::string stubs[4] = {stub_for("to"), stub_for("from"), strf("%d of %d signed in", nacc, (int)cloud_providers().size()), "version " APP_VERSION};
+        std::string stubs[5] = {stub_for("to"), stub_for("from"), cloud_provider("mega")->signed_in() ? "your mega" : "needs mega",
+                                strf("%d of %d signed in", nacc, (int)cloud_providers().size()), "version " APP_VERSION};
         for (int i = 0; i < n; i++) draw_ticket(i, MX + i * (TW + GAP), TY, TW, TH, i == sel, stubs[i], nacc == 0);
         if (nacc == 0) {   // a note in red pen, pointing at Accounts
-            int ax = MX + 2 * (TW + GAP) + TW / 2;
+            int ax = MX + 3 * (TW + GAP) + TW / 2;
             ui_dotted((float)ax, 846, (float)ax, 824, 2.2f, 9, C_RED);
             float head[] = {(float)ax - 10, 834, (float)ax, 820, (float)ax + 10, 834};
             ui_polyline(head, 3, 3.4f, C_RED);
@@ -1428,7 +1483,7 @@ static int home_menu(int sel)
         }
         if (b & BTN_CROSS) return sel;
 #ifndef __PS4__
-        if (b & BTN_CIRCLE) return 4;   // desktop test build only: leave the program
+        if (b & BTN_CIRCLE) return 5;   // desktop test build only: leave the program
 #endif
     }
 }
@@ -1489,12 +1544,13 @@ int main()
     int sel = 0;
     for (;;) {
         int c = home_menu(sel);
-        if (c >= 0 && c < 4) sel = c;
+        if (c >= 0 && c < 5) sel = c;
         if (c == 0) send_flow();
         else if (c == 1) receive_flow();
-        else if (c == 2) accounts_screen();
-        else if (c == 3) help_screen();
-        else if (c == 4) break;
+        else if (c == 2) files_screen();
+        else if (c == 3) accounts_screen();
+        else if (c == 4) help_screen();
+        else if (c == 5) break;
         platform_net_info(g_net);
     }
     ui_shutdown();

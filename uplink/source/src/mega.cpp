@@ -744,9 +744,7 @@ uint32_t be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] <
 bool Mega::load_tree(std::string& err)
 {
     status("Reading your MEGA files...");
-    tree_.clear();
-    tree_root_.clear();
-    tree_loaded_ = false;
+    std::vector<TreeNode> nodes;   // the old listing stays until the new one is complete
     std::function<void(const std::string&)> on_object = [&](const std::string& js) {
         cJSON* o = cJSON_Parse(js.c_str());
         if (!o) return;
@@ -755,14 +753,56 @@ bool Mega::load_tree(std::string& err)
         auto num = [&](const char* k) { cJSON* v = cJSON_GetObjectItem(o, k); return cJSON_IsNumber(v) ? v->valuedouble : 0.0; };
         n.h = str("h"); n.p = str("p"); n.k = str("k"); n.a = str("a"); n.u = str("u");
         n.t = (int)num("t"); n.s = (uint64_t)num("s"); n.ts = (int64_t)num("ts");
+        // the reply also lists shares and share keys, which have a handle but no type
+        bool typed = cJSON_IsNumber(cJSON_GetObjectItem(o, "t"));
         cJSON_Delete(o);
-        if (!n.h.empty() && n.t >= 0 && n.t <= 4) tree_.push_back(std::move(n));
+        if (typed && !n.h.empty() && n.t >= 0 && n.t <= 4) nodes.push_back(std::move(n));
     };
-    if (!fetch_nodes(on_object, err)) { tree_.clear(); return false; }
-    for (auto& n : tree_) if (n.t == 2) tree_root_ = n.h;
-    if (tree_root_.empty()) { err = "MEGA returned no Cloud Drive"; tree_.clear(); return false; }
+    if (!fetch_nodes(on_object, err)) return false;
+    std::string root, bin;
+    for (auto& n : nodes) {
+        if (n.t == 2) root = n.h;
+        if (n.t == 4) bin = n.h;
+    }
+    if (root.empty()) { err = "MEGA returned no Cloud Drive"; return false; }
+    tree_.swap(nodes);
+    tree_root_ = root;
+    tree_bin_ = bin;
+    at_.clear();
+    for (size_t i = 0; i < tree_.size(); i++) at_.emplace(tree_[i].h, i);
     tree_loaded_ = true;
     logf("MEGA: file tree has %zu nodes", tree_.size());
+    return true;
+}
+
+const Mega::TreeNode* Mega::find_node(const std::string& handle) const
+{
+    auto it = at_.find(handle);
+    return it == at_.end() ? nullptr : &tree_[it->second];
+}
+
+// The decrypted node key (16 bytes for a folder, 32 for a file) and the 16-byte AES key made from it.
+bool Mega::node_key(const TreeNode& n, std::vector<uint8_t>& key, uint8_t k16[16]) const
+{
+    if ((n.t != 0 && n.t != 1) || !decrypt_node_key(n.k, user_, n.u, sess_.master, key)) return false;
+    if (n.t == 1) { if (key.size() != 16) return false; memcpy(k16, key.data(), 16); }
+    else { if (key.size() != 32) return false; fold_file_key(key, k16); }
+    return true;
+}
+
+bool Mega::node_info(const std::string& handle, MegaNodeInfo& out) const
+{
+    const TreeNode* n = find_node(handle);
+    std::vector<uint8_t> key;
+    uint8_t k16[16];
+    if (!n || !node_key(*n, key, k16)) return false;
+    MegaNodeInfo ni;
+    if (!parse_attr_name(n->a, k16, ni.name) || ni.name.empty()) return false;
+    ni.handle = n->h;
+    ni.dir = n->t == 1;
+    ni.size = ni.dir ? 0 : n->s;
+    ni.mtime = n->ts;
+    out = ni;
     return true;
 }
 
@@ -771,19 +811,14 @@ bool Mega::list_children(const std::string& folder, std::vector<MegaNodeInfo>& o
     out.clear();
     if (!tree_loaded_) { err = "MEGA's file list has not been read yet"; return false; }
     const std::string& parent = folder.empty() ? tree_root_ : folder;
+    std::unordered_map<std::string, int> inside;
+    for (const TreeNode& n : tree_)
+        if (n.t == 0 || n.t == 1) inside[n.p]++;
     for (const TreeNode& n : tree_) {
-        if (n.p != parent || (n.t != 0 && n.t != 1)) continue;
-        std::vector<uint8_t> key;
-        if (!decrypt_node_key(n.k, user_, n.u, sess_.master, key)) continue;
-        uint8_t k16[16];
-        if (n.t == 1) { if (key.size() != 16) continue; memcpy(k16, key.data(), 16); }
-        else { if (key.size() != 32) continue; fold_file_key(key, k16); }
+        if (n.p != parent) continue;
         MegaNodeInfo ni;
-        if (!parse_attr_name(n.a, k16, ni.name) || ni.name.empty()) continue;
-        ni.handle = n.h;
-        ni.dir = n.t == 1;
-        ni.size = ni.dir ? 0 : n.s;
-        ni.mtime = n.ts;
+        if (!node_info(n.h, ni)) continue;
+        if (ni.dir) ni.items = inside.count(n.h) ? inside[n.h] : 0;
         out.push_back(ni);
     }
     auto lower = [](std::string s) { for (auto& c : s) if (c >= 'A' && c <= 'Z') c = (char)(c + 32); return s; };
@@ -1222,4 +1257,309 @@ bool Mega::export_link(const std::string& handle, const std::vector<uint8_t>& no
     link = std::string("https://mega.nz/file/") + r->valuestring + "#" + b64(node_key);
     cJSON_Delete(r);
     return true;
+}
+
+// ---------------------------------------------------------------- looking after the Cloud Drive (the Files screen)
+
+bool Mega::file_matches(const std::string& handle, const std::string& local_path) const
+{
+    const TreeNode* node = find_node(handle);
+    std::vector<uint8_t> key32;
+    uint8_t k16[16];
+    if (!node || node->t != 0 || !node_key(*node, key32, k16)) return false;
+    struct stat st;
+    if (stat(local_path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || (uint64_t)st.st_size != node->s) return false;
+    FILE* f = fopen(local_path.c_str(), "rb");
+    if (!f) return false;
+
+    // MEGA's checksum: a CBC-MAC per chunk (128K, 256K ... 1M, then 1M each), folded into one, then halved
+    AesKey key(k16);
+    uint8_t mac[16] = {0};
+    std::vector<uint8_t> plain, scratch;
+    uint64_t left = node->s, chunk = 0x20000;
+    while (left > 0) {
+        if (cancel && cancel()) { fclose(f); return false; }
+        size_t len = (size_t)std::min<uint64_t>(left, chunk);
+        if (chunk < 0x100000) chunk += 0x20000;
+        size_t padded = (len + 15) / 16 * 16;
+        plain.assign(padded, 0);
+        if (fread(plain.data(), 1, len, f) != len) { fclose(f); return false; }
+        scratch.resize(padded);
+        uint8_t iv[16];
+        memcpy(iv, key32.data() + 16, 8);
+        memcpy(iv + 8, key32.data() + 16, 8);
+        mbedtls_aes_crypt_cbc(&key.enc, MBEDTLS_AES_ENCRYPT, padded, iv, plain.data(), scratch.data());
+        for (int i = 0; i < 16; i++) mac[i] ^= iv[i];
+        mbedtls_aes_crypt_ecb(&key.enc, MBEDTLS_AES_ENCRYPT, mac, mac);
+        left -= len;
+    }
+    fclose(f);
+    return (be32(mac) ^ be32(mac + 4)) == be32(key32.data() + 24) && (be32(mac + 8) ^ be32(mac + 12)) == be32(key32.data() + 28);
+}
+
+std::string Mega::parent_of(const std::string& handle) const
+{
+    const TreeNode* n = find_node(handle);
+    return n ? n->p : std::string();
+}
+
+bool Mega::is_inside(const std::string& handle, const std::string& folder) const
+{
+    std::string at = handle;
+    for (int depth = 0; depth < 500 && !at.empty(); depth++) {
+        if (at == folder) return true;
+        at = parent_of(at);
+    }
+    return false;
+}
+
+MegaTotals Mega::totals(const std::string& handle) const
+{
+    MegaTotals t;
+    std::unordered_multimap<std::string, const TreeNode*> children;
+    for (const TreeNode& n : tree_)
+        if (n.t == 0 || n.t == 1) children.emplace(n.p, &n);
+    std::vector<const TreeNode*> todo;
+    if (const TreeNode* n = find_node(handle)) todo.push_back(n);
+    for (size_t i = 0; i < todo.size() && todo.size() <= tree_.size(); i++) {
+        const TreeNode* n = todo[i];
+        if (n->t == 0) { t.files++; t.bytes += n->s; continue; }   // what hangs under a file is its older versions
+        if (n->t == 1) t.folders++;
+        auto range = children.equal_range(n->h);
+        for (auto it = range.first; it != range.second; ++it) todo.push_back(it->second);
+    }
+    return t;
+}
+
+std::string Mega::find_child(const std::string& folder, const std::string& name, bool dir) const
+{
+    for (const TreeNode& n : tree_) {
+        if (n.p != folder || n.t != (dir ? 1 : 0)) continue;
+        MegaNodeInfo ni;
+        if (node_info(n.h, ni) && ni.name == name) return n.h;
+    }
+    return "";
+}
+
+std::vector<std::string> Mega::child_handles(const std::string& folder) const
+{
+    std::vector<std::string> out;
+    for (const TreeNode& n : tree_)
+        if (n.p == folder && (n.t == 0 || n.t == 1)) out.push_back(n.h);
+    return out;
+}
+
+bool Mega::valid_name(const std::string& name, std::string& why)
+{
+    if (trim(name).empty()) { why = "The name is empty."; return false; }
+    if (name == "." || name == "..") { why = "That name is not allowed."; return false; }
+    for (unsigned char c : name)
+        if (c < 32 || c == '/') { why = "A name cannot contain a slash."; return false; }
+    if (name.size() > 250) { why = "That name is too long."; return false; }
+    return true;
+}
+
+std::string Mega::node_attrs(const TreeNode& n) const
+{
+    std::vector<uint8_t> key, raw;
+    uint8_t k16[16];
+    if (!node_key(n, key, k16) || !base64url_decode(n.a, raw) || raw.size() < 16) return "";
+    std::vector<uint8_t> pt = cbc_zero(k16, raw, false);
+    if (pt.size() < 5 || memcmp(pt.data(), "MEGA", 4) != 0) return "";
+    std::string js((const char*)pt.data() + 4, pt.size() - 4);
+    size_t end = js.find('\0');
+    if (end != std::string::npos) js.resize(end);
+    return js;
+}
+
+bool Mega::simple_command(cJSON* command, std::string& err)
+{
+    cJSON_AddStringToObject(command, "i", b64_of_random(8).c_str());
+    std::string cmd = json_print(command);
+    cJSON_Delete(command);
+    cJSON* r = nullptr;
+    int rc = api(cmd, &r, err);
+    if (r) cJSON_Delete(r);
+    return rc == 0;
+}
+
+bool Mega::set_attrs(const TreeNode& n, const std::string& json, std::string& err)
+{
+    std::vector<uint8_t> key;
+    uint8_t k16[16];
+    if (!node_key(n, key, k16)) { err = "cannot read this item's key"; return false; }
+    std::string txt = "MEGA" + json;
+    cJSON* c = cJSON_CreateObject();
+    cJSON_AddStringToObject(c, "a", "a");
+    cJSON_AddStringToObject(c, "n", n.h.c_str());
+    cJSON_AddStringToObject(c, "at", b64(cbc_zero(k16, std::vector<uint8_t>(txt.begin(), txt.end()), true)).c_str());
+    return simple_command(c, err);
+}
+
+bool Mega::make_folder(const std::string& parent, const std::string& name, std::string& handle, std::string& err)
+{
+    if (!valid_name(name, err)) return false;
+    if (parent.empty() || sess_.master.size() != 16) { err = "not signed in"; return false; }
+    uint8_t key[16];
+    net_random(key, 16);
+    std::vector<uint8_t> ek = ecb_vec(sess_.master, std::vector<uint8_t>(key, key + 16), true);
+    cJSON* c = cJSON_CreateObject();
+    cJSON_AddStringToObject(c, "a", "p");
+    cJSON_AddStringToObject(c, "t", parent.c_str());
+    cJSON_AddStringToObject(c, "i", b64_of_random(8).c_str());
+    cJSON* arr = cJSON_AddArrayToObject(c, "n");
+    cJSON* n = cJSON_CreateObject();
+    cJSON_AddStringToObject(n, "h", "xxxxxxxx");
+    cJSON_AddNumberToObject(n, "t", 1);
+    cJSON_AddStringToObject(n, "a", make_attr(name, key).c_str());
+    cJSON_AddStringToObject(n, "k", b64(ek).c_str());
+    cJSON_AddItemToArray(arr, n);
+    std::string cmd = json_print(c);
+    cJSON_Delete(c);
+    cJSON* r = nullptr;
+    if (api(cmd, &r, err) != 0) return false;
+    cJSON* f = cJSON_GetObjectItem(r, "f");
+    cJSON* f0 = cJSON_IsArray(f) ? cJSON_GetArrayItem(f, 0) : nullptr;
+    cJSON* h = f0 ? cJSON_GetObjectItem(f0, "h") : nullptr;
+    bool ok = cJSON_IsString(h);
+    if (ok) handle = h->valuestring;
+    else err = "MEGA did not return the new folder";
+    cJSON_Delete(r);
+    return ok;
+}
+
+bool Mega::rename(const std::string& handle, const std::string& name, std::string& err)
+{
+    if (!valid_name(name, err)) return false;
+    const TreeNode* n = find_node(handle);
+    std::string js = n ? node_attrs(*n) : std::string();
+    cJSON* o = js.empty() ? nullptr : cJSON_Parse(js.c_str());
+    if (!o) { err = "cannot read this item"; return false; }
+    // only the name changes: the other attributes (file date, label, favourite) stay as they were
+    cJSON* v = cJSON_CreateString(name.c_str());
+    if (cJSON_GetObjectItemCaseSensitive(o, "n")) cJSON_ReplaceItemInObjectCaseSensitive(o, "n", v);
+    else cJSON_AddItemToObject(o, "n", v);
+    std::string out = json_print(o);
+    cJSON_Delete(o);
+    return set_attrs(*n, out, err);
+}
+
+bool Mega::move(const std::string& handle, const std::string& folder, std::string& err)
+{
+    const TreeNode* n = find_node(handle);
+    const TreeNode* to = find_node(folder);
+    if (!n || (n->t != 0 && n->t != 1)) { err = "it is not there any more"; return false; }
+    if (!to || (to->t != 1 && to->t != 2 && to->t != 4)) { err = "that folder is not there any more"; return false; }
+    if (is_inside(folder, handle)) { err = "a folder cannot go inside itself"; return false; }
+    if (n->p == folder) return true;
+    cJSON* c = cJSON_CreateObject();
+    cJSON_AddStringToObject(c, "a", "m");
+    cJSON_AddStringToObject(c, "n", handle.c_str());
+    cJSON_AddStringToObject(c, "t", folder.c_str());
+    return simple_command(c, err);
+}
+
+bool Mega::copy(const std::string& handle, const std::string& folder, std::string& err)
+{
+    const TreeNode* n = find_node(handle);
+    const TreeNode* to = find_node(folder);
+    if (!n || (n->t != 0 && n->t != 1)) { err = "it is not there any more"; return false; }
+    if (!to || (to->t != 1 && to->t != 2)) { err = "that folder is not there any more"; return false; }
+    if (is_inside(folder, handle)) { err = "a folder cannot be copied into itself"; return false; }
+
+    // the item and, for a folder, everything in it (parents first)
+    std::unordered_multimap<std::string, const TreeNode*> children;
+    for (const TreeNode& x : tree_)
+        if (x.t == 0 || x.t == 1) children.emplace(x.p, &x);
+    std::vector<const TreeNode*> all{n};
+    for (size_t i = 0; i < all.size() && all.size() <= tree_.size(); i++) {
+        if (all[i]->t != 1) continue;
+        auto range = children.equal_range(all[i]->h);
+        for (auto it = range.first; it != range.second; ++it) all.push_back(it->second);
+    }
+    cJSON* c = cJSON_CreateObject();
+    cJSON_AddStringToObject(c, "a", "p");
+    cJSON_AddStringToObject(c, "t", folder.c_str());
+    cJSON_AddNumberToObject(c, "sm", 1);
+    cJSON_AddNumberToObject(c, "v", 3);
+    cJSON_AddStringToObject(c, "i", b64_of_random(8).c_str());
+    cJSON* arr = cJSON_AddArrayToObject(c, "n");
+    for (size_t i = 0; i < all.size(); i++) {
+        std::vector<uint8_t> key;
+        uint8_t k16[16];
+        if (!node_key(*all[i], key, k16)) { err = "something inside cannot be read, so nothing was copied"; cJSON_Delete(c); return false; }
+        cJSON* o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "h", all[i]->h.c_str());                // the node the data is taken from
+        if (i > 0) cJSON_AddStringToObject(o, "p", all[i]->p.c_str());     // where it sits inside the copy
+        cJSON_AddNumberToObject(o, "t", all[i]->t);
+        cJSON_AddStringToObject(o, "a", all[i]->a.c_str());
+        cJSON_AddStringToObject(o, "k", b64(ecb_vec(sess_.master, key, true)).c_str());
+        cJSON_AddItemToArray(arr, o);
+    }
+    std::string cmd = json_print(c);
+    cJSON_Delete(c);
+    cJSON* r = nullptr;
+    int rc = api(cmd, &r, err);
+    if (r) cJSON_Delete(r);
+    return rc == 0;
+}
+
+bool Mega::move_to_bin(const std::string& handle, std::string& err)
+{
+    const TreeNode* n = find_node(handle);
+    if (!n || (n->t != 0 && n->t != 1)) { err = "it is not there any more"; return false; }
+    if (tree_bin_.empty()) { err = "MEGA returned no Rubbish Bin"; return false; }
+    if (is_inside(handle, tree_bin_)) return true;
+    // MEGA's own apps note where a thing was deleted from ("rr") so that it can be put back; so does this
+    std::string js = node_attrs(*n);
+    cJSON* o = js.empty() ? nullptr : cJSON_Parse(js.c_str());
+    if (o) {
+        cJSON_DeleteItemFromObjectCaseSensitive(o, "rr");
+        cJSON_AddStringToObject(o, "rr", n->p.c_str());
+        std::string e2;
+        if (!set_attrs(*n, json_print(o), e2)) logf("MEGA: could not note where the item came from (%s)", e2.c_str());
+        cJSON_Delete(o);
+    }
+    return move(handle, tree_bin_, err);
+}
+
+std::string Mega::restore_target(const std::string& handle) const
+{
+    const TreeNode* n = find_node(handle);
+    std::string js = n ? node_attrs(*n) : std::string();
+    cJSON* o = js.empty() ? nullptr : cJSON_Parse(js.c_str());
+    cJSON* rr = o ? cJSON_GetObjectItemCaseSensitive(o, "rr") : nullptr;
+    std::string from = cJSON_IsString(rr) ? rr->valuestring : "";
+    cJSON_Delete(o);
+    const TreeNode* f = find_node(from);
+    if (f && (f->t == 1 || f->t == 2) && is_inside(from, tree_root_)) return from;
+    return tree_root_;
+}
+
+bool Mega::restore(const std::string& handle, std::string& err)
+{
+    const TreeNode* n = find_node(handle);
+    if (!n || !is_inside(handle, tree_bin_) || handle == tree_bin_) { err = "it is not in the Rubbish Bin"; return false; }
+    if (!move(handle, restore_target(handle), err)) return false;
+    std::string js = node_attrs(*n);
+    cJSON* o = js.empty() ? nullptr : cJSON_Parse(js.c_str());
+    if (o && cJSON_GetObjectItemCaseSensitive(o, "rr")) {
+        cJSON_DeleteItemFromObjectCaseSensitive(o, "rr");
+        std::string e2;
+        if (!set_attrs(*n, json_print(o), e2)) logf("MEGA: could not clear the note of where the item came from (%s)", e2.c_str());
+    }
+    cJSON_Delete(o);
+    return true;
+}
+
+bool Mega::remove_for_ever(const std::string& handle, std::string& err)
+{
+    const TreeNode* n = find_node(handle);
+    if (!n) { err = "it is not there any more"; return false; }
+    // only what is already in the Rubbish Bin: a mistake elsewhere can then never destroy anything
+    if (tree_bin_.empty() || handle == tree_bin_ || !is_inside(handle, tree_bin_)) { err = "only things in the Rubbish Bin can be deleted for good"; return false; }
+    cJSON* c = cJSON_CreateObject();
+    cJSON_AddStringToObject(c, "a", "d");
+    cJSON_AddStringToObject(c, "n", handle.c_str());
+    return simple_command(c, err);
 }

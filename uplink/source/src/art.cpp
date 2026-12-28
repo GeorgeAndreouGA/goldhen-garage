@@ -88,6 +88,77 @@ void art_icon(int icon, float cx, float cy, float size, uint32_t color)
         ui_line(cx - size * 0.28f, cy, cx + size * 0.28f, cy, t * 1.2f, color);
         ui_line(cx, cy - size * 0.28f, cx, cy + size * 0.28f, t * 1.2f, color);
         break;
+    case IC_MOVE: {   // a folder with an arrow going into it
+        float l = cx - size * 0.46f, r = cx + size * 0.46f, tp = cy - size * 0.30f, b = cy + size * 0.34f;
+        float pts[] = {l, cy - size * 0.08f, l, tp, l + size * 0.30f, tp, l + size * 0.40f, tp + size * 0.10f, r, tp + size * 0.10f, r, b, l, b, l, cy + size * 0.20f};
+        ui_polyline(pts, 8, t, color);
+        ui_line(cx - size * 0.40f, cy + size * 0.06f, cx + size * 0.14f, cy + size * 0.06f, t, color);
+        float head[] = {cx + size * 0.01f, cy - size * 0.09f, cx + size * 0.18f, cy + size * 0.06f, cx + size * 0.01f, cy + size * 0.21f};
+        ui_polyline(head, 3, t, color);
+        break;
+    }
+    case IC_COPY: {   // two sheets, one behind the other
+        ui_rrect_outline((int)(cx - size * 0.16f), (int)(cy - size * 0.22f), (int)(size * 0.54f), (int)(size * 0.64f), 3, t, color);
+        float back[] = {cx - size * 0.24f, cy + size * 0.24f, cx - size * 0.38f, cy + size * 0.24f, cx - size * 0.38f, cy - size * 0.42f,
+                        cx + size * 0.20f, cy - size * 0.42f, cx + size * 0.20f, cy - size * 0.30f};
+        ui_polyline(back, 5, t, color);
+        break;
+    }
+    case IC_RENAME: {   // a pencil on a line
+        float body[] = {cx - size * 0.34f, cy + size * 0.24f, cx - size * 0.28f, cy + size * 0.06f, cx + size * 0.20f, cy - size * 0.42f,
+                        cx + size * 0.34f, cy - size * 0.28f, cx - size * 0.16f, cy + size * 0.20f, cx - size * 0.34f, cy + size * 0.24f};
+        ui_polyline(body, 6, t, color);
+        ui_line(cx - size * 0.40f, cy + size * 0.42f, cx + size * 0.40f, cy + size * 0.42f, t, color);
+        break;
+    }
+    case IC_BIN: {
+        ui_line(cx - size * 0.38f, cy - size * 0.24f, cx + size * 0.38f, cy - size * 0.24f, t, color);
+        float lid[] = {cx - size * 0.13f, cy - size * 0.25f, cx - size * 0.11f, cy - size * 0.40f, cx + size * 0.11f, cy - size * 0.40f, cx + size * 0.13f, cy - size * 0.25f};
+        ui_polyline(lid, 4, t, color);
+        float can[] = {cx - size * 0.28f, cy - size * 0.22f, cx - size * 0.22f, cy + size * 0.42f, cx + size * 0.22f, cy + size * 0.42f, cx + size * 0.28f, cy - size * 0.22f};
+        ui_polyline(can, 4, t, color);
+        ui_line(cx - size * 0.08f, cy - size * 0.06f, cx - size * 0.07f, cy + size * 0.26f, t * 0.8f, color);
+        ui_line(cx + size * 0.08f, cy - size * 0.06f, cx + size * 0.07f, cy + size * 0.26f, t * 0.8f, color);
+        break;
+    }
+    case IC_INFO:
+        ui_ring(cx, cy, size * 0.42f, t, color);
+        ui_circle(cx, cy - size * 0.18f, t * 0.9f, color);
+        ui_line(cx, cy - size * 0.02f, cx, cy + size * 0.22f, t * 1.3f, color);
+        break;
+    case IC_RESTORE: {   // an arrow coming back
+        float head[] = {cx - size * 0.14f, cy - size * 0.34f, cx - size * 0.36f, cy - size * 0.14f, cx - size * 0.14f, cy + size * 0.06f};
+        ui_polyline(head, 3, t, color);
+        float back[] = {cx - size * 0.36f, cy - size * 0.14f, cx + size * 0.12f, cy - size * 0.14f, cx + size * 0.30f, cy - size * 0.04f,
+                        cx + size * 0.36f, cy + size * 0.14f, cx + size * 0.28f, cy + size * 0.30f, cx + size * 0.10f, cy + size * 0.38f};
+        ui_polyline(back, 6, t, color);
+        break;
+    }
+    case IC_SORT:
+        for (int i = 0; i < 3; i++)
+            ui_line(cx - size * 0.38f, cy - size * 0.24f + i * size * 0.24f, cx + size * (0.38f - 0.24f * i), cy - size * 0.24f + i * size * 0.24f, t, color);
+        break;
+    case IC_SEND:
+        art_plane(cx, cy, size * 0.94f, -18, color, color);
+        break;
+    case IC_AGAIN: {   // a turn of an arrow
+        float arc[24];
+        for (int i = 0; i < 12; i++) {
+            float a = -PI_F * 0.35f + PI_F * 1.65f * i / 11.0f;
+            arc[2 * i] = cx + cosf(a) * size * 0.34f;
+            arc[2 * i + 1] = cy + sinf(a) * size * 0.34f;
+        }
+        ui_polyline(arc, 12, t, color);
+        float head[] = {arc[0] - size * 0.22f, arc[1] - size * 0.02f, arc[0], arc[1], arc[0] + size * 0.03f, arc[1] - size * 0.22f};
+        ui_polyline(head, 3, t, color);
+        break;
+    }
+    case IC_TICK: {
+        ui_rrect_outline((int)(cx - size * 0.38f), (int)(cy - size * 0.38f), (int)(size * 0.76f), (int)(size * 0.76f), 4, t, color);
+        float v[] = {cx - size * 0.20f, cy + size * 0.02f, cx - size * 0.04f, cy + size * 0.18f, cx + size * 0.24f, cy - size * 0.18f};
+        ui_polyline(v, 3, t * 1.2f, color);
+        break;
+    }
     }
     (void)x; (void)y;
 }

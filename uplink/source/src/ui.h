@@ -74,7 +74,8 @@ void ui_stamp_glyph(float cx, float cy, float r, int glyph, uint32_t color, floa
 void ui_button_icon(int x, int y, int size, uint32_t btn, uint32_t color);
 
 // On-screen keyboard (system IME dialog). Returns false if cancelled.
-bool ui_text_input(const std::string& title, std::string& value, bool password = false, bool numeric = false);
+// any_language: offer every keyboard the console has (file and folder names), not just Latin letters.
+bool ui_text_input(const std::string& title, std::string& value, bool password = false, bool numeric = false, bool any_language = false);
 
 // Save the current frame as a PPM image (host test build only).
 bool ui_screenshot(const std::string& path);

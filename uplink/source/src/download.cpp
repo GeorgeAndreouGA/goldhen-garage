@@ -9,7 +9,7 @@
 
 namespace {
 
-const int kMaxDepth = 8;
+const int kMaxDepth = 24;
 const size_t kMaxFiles = 20000;
 const char kPart[] = ".uplink-part";   // a name of our own: a received "something.part" is an ordinary file
 
@@ -61,6 +61,21 @@ void add_error(UploadStatus* st, const std::string& e)
     pthread_mutex_lock(&st->lock);
     st->errors.push_back(e);
     pthread_mutex_unlock(&st->lock);
+}
+
+// The file at `path`, or one of its numbered copies, that already holds exactly this; "" when none does.
+std::string same_copy(Provider* p, const CloudEntry& e, const std::string& path, UploadControl& uc)
+{
+    std::string dir = path_dirname(path), base = path_basename(path), stem = base, ext;
+    size_t dot = base.rfind('.');
+    if (dot != std::string::npos && dot > 0 && base.size() - dot <= 12) { stem = base.substr(0, dot); ext = base.substr(dot); }
+    for (int n = 1; n < 100; n++) {
+        std::string cand = n == 1 ? path : path_join(dir, strf("%s (%d)%s", stem.c_str(), n, ext.c_str()));
+        if (!local_exists(cand)) break;
+        if (!local_is_dir(cand) && p->same_as_local(e, cand, uc)) return cand;
+        if (uc.cancelled()) break;
+    }
+    return "";
 }
 
 // "photo.png" -> "photo (2).png" (the first free number), so an earlier download is never overwritten.
@@ -130,7 +145,16 @@ void* run(void* arg)
         ready = false;
     }
 
+    BatchGuard guard;
+    bool gave_up = false;
+    int not_tried = 0;
+    auto failed = [&](const std::string& line, const std::string& why) {
+        logf("not received: %s", line.c_str());
+        add_error(st, line);
+        if (guard.give_up(why)) gave_up = true;
+    };
     for (size_t i = 0; ready && i < j->items.size() && !st->cancel; i++) {
+        if (gave_up) { not_tried = (int)(j->items.size() - i); break; }
         RecvItem& it = j->items[i];
         pthread_mutex_lock(&st->lock);
         st->index = (int)i + 1;
@@ -151,6 +175,21 @@ void* run(void* arg)
             finished_bytes += it.e.size;
             pthread_mutex_lock(&st->lock); st->done = finished_bytes; pthread_mutex_unlock(&st->lock);
             continue;
+        }
+        // Already here, byte for byte (a batch that is run again)? Then there is nothing to fetch.
+        if (local_exists(target)) {
+            set_stage(st, "comparing", it.rel);
+            bool same = !same_copy(p, it.e, target, uc).empty();
+            if (st->cancel) break;
+            if (same) {
+                finished_bytes += it.e.size;
+                pthread_mutex_lock(&st->lock);
+                st->skipped++;
+                st->done = finished_bytes;
+                pthread_mutex_unlock(&st->lock);
+                continue;
+            }
+            set_stage(st, "downloading", it.rel);
         }
         // Room for it? When the console cannot say, the write itself fails if it must.
         uint64_t freeb = 0;
@@ -190,10 +229,14 @@ void* run(void* arg)
             }
         }
         if (!ok) unlink(part.c_str());
-        pthread_mutex_lock(&st->lock);
-        if (ok) st->ok_count++;
-        else if (!st->cancel) st->errors.push_back(it.rel + ": " + (e2.empty() ? "failed" : e2));
-        pthread_mutex_unlock(&st->lock);
+        if (ok) {
+            guard.worked();
+            pthread_mutex_lock(&st->lock);
+            st->ok_count++;
+            pthread_mutex_unlock(&st->lock);
+        } else if (!st->cancel) {
+            failed(it.rel + ": " + (e2.empty() ? "failed" : e2), e2);
+        }
         finished_bytes += it.e.size;
         pthread_mutex_lock(&st->lock);
         st->done = finished_bytes;
@@ -202,10 +245,9 @@ void* run(void* arg)
 
     pthread_mutex_lock(&st->lock);
     st->note.clear();
-    int total = (int)j->items.size();
-    if (st->cancel) st->summary = strf("Stopped. %d of %d received from %s.", st->ok_count, total, p->title().c_str());
-    else if (st->ok_count == total) { st->summary = strf("%d file%s received from %s.", total, total == 1 ? "" : "s", p->title().c_str()); st->ok = true; }
-    else st->summary = strf("%d of %d received from %s.", st->ok_count, total, p->title().c_str());
+    st->total = (int)j->items.size();
+    st->ok = !st->cancel && st->ok_count + st->skipped == st->total;
+    st->summary = batch_summary(*st, "received", "from", p->title(), not_tried);
     st->finished = true;
     pthread_mutex_unlock(&st->lock);
     delete j;

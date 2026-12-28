@@ -89,9 +89,9 @@ int main(int argc, char** argv)
     Fake p;
     p.tree["d1"] = {F("a", "a.png", 1000), F("b", "b.png", 2000), D("d2", "Trip")};
     p.tree["d2"] = {F("c", "c.jpg", 30000)};
-    // a chain of 12 folders, a file in each
-    for (int i = 0; i < 12; i++) p.tree[strf("deep%d", i)] = {F(strf("df%d", i).c_str(), "f.txt", 10), D(strf("deep%d", i + 1).c_str(), "level")};
-    p.tree["deep12"] = {};
+    // a chain of 30 folders, a file in each
+    for (int i = 0; i < 30; i++) p.tree[strf("deep%d", i)] = {F(strf("df%d", i).c_str(), "f.txt", 10), D(strf("deep%d", i + 1).c_str(), "level")};
+    p.tree["deep30"] = {};
 
     UploadControl uc;
     std::string err, note;
@@ -112,7 +112,7 @@ int main(int argc, char** argv)
         CHECK(note.empty(), "unexpected note %s", note.c_str());
         std::vector<RecvItem> deep;
         CHECK(download_expand(&p, {D("deep0", "Deep")}, deep, note, uc, err), "expand deep: %s", err.c_str());
-        CHECK(deep.size() == 7 && !note.empty(), "deep tree: %zu files, note '%s'", deep.size(), note.c_str());
+        CHECK(deep.size() == 23 && !note.empty(), "deep tree: %zu files, note '%s'", deep.size(), note.c_str());
         std::vector<RecvItem> bad;
         CHECK(!download_expand(&p, {D("nope", "Missing")}, bad, note, uc, err) && err == "no such folder", "a folder that cannot be listed must fail the expansion");
     }

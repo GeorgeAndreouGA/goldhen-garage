@@ -74,6 +74,17 @@ public:
     // checked against the size / checksum the service reports. Carries on after a dropped connection.
     virtual bool download(const CloudEntry&, const std::string& /*local_path*/, UploadControl&, std::string& err) { err = "not supported"; return false; }
 
+    // ---- Sending folders as folders, and not moving the same thing twice.
+    virtual bool keeps_folders() const { return false; }   // can files be sent into sub-folders of the destination?
+    // Files uploaded from now on go into this sub-folder of the destination ('/' separated, "" = the destination itself),
+    // which is made if need be.
+    virtual bool enter_folder(const std::string& /*rel*/, UploadControl&, std::string& err) { err = "not supported"; return false; }
+    // True when upload() would put `name` next to a file of that name with exactly these contents.
+    virtual bool already_there(const std::string& /*local_path*/, const std::string& /*name*/, UploadControl&) { return false; }
+    // True when the local file has exactly the contents of this cloud file. Unless overridden: by the size and the checksum
+    // the service reports.
+    virtual bool same_as_local(const CloudEntry& e, const std::string& local_path, UploadControl& uc);
+
     // Called once before a batch: refreshes tokens, finds or creates the destination folder.
     virtual bool prepare(UploadControl& uc, std::string& err) = 0;
     // Uploads one local file as `name` in the destination folder. Resumes after network hiccups.
@@ -96,6 +107,16 @@ struct CloudEndpoints {
     std::string dropbox_content = "https://content.dropboxapi.com";
 };
 CloudEndpoints& cloud_endpoints();
+
+// The signed-in MEGA account's Cloud Drive, for the Files screen. Call cloud_provider("mega")->browse_open() first.
+Mega& mega_drive();
+// Where MEGA uploads go: a folder handle and its path to show, or "" for the usual "PS4 Uplink" folder.
+void mega_set_upload_folder(const std::string& handle, const std::string& label);
+
+// True for failures that are about the connection or the account, not about one file.
+bool cloud_error_hits_everything(const std::string& error_text);
+// True when nothing else can work until the user does something (signs in again).
+bool cloud_error_needs_the_user(const std::string& error_text);
 
 // True for failures worth another try after a pause (dropped connection, timeout, server busy, rate limit).
 bool cloud_error_is_transient(const std::string& error_text);
