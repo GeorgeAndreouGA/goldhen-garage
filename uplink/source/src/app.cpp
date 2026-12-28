@@ -18,6 +18,7 @@
 #include "ui.h"
 #include "art.h"
 #include "music.h"
+#include "mega.h"
 #include "net.h"
 #include "dns.h"
 #include "store.h"
@@ -1474,6 +1475,7 @@ int main()
         e.ms_oauth = base + "/ms/common/oauth2/v2.0"; e.ms_graph = base + "/ms/v1.0";
         e.dropbox_authorize = base + "/dbx/authorize"; e.dropbox_api = base + "/dbx"; e.dropbox_content = base + "/dbx-content";
     }
+    if (const char* m = getenv("UPLINK_MEGA_MOCK")) mega_api_url() = m;   // and to tests/mock_mega.py
 #endif
     platform_net_info(g_net);
     logf("net: %s; console address %s mask %s", platform_net_status().c_str(), g_net.ok ? g_net.ip_str.c_str() : "none", g_net.ok ? g_net.mask_str.c_str() : "none");

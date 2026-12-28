@@ -11,6 +11,8 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <utime.h>
+#include <unistd.h>
+#include <sys/wait.h>
 
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); fails++; } else printf("ok   %s\n", #c); } while (0)
@@ -83,6 +85,23 @@ static void mock_nodes(const char* reset_json, const char* nodes_json)
     ctl("POST", "/_ctl", nodes_json);
 }
 
+// What a crash leaves behind: a child process starts the upload and is gone as soon as bytes are on the way.
+static void die_while_sending(Provider* p, const std::string& file, const char* name)
+{
+    net_close_all();
+    pid_t kid = fork();
+    if (kid == 0) {
+        UploadControl uc;
+        uc.progress = [](uint64_t, uint64_t) { _exit(0); };
+        std::string err;
+        if (p->prepare(uc, err)) p->upload(file, name, uc, err);
+        _exit(1);
+    }
+    int status = 0;
+    waitpid(kid, &status, 0);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "the child did not die mid-upload");
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 5) return 2;
@@ -146,6 +165,34 @@ int main(int argc, char** argv)
     slots = count_log("u"); sent = count_log("ul");
     CHECK(p->upload(a, "part1.rar", uc, err), "again: %s", err.c_str());
     CHECK(count_log("u") == slots && count_log("ul") == sent + 2, "%d new slots, %d chunks", count_log("u") - slots, count_log("ul") - sent);
+
+    printf("-- an upload the app twice died in is not tried a third time: it starts again\n");
+    mock_nodes(NODES(""));
+    sign_in_state();
+    CHECK(p->prepare(uc, err), "prepare: %s", err.c_str());
+    ctl("POST", "/_ctl", "{\"fail\":{\"ul\":[null,-6]}}");
+    CHECK(!p->upload(a, "part1.rar", uc, err), "should have failed");
+    die_while_sending(p, a, "part1.rar");
+    store_open(work + "/accounts.json");   // the next launch reads what the dead one left
+    CHECK(store_get("mega.resume.tries") == "1", "tries = %s", store_get("mega.resume.tries").c_str());
+    die_while_sending(p, a, "part1.rar");
+    store_open(work + "/accounts.json");
+    CHECK(store_get("mega.resume.tries") == "2", "tries = %s", store_get("mega.resume.tries").c_str());
+    slots = count_log("u");
+    CHECK(p->upload(a, "part1.rar", uc, err), "third time: %s", err.c_str());
+    CHECK(count_log("u") == slots + 1, "it carried on with the state that had killed it twice");
+
+    printf("-- a half-sent upload saved by 1.05 or earlier is not carried on\n");
+    mock_nodes(NODES(""));
+    sign_in_state();
+    CHECK(p->prepare(uc, err), "prepare: %s", err.c_str());
+    ctl("POST", "/_ctl", "{\"fail\":{\"ul\":[null,-6]}}");
+    CHECK(!p->upload(a, "part1.rar", uc, err), "should have failed");
+    store_remove_prefix("mega.resume.format");   // what 1.05 wrote had no format mark
+    store_remove_prefix("mega.resume.tries");
+    slots = count_log("u");
+    CHECK(p->upload(a, "part1.rar", uc, err), "again: %s", err.c_str());
+    CHECK(count_log("u") == slots + 1, "it carried on with an old state");
 
     printf("-- when only the last step failed, trying again does not send the file again\n");
     mock_nodes(NODES(""));
