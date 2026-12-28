@@ -3,7 +3,8 @@
 
 #include "ui.h"
 
-enum Icon { IC_NONE = 0, IC_CAMERA, IC_FILM, IC_SAVE, IC_USB, IC_FOLDER, IC_FILE, IC_USER, IC_DISK, IC_PLUS };
+enum Icon { IC_NONE = 0, IC_CAMERA, IC_FILM, IC_SAVE, IC_USB, IC_FOLDER, IC_FILE, IC_USER, IC_DISK, IC_PLUS,
+            IC_MOVE, IC_COPY, IC_RENAME, IC_BIN, IC_INFO, IC_RESTORE, IC_SORT, IC_SEND, IC_AGAIN, IC_TICK };
 
 // The paper plane that stands for "send". Points right when angle is 0. c1 is the upper wing, c2 the lower one.
 void art_plane(float cx, float cy, float size, float angle_deg, uint32_t c1, uint32_t c2);

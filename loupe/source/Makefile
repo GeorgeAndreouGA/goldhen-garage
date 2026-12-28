@@ -6,7 +6,7 @@
 # Set OO_PS4_TOOLCHAIN first. Loupe has no network code and needs no libraries besides the toolchain's own.
 
 TITLE       := Loupe
-VERSION     := 1.05
+VERSION     := 1.04
 TITLE_ID    := LOUP00001
 CONTENT_ID  := IV0000-LOUP00001_00-LOUPEPS400000000
 
@@ -24,7 +24,7 @@ CXXFLAGS    := $(TARGET) -fPIC -funwind-tables -O2 -Wall -Wno-unused-function -D
 JBCFLAGS    := $(TARGET) -fPIC -funwind-tables -O2 -ffreestanding -nostdlibinc -c
 
 LIBS        := -lc -lkernel -lc++ -lSceUserService -lSceVideoOut -lSceAudioOut -lScePad -lSceSysmodule -lSceSystemService -lSDL2
-LDFLAGS     := -m elf_x86_64 -pie --script $(INTDIR)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib
+LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib
 
 PKGTOOL     := $(TOOLCHAIN)/bin/linux/PkgTool.Core
 ASSETS      := $(wildcard assets/fonts/*)
@@ -51,17 +51,9 @@ sce_sys/param.sfo: Makefile
 	$(PKGTOOL) sfo_setentry $@ TITLE_ID --type Utf8 --maxsize 12 --value '$(TITLE_ID)'
 	$(PKGTOOL) sfo_setentry $@ VERSION --type Utf8 --maxsize 8 --value '$(VERSION)'
 
-# OpenOrbis' link.x gathers .data but not .data.*, and create-fself leaves those stray sections out of the package: they are
-# zeros on the console. libc keeps its "there are threads" flag in one of them, so malloc ran without its lock and two
-# threads allocating at once could corrupt memory. check_oelf.py stops the build if it ever happens again.
-$(INTDIR)/link.x: $(TOOLCHAIN)/link.x Makefile
-	@mkdir -p $(INTDIR)
-	sed 's/\*(\.data)$$/*(.data .data.*)/' $< > $@
-
-eboot.bin: $(OBJS) $(INTDIR)/link.x tools/check_oelf.py
+eboot.bin: $(OBJS)
 	ld.lld $(OBJS) -o $(INTDIR)/loupe.elf $(LDFLAGS) $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 	$(TOOLCHAIN)/bin/linux/create-fself -in=$(INTDIR)/loupe.elf -out=$(INTDIR)/loupe.oelf --eboot "eboot.bin" --paid 0x3800000000000011
-	python3 tools/check_oelf.py $(INTDIR)/loupe.elf $(INTDIR)/loupe.oelf || { rm -f eboot.bin; exit 1; }
 
 $(INTDIR)/%.o: src/%.cpp src/*.h
 	@mkdir -p $(INTDIR)

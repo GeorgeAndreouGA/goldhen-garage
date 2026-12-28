@@ -53,7 +53,7 @@ const site = http.createServer((q, s) => {
   await ctx.exposeFunction('__nodeCall', async (method, args) => {
     log.push(method);
     switch (method) {
-      case 'app.info': return { platform: 'android', version: '1.07' };
+      case 'app.info': return { platform: 'android', version: '1.06' };
       case 'store.get': return store.has(args.name) ? store.get(args.name) : null;
       case 'store.put': case 'store.putBin': store.set(args.name, method === 'store.put' ? args.text : args.b64); return true;
       case 'store.getBin': return store.has(args.name) ? store.get(args.name) : null;

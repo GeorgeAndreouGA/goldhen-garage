@@ -4,14 +4,10 @@ An internet radio for a jailbroken PS4 (GoldHEN). It plays live stations from [r
 
 Longwave looks like a 1950s valve table radio: a walnut cabinet with brass trim, a glass dial lit from behind with a red needle, a magic-eye tuning indicator, piano-key presets and two knobs. Everything is painted by code, down to the screws and the dust on the glass.
 
-**Tested on a PS4: partly.** Version 1.00 was started on a console (the screen drew at 60 frames a second), but it could not look up any host name, so it never reached the station directory. The C library on the console opens its DNS socket with flags the PlayStation kernel refuses; 1.01 does the lookup itself (see [Host names](#host-names)). 1.01 to 1.04 are not tested on a console yet. Longwave builds, links and runs in a desktop test build, where every screen was clicked through and real stations were played (MP3 and AAC over HTTP and HTTPS, with song titles). The decoded sound was compared with ffmpeg's. The sound output is opened the way Lumen opens it, which is known to work on a PS4. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
+**Tested on a PS4: partly.** Version 1.00 was started on a console (the screen drew at 60 frames a second), but it could not look up any host name, so it never reached the station directory. The C library on the console opens its DNS socket with flags the PlayStation kernel refuses; 1.01 does the lookup itself (see [Host names](#host-names)). 1.01 to 1.03 are not tested on a console yet. Longwave builds, links and runs in a desktop test build, where every screen was clicked through and real stations were played (MP3 and AAC over HTTP and HTTPS, with song titles). The decoded sound was compared with ffmpeg's. The sound output is opened the way Lumen opens it, which is known to work on a PS4. If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
 
 ![on air](screenshots/on-air.jpg)
 *(Desktop test build playing a real station, not a console capture.)*
-
-## What 1.04 fixes
-
-A fault in how the app was built. A small block of start-up data was left out of the package, including the flag that tells the C library to protect memory when two parts of the app work at once. So the screen, the stream and the sound could damage each other's memory, which can close the app at any moment. The build now keeps that data, and stops with an error if any of it is missing again. Nothing else changed.
 
 ## What 1.03 fixes
 

@@ -9,6 +9,7 @@ struct SendItem {
     bool dir = false;
     std::string name;        // name to use in the cloud (for folders: without ".zip")
     uint64_t size = 0;       // bytes (for folders: sum of the files)
+    std::string folder;      // files sent as part of a folder: the sub-folder they go into ("" = the destination itself)
 };
 
 struct UploadStatus {
@@ -21,6 +22,7 @@ struct UploadStatus {
     uint64_t done = 0, all = 0;      // bytes over the whole batch
     double speed = 0;                // bytes per second, smoothed
     int ok_count = 0;
+    int skipped = 0;                 // not moved because the very same file was already at the other end
     std::vector<std::string> errors;
     bool finished = false;
     volatile bool cancel = false;
@@ -28,6 +30,16 @@ struct UploadStatus {
     bool ok = false;
     int64_t started_ms = 0;
 };
+
+// Watches for failures that are about the connection or the account rather than one file, so that a batch of hundreds
+// does not fail one file at a time.
+struct BatchGuard {
+    int in_a_row = 0;
+    void worked() { in_a_row = 0; }
+    bool give_up(const std::string& error_text);   // call after each failed file; true = leave the rest
+};
+// The closing line of a batch: "12 files sent to MEGA. 3 more were already there."
+std::string batch_summary(const UploadStatus& st, const char* verb, const char* preposition, const std::string& service, int not_tried);
 
 // Starts the worker; returns immediately. Join with upload_wait().
 void upload_start(Provider* p, const std::vector<SendItem>& items, UploadStatus* st);

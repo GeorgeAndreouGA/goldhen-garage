@@ -5,7 +5,7 @@
 # First run ./deps/build-deps.sh (mbedTLS) and ./deps/build-fdk.sh ps4 once; set OO_PS4_TOOLCHAIN.
 
 TITLE       := Longwave
-VERSION     := 1.04
+VERSION     := 1.03
 TITLE_ID    := LWAV00001
 CONTENT_ID  := IV0000-LWAV00001_00-LONGWAVEPS400000
 
@@ -27,7 +27,7 @@ LIBS        := -lc -lkernel -lc++ -lSceUserService -lSceVideoOut -lSceAudioOut -
                -lSceNet -lSceNetCtl -lSceImeDialog -lSceCommonDialog -lSceRandom -lSceSystemService
 DEPLIBS     := $(DEPS_PS4)/lib/libfdkaac.a $(DEPS_PS4)/lib/libmbedtls.a $(DEPS_PS4)/lib/libmbedx509.a $(DEPS_PS4)/lib/libmbedcrypto.a \
                $(DEPS_PS4)/lib/libeverest.a $(DEPS_PS4)/lib/libp256m.a
-LDFLAGS     := -m elf_x86_64 -pie --script $(INTDIR)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib --wrap=socket
+LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib --wrap=socket
 
 PKGTOOL     := $(TOOLCHAIN)/bin/linux/PkgTool.Core
 ASSETS      := $(wildcard assets/fonts/*) assets/cacert.pem assets/tuner.jpg assets/book.jpg
@@ -54,17 +54,9 @@ sce_sys/param.sfo: Makefile
 	$(PKGTOOL) sfo_setentry $@ TITLE_ID --type Utf8 --maxsize 12 --value '$(TITLE_ID)'
 	$(PKGTOOL) sfo_setentry $@ VERSION --type Utf8 --maxsize 8 --value '$(VERSION)'
 
-# OpenOrbis' link.x gathers .data but not .data.*, and create-fself leaves those stray sections out of the package: they are
-# zeros on the console. libc keeps its "there are threads" flag in one of them, so malloc ran without its lock and two
-# threads allocating at once could corrupt memory. check_oelf.py stops the build if it ever happens again.
-$(INTDIR)/link.x: $(TOOLCHAIN)/link.x Makefile
-	@mkdir -p $(INTDIR)
-	sed 's/\*(\.data)$$/*(.data .data.*)/' $< > $@
-
-eboot.bin: $(OBJS) $(DEPLIBS) $(INTDIR)/link.x tools/check_oelf.py
+eboot.bin: $(OBJS) $(DEPLIBS)
 	ld.lld $(OBJS) $(DEPLIBS) -o $(INTDIR)/longwave.elf $(LDFLAGS) $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 	$(TOOLCHAIN)/bin/linux/create-fself -in=$(INTDIR)/longwave.elf -out=$(INTDIR)/longwave.oelf --eboot "eboot.bin" --paid 0x3800000000000011
-	python3 tools/check_oelf.py $(INTDIR)/longwave.elf $(INTDIR)/longwave.oelf || { rm -f eboot.bin; exit 1; }
 
 $(INTDIR)/%.o: src/%.cpp src/*.h
 	@mkdir -p $(INTDIR)

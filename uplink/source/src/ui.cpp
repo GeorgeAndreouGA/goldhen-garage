@@ -784,7 +784,7 @@ static uint32_t read_raw()
 
 #ifndef __PS4__
 // Host test build: UPLINK_SCRIPT drives the UI. Tokens separated by spaces:
-//   U D L R X O S T (buttons: up down left right cross circle square triangle), 1 (L1), 2 (R1)
+//   U D L R X O S T (buttons: up down left right cross circle square triangle), 1 (L1), 2 (R1), P (OPTIONS)
 //   W (wait one frame)  Wn (wait n frames)  @name (save screenshot name.ppm)  'text (answer next keyboard prompt)
 // When the script runs out, the program exits.
 static bool g_script_loaded = false;
@@ -815,7 +815,7 @@ static uint32_t script_next()
         switch (t[0]) {
         case 'U': return BTN_UP; case 'D': return BTN_DOWN; case 'L': return BTN_LEFT; case 'R': return BTN_RIGHT;
         case 'X': return BTN_CROSS; case 'O': return BTN_CIRCLE; case 'S': return BTN_SQUARE; case 'T': return BTN_TRIANGLE;
-        case '1': return BTN_L1; case '2': return BTN_R1;
+        case '1': return BTN_L1; case '2': return BTN_R1; case 'P': return BTN_OPTIONS;
         }
     }
     if (getenv("UPLINK_SCRIPT")) { logf("script finished"); exit(0); }
@@ -977,7 +977,7 @@ static std::string from_utf16(const uint16_t* s)
 }
 #endif
 
-bool ui_text_input(const std::string& title, std::string& value, bool password, bool numeric)
+bool ui_text_input(const std::string& title, std::string& value, bool password, bool numeric, bool any_language)
 {
 #ifdef __PS4__
     const int MAXLEN = 255;
@@ -991,7 +991,7 @@ bool ui_text_input(const std::string& title, std::string& value, bool password, 
     OrbisImeDialogSetting p;
     memset(&p, 0, sizeof(p));
     p.userId = (uint32_t)platform_initial_user();
-    p.type = numeric ? ORBIS_TYPE_NUMBER : ORBIS_TYPE_BASIC_LATIN;
+    p.type = numeric ? ORBIS_TYPE_NUMBER : any_language ? ORBIS_TYPE_DEFAULT : ORBIS_TYPE_BASIC_LATIN;
     p.maxTextLength = MAXLEN;
     p.inputTextBuffer = (wchar_t*)buf;
     p.title = (const wchar_t*)t16.data();
@@ -1027,7 +1027,7 @@ bool ui_text_input(const std::string& title, std::string& value, bool password, 
     memset(buf, 0, sizeof(buf));   // a typed password must not stay in this static buffer
     return ok;
 #else
-    (void)title; (void)numeric; (void)password;
+    (void)title; (void)numeric; (void)password; (void)any_language;
     script_next_text();
     if (g_injected_text.empty()) return false;
     value = g_injected_text.front();
