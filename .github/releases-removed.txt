@@ -42,3 +42,4 @@ loupe-v1.03
 uplink-v1.04
 tally-v1.03
 longwave-v1.02
+handset-v1.05
