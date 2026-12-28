@@ -17,7 +17,7 @@ LD        := ld.lld
 CFLAGS    := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -mstackrealign -c -Wall -D__USE_KLOG__ \
              -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include -I$(GH_SDK)/include -Isource
 LIBS      := -lGoldHEN_Hook -lkernel -lSceLibcInternal -lSceSysmodule
-LDFLAGS   := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x -e _init --eh-frame-hdr -L$(TOOLCHAIN)/lib -L$(GH_SDK) $(LIBS)
+LDFLAGS   := -m elf_x86_64 -pie --script $(BUILD)/link.x -e _init --eh-frame-hdr -L$(TOOLCHAIN)/lib -L$(GH_SDK) $(LIBS)
 
 all: tally_tracker.prx
 
@@ -28,9 +28,15 @@ $(BUILD)/%.o: source/%.c
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $<
 
-$(TARGET): $(OBJS)
+# The same patched script and check as the app (see ../Makefile): data outside .data would be zero on the console.
+$(BUILD)/link.x: $(TOOLCHAIN)/link.x Makefile
+	@mkdir -p $(BUILD)
+	sed 's/\*(\.data)$$/*(.data .data.*)/' $< > $@
+
+$(TARGET): $(OBJS) $(BUILD)/link.x ../tools/check_oelf.py
 	$(LD) $(GH_SDK)/build/crtprx.o $(OBJS) -o $(BUILD)/tally_tracker.elf $(LDFLAGS)
 	$(TOOLCHAIN)/bin/linux/create-fself -in=$(BUILD)/tally_tracker.elf -out=$(BUILD)/tally_tracker.oelf --lib=$@ --paid 0x3800000000000011
+	python3 ../tools/check_oelf.py $(BUILD)/tally_tracker.elf $(BUILD)/tally_tracker.oelf || { rm -f $@; exit 1; }
 
 clean:
 	rm -rf $(BUILD) tally_tracker.prx
