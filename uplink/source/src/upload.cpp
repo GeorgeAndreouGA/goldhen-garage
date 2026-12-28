@@ -137,11 +137,11 @@ void* run(void* arg)
             }
             tmp_zip = dir + "/" + safe_local_name(it.name + ".zip");   // shortened if the name is too long for the console
             std::string zerr;
-            bool zok = zip_folder(it.path, tmp_zip, it.name, [&](uint64_t d, uint64_t) {
+            bool zok = zip_folder(it.path, tmp_zip, it.save_root.empty() ? it.name : it.save_root, [&](uint64_t d, uint64_t) {
                 pthread_mutex_lock(&st->lock);
                 st->file_done = d;
                 pthread_mutex_unlock(&st->lock);
-            }, [st]() { return st->cancel; }, zerr);
+            }, [st]() { return st->cancel; }, zerr, !it.save_root.empty());
             if (!zok) {
                 if (!st->cancel) {
                     pthread_mutex_lock(&st->lock);

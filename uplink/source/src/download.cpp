@@ -1,11 +1,13 @@
 #include "download.h"
 #include "platform.h"
+#include "savepack.h"
 
 #include <sys/time.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <errno.h>
+#include <algorithm>
 
 namespace {
 
@@ -28,6 +30,7 @@ struct Job {
     std::vector<RecvItem> items;
     std::string dest;
     UploadStatus* st;
+    std::string usb_root;
 };
 
 // Smoothed bytes/second from the running total.
@@ -61,6 +64,26 @@ void add_error(UploadStatus* st, const std::string& e)
     pthread_mutex_lock(&st->lock);
     st->errors.push_back(e);
     pthread_mutex_unlock(&st->lock);
+}
+
+// The date in the name of a save backup ("CUSA05571 Game save 2026-12-28.zip"), "" for any other file.
+std::string save_date(const std::string& rel)
+{
+    size_t at = rel.rfind(" save ");
+    if (at == std::string::npos || rel.size() < 4 || rel.compare(rel.size() - 4, 4, ".zip") != 0) return "";
+    return rel.substr(at + 6);
+}
+
+// Only one backup of a game's saves can be unpacked on a stick, so when a batch holds several, the newest goes first and
+// gets the place. Other files keep their order.
+void newest_saves_first(std::vector<RecvItem>& items)
+{
+    std::vector<size_t> at;
+    std::vector<RecvItem> saves;
+    for (size_t i = 0; i < items.size(); i++)
+        if (!save_date(items[i].rel).empty()) { at.push_back(i); saves.push_back(items[i]); }
+    std::stable_sort(saves.begin(), saves.end(), [](const RecvItem& a, const RecvItem& b) { return save_date(a.rel) > save_date(b.rel); });
+    for (size_t i = 0; i < at.size(); i++) items[at[i]] = saves[i];
 }
 
 // The file at `path`, or one of its numbered copies, that already holds exactly this; "" when none does.
@@ -153,6 +176,30 @@ void* run(void* arg)
         add_error(st, line);
         if (guard.give_up(why)) gave_up = true;
     };
+    // a save backup is of use only unpacked on a stick, so do that as part of receiving it
+    bool save_failed = false;
+    auto save_step = [&](const std::string& path, const std::string& rel) {
+        if (path.size() < 4 || path.compare(path.size() - 4, 4, ".zip") != 0) return;
+        if (j->usb_root.empty()) {
+            if (save_zip_probe(path)) { pthread_mutex_lock(&st->lock); st->save_zips_kept++; pthread_mutex_unlock(&st->lock); }
+            return;
+        }
+        set_stage(st, "unpacking", rel);
+        SaveUnpack u;
+        std::string serr;
+        std::string folder = save_account_folder(strf("%08x", (unsigned)platform_initial_user()));
+        if (!save_unpack(path, j->usb_root, folder, u, uc.cancel, serr)) {
+            if (st->cancel) return;
+            logf("save not unpacked: %s: %s", rel.c_str(), serr.c_str());
+            add_error(st, rel + ": " + serr);
+            save_failed = true;
+        } else if (u.is_save) {
+            logf("%d save(s) from %s are ready in %s", u.saves, rel.c_str(), u.folder.c_str());
+            pthread_mutex_lock(&st->lock);
+            st->saves_ready += u.saves;
+            pthread_mutex_unlock(&st->lock);
+        }
+    };
     for (size_t i = 0; ready && i < j->items.size() && !st->cancel; i++) {
         if (gave_up) { not_tried = (int)(j->items.size() - i); break; }
         RecvItem& it = j->items[i];
@@ -179,9 +226,10 @@ void* run(void* arg)
         // Already here, byte for byte (a batch that is run again)? Then there is nothing to fetch.
         if (local_exists(target)) {
             set_stage(st, "comparing", it.rel);
-            bool same = !same_copy(p, it.e, target, uc).empty();
+            std::string have = same_copy(p, it.e, target, uc);
             if (st->cancel) break;
-            if (same) {
+            if (!have.empty()) {
+                save_step(have, it.rel);
                 finished_bytes += it.e.size;
                 pthread_mutex_lock(&st->lock);
                 st->skipped++;
@@ -226,6 +274,8 @@ void* run(void* arg)
             if (rename(part.c_str(), final_path.c_str()) != 0) {
                 ok = false;
                 e2 = strf("cannot move the finished file into place (%s)", sys_err(errno));
+            } else {
+                save_step(final_path, it.rel);
             }
         }
         if (!ok) unlink(part.c_str());
@@ -246,7 +296,7 @@ void* run(void* arg)
     pthread_mutex_lock(&st->lock);
     st->note.clear();
     st->total = (int)j->items.size();
-    st->ok = !st->cancel && st->ok_count + st->skipped == st->total;
+    st->ok = !st->cancel && !save_failed && st->ok_count + st->skipped == st->total;
     st->summary = batch_summary(*st, "received", "from", p->title(), not_tried);
     st->finished = true;
     pthread_mutex_unlock(&st->lock);
@@ -273,9 +323,11 @@ bool download_expand(Provider* p, const std::vector<CloudEntry>& picked, std::ve
     return true;
 }
 
-void download_start(Provider* p, const std::vector<RecvItem>& items, const std::string& dest_dir, UploadStatus* st)
+void download_start(Provider* p, const std::vector<RecvItem>& items, const std::string& dest_dir, UploadStatus* st,
+                    const std::string& usb_root)
 {
-    Job* j = new Job{p, items, dest_dir, st};
+    Job* j = new Job{p, items, dest_dir, st, usb_root};
+    if (!usb_root.empty()) newest_saves_first(j->items);
     st->all = 0;
     for (auto& it : items) st->all += it.e.size;
     st->total = (int)items.size();

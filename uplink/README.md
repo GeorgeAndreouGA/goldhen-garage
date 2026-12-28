@@ -6,6 +6,8 @@ Uplink looks like a piece of airmail (cream paper, a red and blue border, ticket
 
 **Tested on a PS4: partly.** On a real console, signing in to MEGA and sending a 3 MB file worked, and sending anything over about 12 MB crashed (fixed in 1.06, which has not been run on a console yet). The Files screen and the bulk handling added in 1.07 have not been run on a console either. The rest runs in a desktop test build, where every screen was clicked through and the uploads and downloads were checked byte for byte. MEGA was also tried against the real MEGA servers from a PC with a throwaway account, both ways. Google Drive, Dropbox and OneDrive have only been tried against a local stand-in for their servers, because each of them needs its own registration first (see [SETUP.md](SETUP.md)). If you try it, please [say whether it worked](https://github.com/GeorgeAndreouGA/goldhen-garage/issues/new?template=it_works.yml).
 
+**1.08 makes save backups go back in.** Up to 1.07 a save zip held the files under the names the console's drive uses (`sdimg_<name>`), while [Apollo Save Tool](https://github.com/bucanero/apollo-ps4) looks for them on a USB stick without the `sdimg_` prefix. Apollo could not find their keys and showed "Encrypted save requires firmware ???". Now the zip is laid out the way Apollo reads it, and **Receive** to a USB drive unpacks it for you, including zips made by 1.07 and earlier ([more below](#about-save-data)). Reported from a real console; the fix has been checked against Apollo's source code and on a PC, not yet on a console.
+
 **1.07 adds Files, for managing your MEGA from the console** ([more below](#managing-mega-files)): new folders, rename, move and copy, the Rubbish Bin, put back and delete for ever, and sending into any folder. It is also better at many files at once:
 
 - A ticked folder can go to MEGA as a folder, with its layout, not only as a zip.
@@ -109,7 +111,16 @@ Google Drive, Dropbox and OneDrive only let Uplink see what it uploaded itself (
 
 ### About save data
 
-The saves are zipped as they sit on the console: the raw, encrypted save files. They restore only to the same console and the same user, and there is no restore in Uplink. They are a safety copy, or a way to carry them off the console. For saves you can move between consoles, use [Apollo Save Tool](https://github.com/bucanero/apollo-ps4).
+The saves are the raw, encrypted save files, so they **restore only to the same console and the same user**. For saves you can move between consoles, use [Apollo Save Tool](https://github.com/bucanero/apollo-ps4) itself.
+
+To put a backup back:
+
+1. In Uplink, **Receive** the save zip and pick a **USB drive** as the destination. Uplink keeps the zip in `Uplink/` and also unpacks it into `PS4/SAVEDATA/` on the stick.
+2. Open Apollo Save Tool, **USB Saves**, **Bulk Save Management**, **Copy all Saves to HDD**. This copies every save on the stick and replaces saves of the same name on the console without asking. To copy one only, open it in the list instead.
+
+Uplink itself never writes into the console's save folders; Apollo does, because the console also needs its save database updated. Nothing already on the stick is replaced: if it holds a different copy of the same saves, Uplink says where and leaves it alone. If you receive several backups of one game at once, the newest gets the stick.
+
+You can also unzip a backup made by 1.08 or later yourself, at the root of the stick. A zip from 1.07 or earlier needs the `sdimg_` taken off the front of its file names (leave the `.bin` files as they are), and the files must sit two folders below `PS4/SAVEDATA`, such as `PS4/SAVEDATA/0000000000000001/CUSA05571/`.
 
 ## Managing MEGA files
 
@@ -173,7 +184,7 @@ What to expect:
 - It stops quietly rather than fill the console's disk: a file that will not fit is skipped and listed at the end.
 - On MEGA the whole Cloud Drive is shown. Uplink reads the folder tree once when you open it (a large account takes a moment), decrypts the names and files on the console, and checks MEGA's integrity code at the end of each file.
 - Google Drive's code sign-in only allows the `drive.file` permission, so Receive shows **only the files Uplink itself uploaded** into `PS4 Uplink` (Docs, Sheets and shortcuts are left out: there is no file to copy). Dropbox and OneDrive show their Uplink app folder. Dropbox also needs read permission switched on for your app, see [SETUP.md](SETUP.md).
-- A save you bring back is the same zip you sent. It stays encrypted, and Uplink does not unpack it or put it back into a game.
+- A save backup received to a USB drive is also unpacked into `PS4/SAVEDATA/`, ready for Apollo Save Tool ([see above](#about-save-data)). Received to the console it stays a zip.
 
 ## Music
 
@@ -191,7 +202,7 @@ Hear it first: [music-preview.mp3](music-preview.mp3) (one pass of the tune, ren
 ## What it can't do
 
 - Files manages MEGA only. Google Drive, Dropbox and OneDrive can be sent to and received from, but not rearranged; Uplink never deletes or changes anything there.
-- Receive can't see all of Google Drive (see above), and it doesn't unpack saves or put them back into a game.
+- Receive can't see all of Google Drive (see above), and it doesn't put saves into a game by itself: that last step is Apollo Save Tool's.
 - Receive copies files down; it isn't a sync. Nothing is watched or kept up to date.
 - No local or network shares (SMB, FTP, WebDAV, S3): the four cloud services only.
 - It isn't a background sync. The console has to stay on and in the app while it sends.
@@ -236,6 +247,7 @@ Tests, all in `tests/`:
 
 - `run_cloud_test.sh <cacert.pem>` runs Drive, OneDrive and Dropbox uploads (including injected failures) against the mock server and compares every received file with its source. It then browses and downloads a folder tree from the same mock, paged and in the wrong order, with an expired token, a 503, a connection cut halfway through a download, a redirect to another host (OneDrive, which must not receive the token), a wrong checksum and a Dropbox app without read permission (and, for uploads, without write permission, and with the Drive folder in the trash), and checks that the received tree is identical to the one served.
 - `run_upload_test.sh` and `run_download_test.sh` drive the upload and download runners with a scripted fake provider: retries, skipped items, no overwriting, no room left, cancelling, no leftover half-finished files, the user's own `.part` files left alone, a destination that disappears, and what a zip must not contain.
+- `run_savepack_test.sh` sends a save folder through the upload runner and receives it onto a stand-in USB stick, checking it lands as Apollo reads it; also zips from 1.07, a stick that already has a different copy, damaged zips and zips that are not saves.
 - `run_mega_test.sh` drives the MEGA provider against a local stand-in for MEGA: a deleted or moved upload folder, shared folders, resuming the right file, a full account, a wrong clock and a dead session.
 - `run_text_test.sh` draws Greek, Cyrillic and accented letters in every face and checks that none comes out as "?".
 - `run_net_test.sh` uploads to a server that stops reading half way, and checks that cancelling and timing out take effect at once.
